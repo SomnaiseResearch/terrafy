@@ -1,0 +1,302 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/project"
+	"github.com/SomnaiseResearch/terra/internal/tf"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terra/internal/ui"
+	"golang.org/x/term"
+)
+
+const version = "0.1.0"
+const usage = `Terra · Terraform coding agent
+
+Usage
+  terra [-C DIR]                        Start a conversation
+  terra [-C DIR] -p "TASK"              One read-only run with a proposed diff
+  terra [-C DIR] inspect                Show HCL map and locked providers
+  terra [-C DIR] [-json] check          Audit HCL without a model
+  terra [-C DIR] verify                 Run Terraform fmt and validate
+  terra [-C DIR] rename TYPE.OLD NEW    Preview a resource migration
+  terra [-C DIR] schema PROVIDER TYPE   Inspect installed schema
+  terra [-C DIR] docs PROVIDER TYPE [VERSION]
+  terra plan [FILE.json|-]              Read terraform show -json output
+  terra cloud aws|azure|gcp             Read current CLI identity or project
+  terra web QUERY                       Search the web via Brave
+  terra doctor                          Show available tools and model status
+
+Use hashicorp/aws and aws_s3_bucket, or prefix a data source with data.
+Check and inspect are local. Verify and schema can run provider plugins.
+Options must precede the command.`
+
+var findings = errors.New("blocking Terraform findings")
+
+type app struct {
+	*ui.Console
+	session     *agent.Session
+	interactive bool
+	asJSON      bool
+}
+
+func main() {
+	if err := run(); err != nil {
+		if errors.Is(err, findings) {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "terra:", tools.Clean(err.Error()))
+		os.Exit(1)
+	}
+}
+func run() error {
+	dir := flag.String("C", ".", "Terraform root module")
+	task := flag.String("p", "", "run a single prompt")
+	asJSON := flag.Bool("json", false, "machine-readable check output")
+	showVersion := flag.Bool("version", false, "print version")
+	model := flag.String("model", "", "override the model name")
+	budget := flag.Int("steps", 24, "maximum model calls per request")
+	flag.Usage = func() { fmt.Fprintln(flag.CommandLine.Output(), usage); flag.PrintDefaults() }
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("terra " + version)
+		return nil
+	}
+	if *budget < 1 || *budget > 100 {
+		return errors.New("choose 1–100 model calls")
+	}
+	if *task != "" && flag.NArg() != 0 {
+		return errors.New("use either -p or a subcommand")
+	}
+	interactive := flag.NArg() == 0 && *task == ""
+	if interactive && (!term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd()))) {
+		fmt.Println(usage)
+		return nil
+	}
+	c := ui.New(interactive)
+	p, err := project.Open(*dir)
+	if err != nil {
+		return err
+	}
+	defer p.Root.Close()
+	cfg := agent.FromEnv()
+	if *model != "" {
+		cfg.Model = *model
+	}
+	kit := &tools.Kit{Project: p, Log: c.Log, Approve: c.Confirm}
+	s := &agent.Session{Config: cfg, Kit: kit, MaxSteps: *budget, Progress: c.Step}
+	a := &app{c, s, interactive, *asJSON}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if *task != "" {
+		answer, err := s.Run(ctx, *task)
+		if err != nil {
+			return err
+		}
+		c.Line(answer)
+		if len(p.Pending) > 0 {
+			fmt.Fprintln(os.Stderr, tools.Clean(tf.Redact(kit.SafeDiff())))
+		}
+		return nil
+	}
+	if !interactive {
+		return a.command(ctx, flag.Args())
+	}
+	c.Banner(s, version)
+	for {
+		line, err := c.Prompt(s)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if errors.Is(err, io.EOF) || line == "/exit" || line == "/quit" {
+			if len(p.Pending) > 0 && !c.Confirm("Discard unsaved changes and exit?", strings.Join(p.Names(), ", ")) {
+				continue
+			}
+			return nil
+		}
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "/") {
+			err = a.command(ctx, strings.Fields(strings.TrimPrefix(line, "/")))
+		} else {
+			var answer string
+			answer, err = s.Run(ctx, line)
+			if err == nil {
+				c.Line("\n" + answer)
+			}
+			if len(p.Pending) > 0 {
+				c.Line("\n  Review with /diff, then /save or /discard.")
+			}
+		}
+		if err != nil && !errors.Is(err, findings) {
+			c.Fail(err)
+		}
+		if ctx.Err() != nil {
+			stop()
+			ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt)
+		}
+	}
+}
+
+func (a *app) command(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("try /help")
+	}
+	k := a.session.Kit
+	p := k.Project
+	cmd, args := args[0], args[1:]
+	printResult := func(s string, err error) error {
+		if err == nil {
+			a.Line(s)
+		}
+		return err
+	}
+	switch cmd {
+	case "help":
+		if a.interactive {
+			a.Help()
+		} else {
+			a.Line(usage)
+		}
+	case "doctor":
+		a.Line("Root    " + p.Root.Name())
+		if err := a.session.Config.Ready(); err != nil {
+			a.Line("Model   " + err.Error())
+		} else {
+			a.Line("Model   " + a.session.Config.Model + " (configured)")
+		}
+		for _, tool := range []string{"terraform", "git", "aws", "az", "gcloud", "tflint", "trivy", "checkov"} {
+			path, err := exec.LookPath(tool)
+			if err != nil {
+				path = "—"
+			}
+			a.Line(fmt.Sprintf("%-10s %s", tool, path))
+		}
+		if os.Getenv("BRAVE_API_KEY") == "" {
+			a.Line("Search    set BRAVE_API_KEY")
+		} else {
+			a.Line("Search    Brave configured")
+		}
+	case "status":
+		a.Line(a.session.Status())
+	case "clear":
+		a.session.Clear()
+		a.Notice("Conversation cleared. Pending edits kept.")
+	case "diff":
+		a.Diff(p.Diff())
+	case "discard":
+		if a.Confirm("Discard all pending edits?", strings.Join(p.Names(), ", ")) {
+			clear(p.Pending)
+			k.Verdict = ""
+			a.Notice("Proposal discarded.")
+		}
+	case "save":
+		if len(p.Pending) == 0 {
+			return errors.New("no changes to save")
+		}
+		a.Diff(p.Diff())
+		if a.Confirm("Write the reviewed files to disk?", k.Verdict+" · "+strings.Join(p.Names(), ", ")) {
+			if err := p.Save(); err != nil {
+				return err
+			}
+			a.Notice("Files saved. No infrastructure changes were applied.")
+			k.Verdict = ""
+		}
+	case "inspect", "check":
+		index, fs, err := tf.Inspect(p)
+		if err != nil {
+			return err
+		}
+		if cmd == "inspect" {
+			a.Line(index)
+			return nil
+		}
+		if a.asJSON {
+			if fs == nil {
+				fs = []tf.Finding{}
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(fs); err != nil {
+				return err
+			}
+		} else {
+			a.Line(tools.Report(fs))
+		}
+		for _, f := range fs {
+			if f.Severity == "high" || f.Severity == "error" {
+				return findings
+			}
+		}
+	case "rename":
+		if len(args) != 2 {
+			return errors.New("usage: rename TYPE.OLD NEW")
+		}
+		msg, err := k.Edit("rename_resource", map[string]string{"from": args[0], "new": args[1]})
+		if err != nil {
+			return err
+		}
+		if a.interactive {
+			a.Line(msg)
+		} else {
+			fmt.Fprintln(os.Stderr, "Preview only. No files written.")
+		}
+		a.Diff(p.Diff())
+	case "verify":
+		return printResult(k.Verify(ctx))
+	case "docs", "schema":
+		if len(args) < 2 || len(args) > 3 || cmd == "schema" && len(args) != 2 {
+			return errors.New("supply a provider and type, e.g. hashicorp/random random_pet")
+		}
+		kind, name := "resource", args[1]
+		if strings.HasPrefix(name, "data.") {
+			kind = "data"
+			name = strings.TrimPrefix(name, "data.")
+		}
+		if cmd == "schema" {
+			return printResult(tf.Schema(ctx, p, args[0], kind, name))
+		}
+		v := ""
+		if len(args) == 3 {
+			v = args[2]
+		}
+		return printResult(tf.Docs(ctx, p, args[0], kind, name, v))
+	case "web":
+		return printResult(tools.Search(ctx, strings.Join(args, " ")))
+	case "cloud":
+		if len(args) != 1 {
+			return errors.New("usage: cloud aws|azure|gcp")
+		}
+		return printResult(tools.Cloud(ctx, args[0]))
+	case "plan":
+		if len(args) == 0 || args[0] == "-" {
+			if a.interactive || term.IsTerminal(int(os.Stdin.Fd())) {
+				return errors.New("pass a saved JSON plan or pipe terraform show -json to terra plan")
+			}
+			return printResult(tf.ReviewPlan(os.Stdin))
+		}
+		path := args[0]
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(p.Root.Name(), path)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return printResult(tf.ReviewPlan(f))
+	default:
+		return fmt.Errorf("unknown command %q. Try help", cmd)
+	}
+	return nil
+}
