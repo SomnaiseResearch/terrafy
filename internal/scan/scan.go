@@ -1,0 +1,398 @@
+// Package scan runs Terraform security and lint scanners and merges their
+// findings into one model. Each adapter was written against real output of
+// the tool (trivy 0.67, checkov 3.2, tflint 0.61, KICS 2.1, tfsec 1.28,
+// terrascan 1.19) and treats empty or malformed output as an error, never
+// as a clean scan.
+package scan
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Severity levels, highest first.
+var severityRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+// NormalizeSeverity maps tool severities to critical, high, medium, low or info.
+func NormalizeSeverity(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return "critical"
+	case "high", "error":
+		return "high"
+	case "medium", "moderate", "warning":
+		return "medium"
+	case "low", "notice":
+		return "low"
+	}
+	return "info"
+}
+
+// AtLeast reports whether severity s is at least min.
+func AtLeast(s, min string) bool {
+	a, ok := severityRank[s]
+	if !ok {
+		a = 4
+	}
+	b, ok := severityRank[min]
+	if !ok {
+		b = 4
+	}
+	return a <= b
+}
+
+// Finding is one problem reported by one or more tools.
+type Finding struct {
+	Tool        string   `json:"tool"`
+	RuleID      string   `json:"rule_id"`
+	Title       string   `json:"title"`
+	Severity    string   `json:"severity"`
+	File        string   `json:"file"`
+	Line        int      `json:"line"`
+	EndLine     int      `json:"end_line,omitempty"`
+	Resource    string   `json:"resource,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Resolution  string   `json:"resolution,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Topic       string   `json:"topic,omitempty"`
+	Also        []string `json:"also,omitempty"` // other tool:rule ids merged into this finding
+}
+
+// Scanner is one external tool.
+type Scanner interface {
+	Name() string
+	// Binary is the executable looked up on PATH.
+	Binary() string
+	// DefaultOn reports whether the tool runs when nothing is configured.
+	DefaultOn() bool
+	Scan(ctx context.Context, bin, dir string, env Env) ([]Finding, error)
+}
+
+// Env carries shared settings for scanner runs.
+type Env struct {
+	CacheDir string
+	Timeout  time.Duration
+}
+
+// All lists every supported scanner.
+func All() []Scanner {
+	return []Scanner{Trivy{}, Checkov{}, TFLint{}, KICS{}, TFSec{}, Terrascan{}}
+}
+
+// Report is the merged result of a scan.
+type Report struct {
+	Dir      string             `json:"dir"`
+	Findings []Finding          `json:"findings"`
+	Ran      []string           `json:"ran"`
+	Missing  []string           `json:"missing,omitempty"`
+	Errors   map[string]string  `json:"errors,omitempty"`
+	Counts   map[string]int     `json:"counts"`
+	Duration time.Duration      `json:"duration"`
+	PerTool  map[string]int     `json:"per_tool"`
+	Elapsed  map[string]float64 `json:"elapsed_seconds"`
+}
+
+// Options select scanners.
+type Options struct {
+	// Only restricts to these tools (empty: configured or default set).
+	Only     []string
+	Enabled  []string
+	Disabled []string
+	Env      Env
+}
+
+// Select returns the scanners to run and which wanted ones are missing.
+func Select(o Options) (run []Scanner, missing []string) {
+	want := func(s Scanner) bool {
+		name := s.Name()
+		if len(o.Only) > 0 {
+			return contains(o.Only, name)
+		}
+		if contains(o.Disabled, name) {
+			return false
+		}
+		if len(o.Enabled) > 0 {
+			return contains(o.Enabled, name)
+		}
+		return s.DefaultOn()
+	}
+	for _, s := range All() {
+		if !want(s) {
+			continue
+		}
+		if _, err := exec.LookPath(s.Binary()); err != nil {
+			missing = append(missing, s.Name())
+			continue
+		}
+		run = append(run, s)
+	}
+	return run, missing
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(strings.TrimSpace(x), s) {
+			return true
+		}
+	}
+	return false
+}
+
+// Installed lists installed scanners that run by default.
+func Installed() []string {
+	var out []string
+	for _, s := range All() {
+		if _, err := exec.LookPath(s.Binary()); err == nil {
+			out = append(out, s.Name())
+		}
+	}
+	return out
+}
+
+// Run scans dir with the selected tools in parallel and merges findings.
+func Run(ctx context.Context, dir string, o Options) *Report {
+	start := time.Now()
+	scanners, missing := Select(o)
+	rep := &Report{Dir: dir, Missing: missing, Errors: map[string]string{}, Counts: map[string]int{}, PerTool: map[string]int{}, Elapsed: map[string]float64{}}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var all []Finding
+	for _, s := range scanners {
+		wg.Add(1)
+		go func(s Scanner) {
+			defer wg.Done()
+			bin, _ := exec.LookPath(s.Binary())
+			t0 := time.Now()
+			fs, err := s.Scan(ctx, bin, dir, o.Env)
+			mu.Lock()
+			defer mu.Unlock()
+			rep.Elapsed[s.Name()] = time.Since(t0).Seconds()
+			if err != nil {
+				rep.Errors[s.Name()] = err.Error()
+				return
+			}
+			rep.Ran = append(rep.Ran, s.Name())
+			rep.PerTool[s.Name()] = len(fs)
+			for i := range fs {
+				fs[i].Tool = s.Name()
+				fs[i].File = relTo(dir, fs[i].File)
+				if fs[i].Topic == "" {
+					fs[i].Topic = topicOf(fs[i])
+				}
+			}
+			all = append(all, fs...)
+		}(s)
+	}
+	wg.Wait()
+	sort.Strings(rep.Ran)
+	rep.Findings = Merge(all)
+	for _, f := range rep.Findings {
+		rep.Counts[f.Severity]++
+	}
+	rep.Duration = time.Since(start)
+	return rep
+}
+
+func relTo(dir, file string) string {
+	if file == "" {
+		return file
+	}
+	file = strings.TrimPrefix(file, "./")
+	if filepath.IsAbs(file) {
+		if rel, err := filepath.Rel(dir, file); err == nil && !strings.HasPrefix(rel, "..") {
+			return rel
+		}
+		// checkov reports paths relative to the scan root with a leading slash.
+		if _, err := os.Stat(file); err != nil {
+			return strings.TrimPrefix(file, "/")
+		}
+	}
+	return filepath.Clean(file)
+}
+
+// topics groups equivalent checks of different tools.
+var topics = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"public network access", regexp.MustCompile(`(?i)0\.0\.0\.0|::/0|public ingress|ingress from|open to (the )?(internet|world)|unrestricted|any ip`)},
+	{"ssh or rdp exposed", regexp.MustCompile(`(?i)\b(ssh|rdp)\b|port 22|port 3389`)},
+	{"encryption at rest", regexp.MustCompile(`(?i)encrypt|kms|cmk|customer.managed key|storage_encrypted|sse`)},
+	{"encryption in transit", regexp.MustCompile(`(?i)tls|https|ssl|in transit|secure transfer`)},
+	{"public storage access", regexp.MustCompile(`(?i)public access|public read|public acl|block public|publicly accessible|anonymous|uniform bucket`)},
+	{"logging", regexp.MustCompile(`(?i)logging|access log|audit log|flow log`)},
+	{"versioning", regexp.MustCompile(`(?i)versioning`)},
+	{"wildcard IAM", regexp.MustCompile(`(?i)wildcard|\*:\*|"\*"|full admin|administrative privileges|iam.*\*`)},
+	{"backup and retention", regexp.MustCompile(`(?i)backup|retention|point.in.time`)},
+	{"deletion protection", regexp.MustCompile(`(?i)deletion protection|delete protection|termination protection`)},
+	{"monitoring", regexp.MustCompile(`(?i)monitoring|insights|metrics|cloudwatch`)},
+	{"multi az and redundancy", regexp.MustCompile(`(?i)multi.?az|zone redundan|replication`)},
+}
+
+// topicOf classifies by title only: descriptions often quote resource
+// names (an instance called "unencrypted" is not an encryption finding).
+func topicOf(f Finding) string {
+	text := f.Title
+	for _, t := range topics {
+		if t.re.MatchString(text) {
+			return t.name
+		}
+	}
+	return ""
+}
+
+// Merge collapses findings of different tools that describe the same issue
+// on the same resource, keeping the highest severity.
+func Merge(in []Finding) []Finding {
+	type key struct{ file, resource, topic string }
+	var out []Finding
+	index := map[key]int{}
+	for _, f := range in {
+		if f.Topic == "" || f.Resource == "" {
+			out = append(out, f)
+			continue
+		}
+		k := key{f.File, f.Resource, f.Topic}
+		if i, ok := index[k]; ok {
+			cur := &out[i]
+			if cur.Tool == f.Tool && cur.RuleID != f.RuleID {
+				// Same tool, different rule: a distinct check, keep it.
+				out = append(out, f)
+				continue
+			}
+			cur.Also = append(cur.Also, f.Tool+":"+f.RuleID)
+			if severityRank[f.Severity] < severityRank[cur.Severity] {
+				cur.Severity = f.Severity
+			}
+			if cur.Resolution == "" {
+				cur.Resolution = f.Resolution
+			}
+			if cur.URL == "" {
+				cur.URL = f.URL
+			}
+			continue
+		}
+		index[k] = len(out)
+		out = append(out, f)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if severityRank[out[i].Severity] != severityRank[out[j].Severity] {
+			return severityRank[out[i].Severity] < severityRank[out[j].Severity]
+		}
+		if out[i].File != out[j].File {
+			return out[i].File < out[j].File
+		}
+		return out[i].Line < out[j].Line
+	})
+	return out
+}
+
+// Filter keeps findings at or above min severity and, when files is not
+// empty, only those in the given files (paths relative to the scan dir).
+func Filter(fs []Finding, min string, files []string) []Finding {
+	var out []Finding
+	for _, f := range fs {
+		if !AtLeast(f.Severity, min) {
+			continue
+		}
+		if len(files) > 0 && !contains(files, f.File) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// FormatReport renders a report for a model.
+func FormatReport(r *Report, max int) string {
+	var b strings.Builder
+	if len(r.Ran) == 0 {
+		b.WriteString("No scanner ran.")
+		if len(r.Missing) > 0 {
+			fmt.Fprintf(&b, " Not installed: %s.", strings.Join(r.Missing, ", "))
+		}
+		for t, e := range r.Errors {
+			fmt.Fprintf(&b, "\n%s failed: %s", t, e)
+		}
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Scanned with %s in %s: %d findings (%d critical, %d high, %d medium, %d low).\n",
+		strings.Join(r.Ran, ", "), r.Duration.Round(100*time.Millisecond), len(r.Findings),
+		r.Counts["critical"], r.Counts["high"], r.Counts["medium"], r.Counts["low"])
+	for t, e := range r.Errors {
+		fmt.Fprintf(&b, "%s failed: %s\n", t, firstLines(e, 3))
+	}
+	for i, f := range r.Findings {
+		if max > 0 && i == max {
+			fmt.Fprintf(&b, "... %d more findings (lower severity)\n", len(r.Findings)-max)
+			break
+		}
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		fmt.Fprintf(&b, "[%s] %s %s: %s (%s %s", f.Severity, loc, f.Resource, f.Title, f.Tool, f.RuleID)
+		if len(f.Also) > 0 {
+			fmt.Fprintf(&b, "; also %s", strings.Join(f.Also, ", "))
+		}
+		b.WriteString(")\n")
+		if f.Resolution != "" {
+			fmt.Fprintf(&b, "    fix: %s\n", oneLine(f.Resolution, 200))
+		}
+	}
+	return b.String()
+}
+
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		return s[:n-3] + "..."
+	}
+	return s
+}
+
+func firstLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, " | ")
+}
+
+// run executes a scanner command and returns stdout, stderr and exit code.
+func run(ctx context.Context, env Env, dir string, extraEnv []string, name string, args ...string) (string, string, int, error) {
+	timeout := env.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	cmd.Env = append(cmd.Env, extraEnv...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	if cctx.Err() == context.DeadlineExceeded {
+		return out.String(), errb.String(), -1, fmt.Errorf("timed out after %s", timeout)
+	}
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			return out.String(), errb.String(), -1, err
+		}
+	}
+	return out.String(), errb.String(), code, nil
+}
