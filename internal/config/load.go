@@ -1,0 +1,313 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/SomnaiseResearch/terra/internal/brand"
+)
+
+// Layer describes one configuration source that was considered.
+type Layer struct {
+	Name    string `json:"name"`
+	Path    string `json:"path,omitempty"`
+	Loaded  bool   `json:"loaded"`
+	Trusted bool   `json:"trusted"`
+	// Dropped lists keys ignored because the project is not trusted.
+	Dropped []string `json:"dropped,omitempty"`
+}
+
+// Result is a loaded configuration together with its provenance.
+type Result struct {
+	Config      *Config
+	Layers      []Layer
+	HomeDir     string
+	ProjectRoot string
+	// UntrustedKeys is non-empty when the project config asked for settings
+	// that only apply after the user trusts the project.
+	UntrustedKeys []string
+}
+
+// Options controls loading.
+type Options struct {
+	// Cwd is the working directory; empty means os.Getwd.
+	Cwd string
+	// TrustProject forces the project layers to be trusted.
+	TrustProject bool
+	// SkipUser ignores the user file (used by tests).
+	SkipUser bool
+}
+
+// untrustedAllowed lists top-level keys a project file may set before the
+// user trusts the project. Everything else can execute code or redirect
+// credentials (hooks, MCP servers, provider URLs, binaries, allow rules).
+var untrustedAllowed = map[string]bool{
+	"model":             true,
+	"small_model":       true,
+	"effort":            true,
+	"max_turns":         true,
+	"max_output_tokens": true,
+	"models":            true,
+	"gate":              true,
+	"scanners":          true,
+	"ui":                true,
+	"context":           true,
+	"cloud":             true,
+	"permissions":       true, // filtered further: only stricter rules survive
+	"terraform":         true, // filtered further: no binary override
+}
+
+// appendKeys are list settings that accumulate across layers instead of
+// being replaced.
+var appendKeys = map[string]bool{
+	"permissions.allow":           true,
+	"permissions.ask":             true,
+	"permissions.deny":            true,
+	"permissions.protected_paths": true,
+}
+
+// HomeDir returns the per-user state directory.
+func HomeDir() string {
+	if v := os.Getenv(brand.EnvVar("HOME")); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(os.TempDir(), brand.HomeDirName)
+	}
+	return filepath.Join(home, brand.HomeDirName)
+}
+
+// ProjectRoot walks up from dir to the nearest directory that contains a
+// project config directory or a .git entry. It returns dir when none exists.
+func ProjectRoot(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	for cur := abs; ; {
+		if cur != home {
+			if st, err := os.Stat(filepath.Join(cur, brand.ProjectDirName)); err == nil && st.IsDir() {
+				return cur
+			}
+		}
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs
+		}
+		cur = parent
+	}
+}
+
+// Load reads and merges every configuration layer.
+func Load(opts Options) (*Result, error) {
+	cwd := opts.Cwd
+	if cwd == "" {
+		var err error
+		if cwd, err = os.Getwd(); err != nil {
+			return nil, err
+		}
+	}
+	res := &Result{
+		HomeDir:     HomeDir(),
+		ProjectRoot: ProjectRoot(cwd),
+	}
+	trusted := opts.TrustProject || IsTrusted(res.HomeDir, res.ProjectRoot)
+
+	merged := map[string]any{}
+	var lists = map[string][]string{}
+
+	addLayer := func(name, path string, isProject bool) error {
+		layer := Layer{Name: name, Path: path, Trusted: !isProject || trusted}
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			res.Layers = append(res.Layers, layer)
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		var m map[string]any
+		if err := toml.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("parse %s: %w", path, err)
+		}
+		if isProject && !trusted {
+			layer.Dropped = filterUntrusted(m)
+			res.UntrustedKeys = append(res.UntrustedKeys, layer.Dropped...)
+		}
+		collectLists(m, "", lists)
+		deepMerge(merged, m, "")
+		layer.Loaded = true
+		res.Layers = append(res.Layers, layer)
+		return nil
+	}
+
+	if !opts.SkipUser {
+		if err := addLayer("user", filepath.Join(res.HomeDir, "config.toml"), false); err != nil {
+			return nil, err
+		}
+	}
+	projDir := filepath.Join(res.ProjectRoot, brand.ProjectDirName)
+	if projDir != res.HomeDir {
+		if err := addLayer("project", filepath.Join(projDir, "config.toml"), true); err != nil {
+			return nil, err
+		}
+		if err := addLayer("local", filepath.Join(projDir, "config.local.toml"), true); err != nil {
+			return nil, err
+		}
+	}
+
+	cfg := Defaults()
+	if len(merged) > 0 {
+		data, err := toml.Marshal(merged)
+		if err != nil {
+			return nil, err
+		}
+		if err := toml.Unmarshal(data, cfg); err != nil {
+			return nil, fmt.Errorf("decode config: %w", err)
+		}
+	}
+	// Accumulating lists: defaults first, then every layer in order.
+	base := Defaults()
+	cfg.Permissions.Allow = dedupe(lists["permissions.allow"])
+	cfg.Permissions.Ask = dedupe(lists["permissions.ask"])
+	cfg.Permissions.Deny = dedupe(lists["permissions.deny"])
+	cfg.Permissions.ProtectedPaths = dedupe(append(base.Permissions.ProtectedPaths, lists["permissions.protected_paths"]...))
+
+	applyEnv(cfg)
+	res.Config = cfg
+	return res, nil
+}
+
+// filterUntrusted removes settings an untrusted project may not set and
+// returns the dotted names of what was removed.
+func filterUntrusted(m map[string]any) []string {
+	var dropped []string
+	for k := range m {
+		if !untrustedAllowed[k] {
+			dropped = append(dropped, k)
+			delete(m, k)
+		}
+	}
+	if p, ok := m["permissions"].(map[string]any); ok {
+		for _, k := range []string{"allow", "allow_apply", "mode", "protected_paths"} {
+			if _, ok := p[k]; ok {
+				// An untrusted project may only make Terra stricter.
+				if k == "mode" && p[k] == "plan" {
+					continue
+				}
+				dropped = append(dropped, "permissions."+k)
+				delete(p, k)
+			}
+		}
+	}
+	if t, ok := m["terraform"].(map[string]any); ok {
+		for _, k := range []string{"binary", "plugin_cache_dir"} {
+			if _, ok := t[k]; ok {
+				dropped = append(dropped, "terraform."+k)
+				delete(t, k)
+			}
+		}
+	}
+	slices.Sort(dropped)
+	return dropped
+}
+
+// collectLists records accumulating list values of one layer.
+func collectLists(m map[string]any, prefix string, out map[string][]string) {
+	for k, v := range m {
+		key := k
+		if prefix != "" {
+			key = prefix + "." + k
+		}
+		if sub, ok := v.(map[string]any); ok {
+			collectLists(sub, key, out)
+			continue
+		}
+		if !appendKeys[key] {
+			continue
+		}
+		if arr, ok := v.([]any); ok {
+			for _, item := range arr {
+				if s, ok := item.(string); ok {
+					out[key] = append(out[key], s)
+				}
+			}
+		}
+	}
+}
+
+// deepMerge merges src into dst. Maps merge recursively, hook lists append,
+// everything else is replaced by the later layer.
+func deepMerge(dst, src map[string]any, prefix string) {
+	for k, v := range src {
+		key := k
+		if prefix != "" {
+			key = prefix + "." + k
+		}
+		if sv, ok := v.(map[string]any); ok {
+			if dv, ok := dst[k].(map[string]any); ok {
+				deepMerge(dv, sv, key)
+				continue
+			}
+			cp := map[string]any{}
+			deepMerge(cp, sv, key)
+			dst[k] = cp
+			continue
+		}
+		if strings.HasPrefix(key, "hooks.") {
+			if dv, ok := dst[k].([]any); ok {
+				if sv, ok := v.([]any); ok {
+					dst[k] = append(slices.Clone(dv), sv...)
+					continue
+				}
+			}
+		}
+		dst[k] = v
+	}
+}
+
+func applyEnv(cfg *Config) {
+	if v := os.Getenv(brand.EnvVar("MODEL")); v != "" {
+		cfg.Model = v
+	}
+	if v := os.Getenv(brand.EnvVar("SMALL_MODEL")); v != "" {
+		cfg.SmallModel = v
+	}
+	if v := os.Getenv(brand.EnvVar("EFFORT")); v != "" {
+		cfg.Effort = v
+	}
+	if v := os.Getenv(brand.EnvVar("MODE")); v != "" {
+		cfg.Permissions.Mode = v
+	}
+	if v := os.Getenv(brand.EnvVar("THEME")); v != "" {
+		cfg.UI.Theme = v
+	}
+	if v := os.Getenv(brand.EnvVar("TERRAFORM_BINARY")); v != "" {
+		cfg.Terraform.Binary = v
+	}
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
