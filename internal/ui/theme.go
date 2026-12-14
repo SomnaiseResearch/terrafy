@@ -50,10 +50,15 @@ func New(name string) *Theme {
 	case "dark":
 		dark = true
 	default:
-		if os.Getenv(brand.EnvVar("THEME")) == "light" {
+		switch os.Getenv(brand.EnvVar("THEME")) {
+		case "light":
 			dark = false
-		} else if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-			dark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+		case "dark":
+			dark = true
+		default:
+			if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+				dark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+			}
 		}
 	}
 	p := brand.Dark

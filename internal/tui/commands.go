@@ -1,0 +1,305 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/permission"
+	"github.com/SomnaiseResearch/terra/internal/session"
+	"github.com/SomnaiseResearch/terra/internal/ui"
+)
+
+type command struct {
+	name, args, desc string
+}
+
+var commands = []command{
+	{"help", "", "commands and keys"},
+	{"model", "[provider/model]", "show or switch the model"},
+	{"effort", "[low|medium|high|xhigh|max]", "show or set reasoning effort"},
+	{"mode", "[default|accept-edits|plan|auto]", "permission mode (shift+tab cycles)"},
+	{"target", "[sandbox|cloud|none]", "where changes may be applied"},
+	{"context", "[self|auto|off]", "who manages the context window"},
+	{"plan", "[dir]", "run terraform plan with blast radius"},
+	{"validate", "[dir]", "run terraform validate"},
+	{"scan", "[dir]", "run the security scanners"},
+	{"check", "[dir]", "run the full quality gate"},
+	{"map", "[dir]", "show the Terraform workspace"},
+	{"sandbox", "[status|start|stop]", "local cloud emulator"},
+	{"gate", "[on|off]", "quality gate before finishing"},
+	{"compact", "[instructions]", "summarize the conversation now"},
+	{"clear", "", "start a fresh conversation"},
+	{"undo", "", "revert the files changed in the last turn"},
+	{"cost", "", "tokens and cost of this session"},
+	{"sessions", "", "list sessions of this project"},
+	{"theme", "[dark|light]", "color theme"},
+	{"init", "", "write " + brand.ProjectFile + " for this project"},
+	{"exit", "", "quit"},
+}
+
+func suggest(input string) []command {
+	if !strings.HasPrefix(input, "/") || strings.Contains(input, " ") || strings.Contains(input, "\n") {
+		return nil
+	}
+	prefix := strings.TrimPrefix(input, "/")
+	var out []command
+	for _, c := range commands {
+		if strings.HasPrefix(c.name, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func permMode(s string) permission.Mode {
+	m, err := permission.ParseMode(s)
+	if err != nil {
+		return permission.ModeDefault
+	}
+	return m
+}
+
+func (m model) say(lines ...string) tea.Cmd {
+	return tea.Println(strings.Join(lines, "\n"))
+}
+
+func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
+	t := ui.Current()
+	fields := strings.Fields(strings.TrimPrefix(text, "/"))
+	if len(fields) == 0 {
+		return m, nil
+	}
+	name, arg := fields[0], strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "/"), fields[0]))
+	echo := tea.Println("\n" + t.Fg(t.Primary).Bold(true).Render("› ") + t.Faint.Render(text))
+	busy := func() (tea.Model, tea.Cmd) {
+		return m, m.say(t.Fg(t.Warning).Render("  Terrafy is working. Wait or press esc first."))
+	}
+	switch name {
+	case "help":
+		var b strings.Builder
+		b.WriteString(t.Title.Render("Commands") + "\n")
+		for _, c := range commands {
+			b.WriteString(fmt.Sprintf("  %s %s  %s\n", t.Fg(t.Primary).Render("/"+c.name), t.Faint.Render(c.args), c.desc))
+		}
+		b.WriteString("\n" + t.Title.Render("Keys") + "\n")
+		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
+			b.WriteString(fmt.Sprintf("  %-22s %s\n", t.Fg(t.Secondary).Render(k[0]), k[1]))
+		}
+		return m, tea.Sequence(echo, m.say(b.String()))
+	case "exit", "quit":
+		return m, m.quit()
+	case "model":
+		if arg == "" {
+			var b strings.Builder
+			b.WriteString("  Current model: " + t.Bold.Render(m.app.ModelKey) + "\n")
+			b.WriteString(t.Faint.Render("  Known Claude models: "))
+			var names []string
+			for _, mi := range llm.AnthropicModels() {
+				names = append(names, "anthropic/"+mi.ID)
+			}
+			b.WriteString(t.Faint.Render(strings.Join(names[:6], ", ")) + "\n")
+			b.WriteString(t.Faint.Render("  Others: deepseek/deepseek-flash, deepseek/deepseek-v4-pro, openai/<id>, openrouter/<id>, ollama/<id>, gemini/<id> ..."))
+			return m, tea.Sequence(echo, m.say(b.String()))
+		}
+		if m.running {
+			return busy()
+		}
+		if err := m.app.SetModel(arg); err != nil {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
+		}
+		return m, tea.Sequence(echo, m.say("  Model: "+t.Bold.Render(m.app.ModelKey)))
+	case "effort":
+		if arg == "" {
+			return m, tea.Sequence(echo, m.say("  Effort: "+t.Bold.Render(m.app.Agent.Effort())))
+		}
+		switch arg {
+		case "low", "medium", "high", "xhigh", "max":
+			m.app.Agent.SetEffort(arg)
+			m.app.Cfg.Effort = arg
+			return m, tea.Sequence(echo, m.say("  Effort: "+t.Bold.Render(arg)))
+		}
+		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use low, medium, high, xhigh or max.")))
+	case "mode":
+		if arg == "" {
+			return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(m.app.Perms.Mode()))))
+		}
+		md, err := permission.ParseMode(arg)
+		if err != nil {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
+		}
+		m.app.Perms.SetMode(md)
+		return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(md))))
+	case "target":
+		if arg == "" {
+			return m, tea.Sequence(echo, m.say("  Deployment target: "+targetBadge(m.app.Target())+t.Faint.Render("  (sandbox: local emulator only · cloud: real accounts, each apply confirmed · none: plan only)")))
+		}
+		if err := m.app.SetTarget(arg); err != nil {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
+		}
+		msg := "  Deployment target: " + targetBadge(arg)
+		if arg == "cloud" {
+			msg += "\n" + t.Fg(t.Warning).Render("  Real applies are possible now. Every tf_apply shows the plan and needs you to type apply.")
+		}
+		return m, tea.Sequence(echo, m.say(msg))
+	case "context":
+		if arg == "" {
+			return m, tea.Sequence(echo, m.say("  Context management: "+t.Bold.Render(m.app.Cfg.Context.Management)))
+		}
+		switch arg {
+		case agent.ContextSelf, agent.ContextAuto, agent.ContextOff:
+			m.app.Cfg.Context.Management = arg
+			m.app.Agent.SetContextMode(arg)
+			if arg == agent.ContextSelf {
+				m.app.Tools.Add(m.app.Agent.ContextTool())
+			} else {
+				m.app.Tools.Remove("context")
+			}
+			return m, tea.Sequence(echo, m.say("  Context management: "+t.Bold.Render(arg)))
+		}
+		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use self, auto or off.")))
+	case "gate":
+		switch arg {
+		case "on", "off":
+			m.app.Cfg.Gate.Enabled = arg == "on"
+			m.app.Agent.SetGate(m.app.GateFor())
+		}
+		state := "off"
+		if m.app.Cfg.Gate.Enabled {
+			state = "on"
+		}
+		return m, tea.Sequence(echo, m.say("  Quality gate: "+t.Bold.Render(state)))
+	case "theme":
+		if arg == "dark" || arg == "light" {
+			ui.SetTheme(arg)
+			m.md = markdown{}
+		}
+		return m, tea.Sequence(echo, m.say("  Theme set."))
+	case "cost":
+		total, cost, ctxTok := m.app.Agent.Usage()
+		line := fmt.Sprintf("  input %s (cached %s, written %s) · output %s · context %s",
+			compactTokens(total.InputTokens+total.CacheReadTokens+total.CacheWriteTokens), compactTokens(total.CacheReadTokens),
+			compactTokens(total.CacheWriteTokens), compactTokens(total.OutputTokens), compactTokens(ctxTok))
+		if m.app.Model.PriceKnown {
+			line += fmt.Sprintf(" · $%.4f", cost)
+		} else {
+			line += " · price unknown for this model (set [models.\"" + m.app.ModelKey + "\"] prices in the config)"
+		}
+		return m, tea.Sequence(echo, m.say(line))
+	case "clear":
+		if m.running {
+			return busy()
+		}
+		m.app.Agent.Clear()
+		return m, tea.Sequence(echo, m.say(t.Faint.Render("  Started a fresh conversation.")))
+	case "undo":
+		if m.running {
+			return busy()
+		}
+		files, err := m.app.Env.Checkpoints.Undo()
+		if env := m.app.Agent.Env(); env != nil && err != nil {
+			files, err = env.Checkpoints.Undo()
+		}
+		if err != nil {
+			return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+err.Error())))
+		}
+		var rel []string
+		for _, f := range files {
+			rel = append(rel, m.app.Env.Rel(f))
+		}
+		sort.Strings(rel)
+		m.app.Agent.Remind("The user reverted your last changes with /undo: " + strings.Join(rel, ", ") + ". Re-read these files before editing them again.")
+		return m, tea.Sequence(echo, m.say("  Restored: "+strings.Join(rel, ", ")))
+	case "sessions":
+		list, err := session.List(m.app.Home, m.app.Root)
+		if err != nil || len(list) == 0 {
+			return m, tea.Sequence(echo, m.say(t.Faint.Render("  No sessions yet.")))
+		}
+		var b strings.Builder
+		for i, s := range list {
+			if i == 12 {
+				break
+			}
+			b.WriteString(fmt.Sprintf("  %s  %s  %s\n", t.Code.Render(s.ID), t.Faint.Render(s.Updated.Local().Format("Jan 02 15:04")), s.Title))
+		}
+		b.WriteString(t.Faint.Render("  Resume one with " + brand.Binary + " -r <id>"))
+		return m, tea.Sequence(echo, m.say(b.String()))
+	case "compact":
+		if m.running {
+			return busy()
+		}
+		ctx, cancel := context.WithCancel(m.ctx)
+		m.cancel = cancel
+		m.running = true
+		m.turnStart = time.Now()
+		a := m.app
+		instr := arg
+		return m, tea.Sequence(echo, tea.Batch(m.spin.Tick, func() tea.Msg {
+			return runDoneMsg{err: a.Agent.Compact(ctx, instr)}
+		}))
+	case "init":
+		if m.running {
+			return busy()
+		}
+		prompt := "Analyze this repository and write " + brand.ProjectFile + " in the project root: a concise guide for an AI agent working " +
+			"on this Terraform code. Cover module layout, environments, providers and pinned versions, naming and tagging conventions, " +
+			"backend and state setup, how to validate and test, and anything that must never be changed without asking. Use tf_map first; " +
+			"keep it under 80 lines and state only what you verified in the code."
+		return m, tea.Sequence(echo, m.startRun(prompt))
+	case "plan", "validate", "scan", "check", "map", "sandbox":
+		if m.running {
+			return busy()
+		}
+		toolName := map[string]string{"plan": "tf_plan", "validate": "tf_validate", "scan": "scan", "check": "tf_check", "map": "tf_map", "sandbox": "sandbox"}[name]
+		input := map[string]any{}
+		switch name {
+		case "sandbox":
+			op := arg
+			if op == "" {
+				op = "status"
+			}
+			input["op"] = op
+		default:
+			if arg != "" {
+				input["dir"] = arg
+			}
+		}
+		return m, tea.Sequence(echo, m.runTool(toolName, input))
+	}
+	return m, m.say(t.Fg(t.Error).Render("  Unknown command /" + name + ". Type /help."))
+}
+
+// runTool runs a tool directly for a slash command. The user asked for it,
+// so it runs without a permission prompt; forbidden actions stay forbidden.
+func (m *model) runTool(name string, input map[string]any) tea.Cmd {
+	tool, ok := m.app.Tools.Get(name)
+	if !ok {
+		return m.say(ui.Current().Fg(ui.Current().Error).Render("  " + name + " is not available"))
+	}
+	m.cmdSeq++
+	id := fmt.Sprintf("cmd-%d", m.cmdSeq)
+	raw, _ := json.Marshal(input)
+	env := m.app.Agent.Env().WithCall(id)
+	action, err := tool.Describe(env, raw)
+	if err != nil {
+		return m.say(ui.Current().Fg(ui.Current().Error).Render("  " + err.Error()))
+	}
+	if v := m.app.Perms.Check(action); v.Decision == permission.Deny {
+		return m.say(ui.Current().Fg(ui.Current().Error).Render("  " + v.Reason))
+	}
+	m.tools[id] = &toolView{id: id, name: name, title: action.Summary, started: time.Now(), running: true}
+	m.order = append(m.order, id)
+	ctx := m.ctx
+	return tea.Batch(m.spin.Tick, func() tea.Msg {
+		res := tool.Run(ctx, env, raw)
+		return cmdDoneMsg{id: id, ev: agent.Event{Kind: agent.EvToolEnd, CallID: id, ToolName: name, Action: &action, Result: res}}
+	})
+}

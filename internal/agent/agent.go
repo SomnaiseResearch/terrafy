@@ -160,6 +160,20 @@ func (a *Agent) takeReminders() string {
 	return s
 }
 
+// SetContextMode switches context management (self, auto or off).
+func (a *Agent) SetContextMode(mode string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.opts.ContextMode = mode
+}
+
+// SetGate replaces the quality gate (nil disables it).
+func (a *Agent) SetGate(g Gate) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.opts.Gate = g
+}
+
 // SetApprover sets who answers permission prompts.
 func (a *Agent) SetApprover(ap Approver) {
 	a.mu.Lock()

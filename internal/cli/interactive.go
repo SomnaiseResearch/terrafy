@@ -2,10 +2,15 @@ package cli
 
 import (
 	"context"
-	"errors"
+
+	"github.com/SomnaiseResearch/terra/internal/tui"
+	"github.com/SomnaiseResearch/terra/internal/ui"
 )
 
 // runInteractive starts the terminal interface.
 func runInteractive(ctx context.Context, f *rootFlags, prompt string) error {
-	return errors.New("the interactive interface is not built yet; use -p for now")
+	if f.theme != "" {
+		ui.SetTheme(f.theme)
+	}
+	return tui.Run(ctx, appOptions(f, true), prompt)
 }

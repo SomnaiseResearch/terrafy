@@ -411,6 +411,9 @@ func TargetDescription(t string) string {
 // SetGate installs the quality gate (done by the Terraform extension).
 func (a *App) SetGate(g agent.Gate) { a.gateImpl = g }
 
+// GateFor returns the gate when enabled, else nil.
+func (a *App) GateFor() agent.Gate { return a.gate() }
+
 func (a *App) gate() agent.Gate {
 	if !a.Cfg.Gate.Enabled {
 		return nil

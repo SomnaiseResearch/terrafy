@@ -1,0 +1,801 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/app"
+	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terra/internal/ui"
+)
+
+type toolView struct {
+	id, name, title string
+	started         time.Time
+	running         bool
+	progress        []string
+}
+
+type approvalState struct {
+	req      agent.ApprovalRequest
+	reply    chan agent.ApprovalResponse
+	choice   int
+	feedback bool
+	confirm  bool
+	typed    string
+}
+
+type questionState struct {
+	q      tools.Question
+	reply  chan string
+	choice int
+	custom bool
+	typed  string
+}
+
+type cmdDoneMsg struct {
+	id     string
+	ev     agent.Event
+	notice string
+}
+
+type model struct {
+	ctx    context.Context
+	app    *app.App
+	width  int
+	input  textarea.Model
+	spin   spinner.Model
+	md     markdown
+	cancel context.CancelFunc
+
+	running    bool
+	streaming  strings.Builder
+	thinking   strings.Builder
+	turnStart  time.Time
+	tools      map[string]*toolView
+	order      []string
+	approval   *approvalState
+	question   *questionState
+	history    []string
+	histIdx    int
+	queue      []string
+	lastCtrlC  time.Time
+	ctxTokens  int
+	window     int
+	cost       float64
+	total      llm.Usage
+	initial    string
+	welcomed   bool
+	cmdSeq     int
+	suggestion []command
+}
+
+func newModel(ctx context.Context, a *app.App, initial string) model {
+	t := ui.Current()
+	ta := textarea.New()
+	ta.ShowLineNumbers = false
+	ta.Placeholder = "Describe the infrastructure you want, ask about your Terraform, or type / for commands"
+	ta.DynamicHeight = true
+	ta.MinHeight = 1
+	ta.MaxHeight = 10
+	ta.CharLimit = 0
+	ta.SetPromptFunc(2, func(info textarea.PromptInfo) string {
+		if info.LineNumber == 0 {
+			return t.Prompt.Render("› ")
+		}
+		return "  "
+	})
+	st := textarea.DefaultStyles(t.Dark)
+	st.Focused.CursorLine = lipgloss.NewStyle()
+	st.Focused.Placeholder = t.Faint
+	st.Blurred.Placeholder = t.Faint
+	st.Cursor.Color = t.Primary
+	ta.SetStyles(st)
+	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j", "alt+enter"))
+	ta.Focus()
+	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
+	sp.Style = t.Fg(t.Primary)
+	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100}
+}
+
+func (m model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.welcome()}
+	if strings.TrimSpace(m.initial) != "" {
+		prompt := m.initial
+		cmds = append(cmds, func() tea.Msg { return submitMsg{prompt} })
+	}
+	return tea.Sequence(cmds...)
+}
+
+type submitMsg struct{ text string }
+
+func (m model) welcome() tea.Cmd {
+	return func() tea.Msg { return welcomeMsg{} }
+}
+
+type welcomeMsg struct{}
+
+func (m model) welcomeText() string {
+	t := ui.Current()
+	a := m.app
+	var b strings.Builder
+	b.WriteString(ui.Logo(m.width) + "\n\n")
+	tf := "terraform not found"
+	if a.Facts.Terraform != nil {
+		tf = a.Facts.Terraform.Display()
+	}
+	line := func(label, value string) {
+		b.WriteString("  " + t.Faint.Render(fmt.Sprintf("%-10s", label)) + value + "\n")
+	}
+	line("model", a.ModelKey+t.Faint.Render("  ·  effort "+a.Agent.Effort()))
+	line("project", a.Root)
+	line("toolchain", tf+t.Faint.Render("  ·  scanners: "+orNone(strings.Join(a.Facts.Scanners, ", "))))
+	line("safety", modeBadge(string(a.Perms.Mode()))+" "+targetBadge(a.Target())+t.Faint.Render("  shift+tab mode  ·  /target sandbox|cloud|none"))
+	if len(a.Loaded.UntrustedKeys) > 0 {
+		b.WriteString("\n  " + t.Fg(t.Warning).Render("! ") + "This project's config sets " + strings.Join(a.Loaded.UntrustedKeys, ", ") +
+			"; they stay off until you trust the folder: " + t.Code.Render(brand.Binary+" config trust") + "\n")
+	}
+	if a.Opts.Continue || a.Opts.Resume != "" {
+		b.WriteString("\n  " + t.Faint.Render(fmt.Sprintf("Resumed session %s with %d messages.", a.Session.ID, len(a.Agent.History()))) + "\n")
+	}
+	b.WriteString("\n  " + t.Faint.Render("/help for commands  ·  enter to send, shift+enter for a new line  ·  esc interrupts") + "\n")
+	return b.String()
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none installed"
+	}
+	return s
+}
+
+// debugLog writes every message to the file named by TERRAFY_TUI_LOG.
+func debugLog(msg tea.Msg) {
+	path := os.Getenv(brand.EnvVar("TUI_LOG"))
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	switch msg.(type) {
+	case tea.EnvMsg, approvalMsg, questionMsg:
+		// Environment variables can hold secrets; log only the type.
+		fmt.Fprintf(f, "%s %T\n", time.Now().Format("15:04:05.000"), msg)
+		return
+	}
+	fmt.Fprintf(f, "%s %T %+v\n", time.Now().Format("15:04:05.000"), msg, msg)
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	debugLog(msg)
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.input.SetWidth(max(msg.Width-4, 20))
+		if !m.welcomed {
+			m.welcomed = true
+			return m, tea.Println(m.welcomeText())
+		}
+		return m, nil
+
+	case welcomeMsg:
+		if !m.welcomed {
+			m.welcomed = true
+			return m, tea.Println(m.welcomeText())
+		}
+		return m, nil
+
+	case submitMsg:
+		return m.submit(msg.text)
+
+	case spinner.TickMsg:
+		if !m.running && len(m.tools) == 0 {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+
+	case agentMsg:
+		return m.handleEvent(msg.ev)
+
+	case runDoneMsg:
+		m.running = false
+		m.cancel = nil
+		var cmds []tea.Cmd
+		if s := strings.TrimSpace(m.streaming.String()); s != "" {
+			cmds = append(cmds, tea.Println(m.md.render(s, m.width)))
+		}
+		m.streaming.Reset()
+		m.thinking.Reset()
+		m.tools = map[string]*toolView{}
+		m.order = nil
+		if msg.err != nil {
+			cmds = append(cmds, tea.Println(ui.Current().Fg(ui.Current().Error).Render("  ✗ "+msg.err.Error())))
+		}
+		if len(m.queue) > 0 {
+			next := m.queue[0]
+			m.queue = m.queue[1:]
+			cmds = append(cmds, func() tea.Msg { return submitMsg{next} })
+		}
+		return m, tea.Sequence(cmds...)
+
+	case cmdDoneMsg:
+		delete(m.tools, msg.id)
+		m.removeOrder(msg.id)
+		if msg.notice != "" {
+			return m, tea.Println(msg.notice)
+		}
+		if msg.ev.Result != nil {
+			return m, tea.Println(renderToolEnd(msg.ev, m.width))
+		}
+		return m, nil
+
+	case approvalMsg:
+		if tv, ok := m.tools[msg.req.CallID]; ok {
+			tv.title = msg.req.Action.Summary + "  (waiting for approval)"
+		}
+		st := &approvalState{req: msg.req, reply: msg.reply}
+		st.confirm = msg.req.Tool == "tf_apply"
+		m.approval = st
+		return m, nil
+
+	case questionMsg:
+		m.question = &questionState{q: msg.q, reply: msg.reply}
+		return m, nil
+
+	case tea.KeyPressMsg:
+		if m.approval != nil {
+			return m.approvalKey(msg)
+		}
+		if m.question != nil {
+			return m.questionKey(msg)
+		}
+		return m.key(msg)
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+func (m *model) removeOrder(id string) {
+	for i, x := range m.order {
+		if x == id {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			return
+		}
+	}
+}
+
+func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		if time.Since(m.lastCtrlC) < 2*time.Second {
+			return m, m.quit()
+		}
+		if m.running && m.cancel != nil {
+			m.cancel()
+			m.lastCtrlC = time.Now()
+			return m, tea.Println(ui.Current().Faint.Render("  Interrupting. Press ctrl+c again to exit."))
+		}
+		if strings.TrimSpace(m.input.Value()) != "" {
+			m.input.Reset()
+			return m, nil
+		}
+		if time.Since(m.lastCtrlC) < 2*time.Second {
+			return m, m.quit()
+		}
+		m.lastCtrlC = time.Now()
+		return m, tea.Println(ui.Current().Faint.Render("  Press ctrl+c again to exit."))
+	case "ctrl+d":
+		if strings.TrimSpace(m.input.Value()) == "" {
+			return m, m.quit()
+		}
+	case "esc":
+		if m.running && m.cancel != nil {
+			m.cancel()
+			return m, nil
+		}
+		m.suggestion = nil
+		return m, nil
+	case "shift+tab":
+		modes := []string{"default", "accept-edits", "plan", "auto"}
+		cur := string(m.app.Perms.Mode())
+		next := modes[0]
+		for i, md := range modes {
+			if md == cur {
+				next = modes[(i+1)%len(modes)]
+			}
+		}
+		m.app.Perms.SetMode(permMode(next))
+		return m, nil
+	case "tab":
+		if len(m.suggestion) > 0 {
+			m.input.SetValue("/" + m.suggestion[0].name + " ")
+			m.input.MoveToEnd()
+			m.suggestion = nil
+			return m, nil
+		}
+	case "enter":
+		text := strings.TrimSpace(m.input.Value())
+		if text == "" {
+			return m, nil
+		}
+		if len(m.suggestion) > 0 && strings.HasPrefix(text, "/") && !strings.Contains(text, " ") {
+			exact := false
+			for _, c := range m.suggestion {
+				if "/"+c.name == text {
+					exact = true
+				}
+			}
+			if !exact {
+				text = "/" + m.suggestion[0].name
+			}
+		}
+		m.input.Reset()
+		m.suggestion = nil
+		m.history = append(m.history, text)
+		m.histIdx = len(m.history)
+		return m.submit(text)
+	case "up":
+		if m.input.LineCount() <= 1 && len(m.history) > 0 && m.histIdx > 0 {
+			m.histIdx--
+			m.input.SetValue(m.history[m.histIdx])
+			m.input.MoveToEnd()
+			return m, nil
+		}
+	case "down":
+		if m.input.LineCount() <= 1 && m.histIdx < len(m.history) {
+			m.histIdx++
+			if m.histIdx == len(m.history) {
+				m.input.Reset()
+			} else {
+				m.input.SetValue(m.history[m.histIdx])
+				m.input.MoveToEnd()
+			}
+			return m, nil
+		}
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.suggestion = suggest(m.input.Value())
+	return m, cmd
+}
+
+func (m model) quit() tea.Cmd {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	t := ui.Current()
+	bye := t.Faint.Render(fmt.Sprintf("  Session saved. Resume with %s -r %s", brand.Binary, m.app.Session.ID))
+	return tea.Sequence(tea.Println(bye), tea.Quit)
+}
+
+func (m model) submit(text string) (tea.Model, tea.Cmd) {
+	if strings.HasPrefix(text, "/") {
+		return m.runCommand(text)
+	}
+	t := ui.Current()
+	echo := t.Fg(t.Primary).Bold(true).Render("› ") + strings.ReplaceAll(text, "\n", "\n  ")
+	if m.running {
+		m.queue = append(m.queue, text)
+		return m, tea.Println(echo + t.Faint.Render("  (queued)"))
+	}
+	return m, tea.Sequence(tea.Println("\n"+echo), m.startRun(text))
+}
+
+func (m *model) startRun(prompt string) tea.Cmd {
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.cancel = cancel
+	m.running = true
+	m.turnStart = time.Now()
+	a := m.app
+	return tea.Batch(m.spin.Tick, func() tea.Msg {
+		err := a.Agent.Run(ctx, prompt)
+		return runDoneMsg{err: err}
+	})
+}
+
+func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
+	t := ui.Current()
+	switch ev.Kind {
+	case agent.EvTurnStart:
+		m.streaming.Reset()
+	case agent.EvTextDelta:
+		m.streaming.WriteString(ev.Text)
+	case agent.EvThinkingDelta:
+		m.thinking.WriteString(ev.Text)
+	case agent.EvAssistantDone:
+		var cmds []tea.Cmd
+		if th := strings.TrimSpace(m.thinking.String()); th != "" && m.app.Cfg.UI.ShowThinking {
+			short, more := truncateLines(th, 4)
+			txt := t.Faint.Italic(true).Render("  ✻ " + strings.ReplaceAll(clipLines(short, m.width-6), "\n", "\n    "))
+			if more > 0 {
+				txt += t.Faint.Render(fmt.Sprintf(" …(%d more lines)", more))
+			}
+			cmds = append(cmds, tea.Println(txt))
+		}
+		m.thinking.Reset()
+		if ev.Message != nil {
+			if txt := strings.TrimSpace(ev.Message.Text()); txt != "" {
+				cmds = append(cmds, tea.Println(m.md.render(txt, m.width)))
+			}
+		}
+		m.streaming.Reset()
+		return m, tea.Sequence(cmds...)
+	case agent.EvToolPending:
+		if _, ok := m.tools[ev.CallID]; !ok {
+			m.tools[ev.CallID] = &toolView{id: ev.CallID, name: ev.ToolName, title: "", started: time.Now()}
+			m.order = append(m.order, ev.CallID)
+		}
+	case agent.EvToolStart:
+		tv, ok := m.tools[ev.CallID]
+		if !ok {
+			tv = &toolView{id: ev.CallID, name: ev.ToolName}
+			m.tools[ev.CallID] = tv
+			m.order = append(m.order, ev.CallID)
+		}
+		tv.title = toolTitle(ev)
+		tv.running = true
+		tv.started = time.Now()
+		return m, m.spin.Tick
+	case agent.EvToolProgress:
+		if tv, ok := m.tools[ev.CallID]; ok {
+			for _, l := range strings.Split(strings.ReplaceAll(ev.Text, "\r", "\n"), "\n") {
+				if strings.TrimSpace(l) != "" {
+					tv.progress = append(tv.progress, l)
+				}
+			}
+			if len(tv.progress) > 4 {
+				tv.progress = tv.progress[len(tv.progress)-4:]
+			}
+		}
+	case agent.EvToolEnd:
+		delete(m.tools, ev.CallID)
+		m.removeOrder(ev.CallID)
+		return m, tea.Println(renderToolEnd(ev, m.width))
+	case agent.EvUsage:
+		m.ctxTokens, m.window, m.cost, m.total = ev.ContextTokens, ev.ContextWindow, ev.Cost, ev.Total
+	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
+		return m, tea.Println(renderNotice(ev))
+	case agent.EvError:
+		return m, tea.Println(t.Fg(t.Error).Render("  ✗ " + ev.Text))
+	case agent.EvTurnEnd:
+		if ev.Text == "interrupted" {
+			return m, tea.Println(t.Fg(t.Warning).Render("  ⏹ Interrupted. Tell Terrafy what to do instead."))
+		}
+	}
+	return m, nil
+}
+
+// View renders the live area.
+func (m model) View() tea.View {
+	t := ui.Current()
+	w := max(m.width, 40)
+	var b strings.Builder
+	if m.running {
+		if s := m.streaming.String(); strings.TrimSpace(s) != "" {
+			wrapped := lipgloss.NewStyle().Width(w - 2).Render(s)
+			lines := strings.Split(wrapped, "\n")
+			if len(lines) > 14 {
+				lines = lines[len(lines)-14:]
+			}
+			b.WriteString(strings.Join(lines, "\n") + "\n")
+		}
+	}
+	for _, id := range m.order {
+		tv := m.tools[id]
+		if tv == nil {
+			continue
+		}
+		elapsed := ""
+		if tv.running {
+			elapsed = t.Faint.Render(fmt.Sprintf("  %ds", int(time.Since(tv.started).Seconds())))
+		}
+		title := tv.title
+		if title == "" {
+			title = "preparing"
+		}
+		b.WriteString(m.spin.View() + " " + t.Bold.Render(tv.name) + " " + t.Faint.Render(clip(title, w-len(tv.name)-12)) + elapsed + "\n")
+		for _, p := range tv.progress {
+			b.WriteString(t.Faint.Render("    "+clip(p, w-6)) + "\n")
+		}
+	}
+	if m.running && len(m.order) == 0 && strings.TrimSpace(m.streaming.String()) == "" {
+		label := "Thinking"
+		if m.thinking.Len() > 0 {
+			label = "Reasoning"
+		}
+		b.WriteString(m.spin.View() + " " + t.Fg(t.Primary).Render(label) + t.Faint.Render(fmt.Sprintf("  %ds  ·  esc to interrupt", int(time.Since(m.turnStart).Seconds()))) + "\n")
+	}
+	if m.approval != nil {
+		b.WriteString(m.approvalView(w) + "\n")
+	} else if m.question != nil {
+		b.WriteString(m.questionView(w) + "\n")
+	} else {
+		box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.Subtle).Width(w).Padding(0, 1)
+		b.WriteString(box.Render(m.input.View()) + "\n")
+		if len(m.suggestion) > 0 {
+			for i, c := range m.suggestion {
+				if i == 8 {
+					break
+				}
+				name := t.Fg(t.Primary).Render(fmt.Sprintf("  /%-10s", c.name))
+				if i == 0 {
+					name = t.Fg(t.Primary).Bold(true).Render(fmt.Sprintf("› /%-10s", c.name))
+				}
+				b.WriteString(name + " " + t.Faint.Render(c.args) + " " + t.Faint.Render(c.desc) + "\n")
+			}
+		}
+	}
+	b.WriteString(m.statusLine(w))
+	v := tea.NewView(b.String())
+	v.WindowTitle = brand.Name + " · " + filepath.Base(m.app.Root)
+	return v
+}
+
+func (m model) statusLine(w int) string {
+	t := ui.Current()
+	left := modeBadge(string(m.app.Perms.Mode())) + " " + targetBadge(m.app.Target()) + "  " + t.Faint.Render(m.app.ModelKey+" · "+m.app.Agent.Effort())
+	var parts []string
+	if m.window > 0 && m.ctxTokens > 0 {
+		pct := m.ctxTokens * 100 / m.window
+		col := t.Muted
+		if pct > 70 {
+			col = t.Warning
+		}
+		parts = append(parts, t.Fg(col).Render(fmt.Sprintf("context %s (%d%%)", compactTokens(m.ctxTokens), pct)))
+	}
+	if m.app.Model.PriceKnown && m.cost > 0 {
+		parts = append(parts, t.Faint.Render(fmt.Sprintf("$%.2f", m.cost)))
+	}
+	if len(m.queue) > 0 {
+		parts = append(parts, t.Fg(t.Accent).Render(fmt.Sprintf("%d queued", len(m.queue))))
+	}
+	right := strings.Join(parts, t.Faint.Render(" · "))
+	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		return left
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+
+func (m model) approvalView(w int) string {
+	t := ui.Current()
+	st := m.approval
+	a := st.req.Action
+	riskColor := t.Primary
+	switch a.Risk {
+	case tools.RiskDangerous:
+		riskColor = t.Destroy
+	case tools.RiskNormal:
+		riskColor = t.Accent
+	}
+	var b strings.Builder
+	title := "Allow this action?"
+	if a.Risk == tools.RiskDangerous {
+		title = "Allow this DANGEROUS action?"
+	}
+	b.WriteString(t.Fg(riskColor).Bold(true).Render(title) + "\n\n")
+	b.WriteString(t.Bold.Render(st.req.Tool) + "  " + clip(a.Summary, w-10) + "\n")
+	for _, r := range a.Reasons {
+		b.WriteString(t.Faint.Render("  "+clip(r, w-8)) + "\n")
+	}
+	if a.Preview != "" {
+		prev := a.Preview
+		if strings.Contains(prev, "\n@@") || strings.HasPrefix(prev, "--- ") {
+			prev = renderDiff(prev, 16)
+		} else {
+			prev, _ = truncateLines(prev, 16)
+			prev = t.Code.Render(clipLines(prev, w-8))
+		}
+		b.WriteString("\n" + indent(prev, "  ") + "\n")
+	}
+	b.WriteString("\n")
+	if st.confirm && st.choice == 0 {
+		b.WriteString(t.Fg(t.Destroy).Render("Type apply and press enter to change real infrastructure: ") + st.typed + "█\n")
+	}
+	if st.feedback {
+		b.WriteString(t.Fg(t.Accent).Render("Tell Terrafy what to do instead: ") + st.typed + "█\n")
+	} else {
+		for i, opt := range m.approvalOptions() {
+			prefix := "  "
+			style := t.Faint
+			if i == st.choice {
+				prefix = t.Fg(t.Primary).Render("❯ ")
+				style = lipgloss.NewStyle().Bold(true)
+			}
+			b.WriteString(prefix + style.Render(fmt.Sprintf("%d. %s", i+1, opt)) + "\n")
+		}
+	}
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(riskColor).Width(w).Padding(0, 1)
+	return box.Render(strings.TrimRight(b.String(), "\n"))
+}
+
+func (m model) approvalOptions() []string {
+	a := m.approval.req.Action
+	opts := []string{"Yes"}
+	if a.RuleHint != "" && a.Risk != tools.RiskDangerous {
+		opts = append(opts, "Yes, and do not ask again for "+a.RuleHint+" this session")
+	}
+	if a.Kind == tools.KindEdit {
+		opts = append(opts, "Yes, accept all edits this session")
+	}
+	return append(opts, "No, and tell Terrafy what to do instead (esc)")
+}
+
+func (m model) approvalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	st := m.approval
+	opts := m.approvalOptions()
+	answer := func(r agent.ApprovalResponse) (tea.Model, tea.Cmd) {
+		st.reply <- r
+		m.approval = nil
+		return m, nil
+	}
+	if st.feedback {
+		switch msg.String() {
+		case "enter":
+			return answer(agent.ApprovalResponse{Allow: false, Feedback: st.typed})
+		case "esc":
+			return answer(agent.ApprovalResponse{Allow: false})
+		case "backspace":
+			if len(st.typed) > 0 {
+				st.typed = st.typed[:len(st.typed)-1]
+			}
+		default:
+			if msg.Text != "" {
+				st.typed += msg.Text
+			}
+		}
+		return m, nil
+	}
+	if st.confirm && st.choice == 0 {
+		switch msg.String() {
+		case "enter":
+			if strings.TrimSpace(st.typed) == "apply" {
+				return answer(agent.ApprovalResponse{Allow: true})
+			}
+			return m, nil
+		case "backspace":
+			if len(st.typed) > 0 {
+				st.typed = st.typed[:len(st.typed)-1]
+			}
+			return m, nil
+		case "up", "down", "esc", "ctrl+c":
+		default:
+			if msg.Text != "" {
+				st.typed += msg.Text
+			}
+			return m, nil
+		}
+	}
+	switch msg.String() {
+	case "up", "k":
+		st.choice = (st.choice - 1 + len(opts)) % len(opts)
+	case "down", "j":
+		st.choice = (st.choice + 1) % len(opts)
+	case "1", "2", "3", "4":
+		i := int(msg.String()[0] - '1')
+		if i < len(opts) {
+			st.choice = i
+			return m.approvalKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+		}
+	case "esc", "ctrl+c":
+		return answer(agent.ApprovalResponse{Allow: false})
+	case "enter":
+		opt := opts[st.choice]
+		switch {
+		case st.choice == len(opts)-1:
+			st.feedback = true
+			st.typed = ""
+			return m, nil
+		case strings.HasPrefix(opt, "Yes, and do not ask"):
+			return answer(agent.ApprovalResponse{Allow: true, Always: true})
+		case strings.HasPrefix(opt, "Yes, accept all edits"):
+			return answer(agent.ApprovalResponse{Allow: true, AcceptEdits: true})
+		default:
+			return answer(agent.ApprovalResponse{Allow: true})
+		}
+	}
+	return m, nil
+}
+
+func (m model) questionView(w int) string {
+	t := ui.Current()
+	st := m.question
+	var b strings.Builder
+	b.WriteString(t.Fg(t.Secondary).Bold(true).Render("Question") + "\n\n")
+	b.WriteString(lipgloss.NewStyle().Width(w-4).Render(st.q.Text) + "\n\n")
+	opts := append(append([]string{}, st.q.Options...), "Type an answer")
+	for i, o := range opts {
+		prefix := "  "
+		style := t.Faint
+		if i == st.choice {
+			prefix = t.Fg(t.Primary).Render("❯ ")
+			style = lipgloss.NewStyle().Bold(true)
+		}
+		b.WriteString(prefix + style.Render(fmt.Sprintf("%d. %s", i+1, o)) + "\n")
+	}
+	if st.custom {
+		b.WriteString("\n" + t.Fg(t.Accent).Render("Answer: ") + st.typed + "█\n")
+	}
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.Secondary).Width(w).Padding(0, 1)
+	return box.Render(strings.TrimRight(b.String(), "\n"))
+}
+
+func (m model) questionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	st := m.question
+	n := len(st.q.Options) + 1
+	answer := func(s string) (tea.Model, tea.Cmd) {
+		st.reply <- s
+		m.question = nil
+		t := ui.Current()
+		return m, tea.Println(t.Faint.Render("  ? "+clip(st.q.Text, m.width-6)) + "\n" + t.Fg(t.Primary).Render("  › ") + s)
+	}
+	if st.custom {
+		switch msg.String() {
+		case "enter":
+			if strings.TrimSpace(st.typed) != "" {
+				return answer(st.typed)
+			}
+		case "esc":
+			st.custom = false
+		case "backspace":
+			if len(st.typed) > 0 {
+				st.typed = st.typed[:len(st.typed)-1]
+			}
+		default:
+			if msg.Text != "" {
+				st.typed += msg.Text
+			}
+		}
+		return m, nil
+	}
+	switch msg.String() {
+	case "up", "k":
+		st.choice = (st.choice - 1 + n) % n
+	case "down", "j":
+		st.choice = (st.choice + 1) % n
+	case "esc", "ctrl+c":
+		return answer("")
+	case "enter":
+		if st.choice < len(st.q.Options) {
+			return answer(st.q.Options[st.choice])
+		}
+		st.custom = true
+	default:
+		if s := msg.String(); len(s) == 1 && s[0] >= '1' && s[0] <= '9' {
+			i := int(s[0] - '1')
+			if i < len(st.q.Options) {
+				return answer(st.q.Options[i])
+			}
+			if i == len(st.q.Options) {
+				st.custom = true
+			}
+		}
+	}
+	return m, nil
+}
+
+func homeRel(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home) {
+		return "~" + strings.TrimPrefix(p, home)
+	}
+	return p
+}

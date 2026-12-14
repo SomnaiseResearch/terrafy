@@ -1,0 +1,378 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/ansi"
+	"charm.land/glamour/v2/styles"
+	"charm.land/lipgloss/v2"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/sandbox"
+	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terra/internal/tftools"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terra/internal/ui"
+)
+
+// markdown renders assistant text with brand colors.
+type markdown struct {
+	width int
+	r     *glamour.TermRenderer
+}
+
+func strPtr(s string) *string { return &s }
+
+func (md *markdown) render(text string, width int) string {
+	if width < 20 {
+		width = 80
+	}
+	if md.r == nil || md.width != width {
+		t := ui.Current()
+		var cfg ansi.StyleConfig
+		if t.Dark {
+			cfg = styles.DarkStyleConfig
+		} else {
+			cfg = styles.LightStyleConfig
+		}
+		p := t.Palette
+		cfg.Document.Margin = nil
+		cfg.Document.BlockPrefix = ""
+		cfg.Document.BlockSuffix = ""
+		cfg.Heading.Color = strPtr(p.Primary)
+		cfg.H1.Color = strPtr(p.Primary)
+		cfg.H1.BackgroundColor = nil
+		cfg.H1.Prefix = "# "
+		cfg.H2.Color = strPtr(p.Primary)
+		cfg.H3.Color = strPtr(p.Accent)
+		cfg.Link.Color = strPtr(p.Secondary)
+		cfg.LinkText.Color = strPtr(p.Secondary)
+		cfg.Code.Color = strPtr(p.Accent)
+		cfg.Code.BackgroundColor = nil
+		cfg.Code.Prefix = ""
+		cfg.Code.Suffix = ""
+		cfg.Item.BlockPrefix = "• "
+		r, err := glamour.NewTermRenderer(glamour.WithStyles(cfg), glamour.WithWordWrap(width-2))
+		if err != nil {
+			return text
+		}
+		md.r, md.width = r, width
+	}
+	out, err := md.r.Render(text)
+	if err != nil {
+		return text
+	}
+	return strings.Trim(out, "\n")
+}
+
+func indent(s, prefix string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = prefix + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+func truncateLines(s string, n int) (string, int) {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) <= n {
+		return strings.Join(lines, "\n"), 0
+	}
+	return strings.Join(lines[:n], "\n"), len(lines) - n
+}
+
+func clip(s string, w int) string {
+	if w <= 4 {
+		return s
+	}
+	if lipgloss.Width(s) <= w {
+		return s
+	}
+	r := []rune(s)
+	if len(r) > w-1 {
+		r = r[:w-1]
+	}
+	return string(r) + "…"
+}
+
+// renderDiff colors a unified diff.
+func renderDiff(d string, max int) string {
+	t := ui.Current()
+	var out []string
+	shown := 0
+	lines := strings.Split(strings.TrimRight(d, "\n"), "\n")
+	for _, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "---"), strings.HasPrefix(l, "+++"):
+			continue
+		case strings.HasPrefix(l, "@@"):
+			out = append(out, t.Fg(t.Secondary).Faint(true).Render(l))
+		case strings.HasPrefix(l, "+"):
+			out = append(out, t.Fg(t.Create).Render(l))
+		case strings.HasPrefix(l, "-"):
+			out = append(out, t.Fg(t.Destroy).Render(l))
+		default:
+			out = append(out, t.Faint.Render(l))
+		}
+		shown++
+		if shown >= max {
+			if rest := len(lines) - shown - 2; rest > 0 {
+				out = append(out, t.Faint.Render(fmt.Sprintf("… %d more lines", rest)))
+			}
+			break
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func toolTitle(ev agent.Event) string {
+	if ev.Action != nil && ev.Action.Summary != "" {
+		return ev.Action.Summary
+	}
+	return ev.ToolName
+}
+
+// renderToolEnd renders a finished tool call for the scrollback.
+func renderToolEnd(ev agent.Event, width int) string {
+	t := ui.Current()
+	res := ev.Result
+	if res == nil {
+		return ""
+	}
+	bullet := t.Fg(t.Primary).Render("●")
+	if res.IsError {
+		bullet = t.Fg(t.Error).Render("●")
+	}
+	name := t.Bold.Render(ev.ToolName)
+	title := clip(toolTitle(ev), width-len(ev.ToolName)-6)
+	var b strings.Builder
+	b.WriteString(bullet + " " + name + " " + t.Faint.Render(title) + "\n")
+	summary := res.Summary
+	if summary == "" {
+		summary = firstLine(res.Content)
+	}
+	color := t.Muted
+	if res.IsError {
+		color = t.Error
+	}
+	b.WriteString(t.Faint.Render("  ⎿ ") + t.Fg(color).Render(clip(summary, width-6)))
+	switch d := res.Display.(type) {
+	case *tools.DiffDisplay:
+		if d.Diff != "" {
+			b.WriteString("\n" + indent(renderDiff(d.Diff, 40), "    "))
+		}
+	case *tools.CommandDisplay:
+		out, more := truncateLines(strings.TrimSpace(d.Output), 6)
+		if strings.TrimSpace(out) != "" && (res.IsError || ev.ToolName == "bash") {
+			if len(strings.Split(strings.TrimSpace(d.Output), "\n")) > 6 {
+				lines := strings.Split(strings.TrimSpace(d.Output), "\n")
+				out = strings.Join(lines[len(lines)-6:], "\n")
+				more = len(lines) - 6
+			}
+			b.WriteString("\n" + indent(t.Faint.Render(clipLines(out, width-6)), "    "))
+			if more > 0 {
+				b.WriteString("\n" + t.Faint.Render(fmt.Sprintf("    (%d earlier lines)", more)))
+			}
+		}
+	case *tools.TodoDisplay:
+		b.WriteString("\n" + renderTodos(d.Items))
+	case *tftools.PlanDisplay:
+		b.WriteString("\n" + renderPlan(d, width))
+	case *scan.Report:
+		b.WriteString("\n" + renderScan(d, width))
+	case *sandbox.Result:
+		b.WriteString("\n" + renderSandbox(d, width))
+	default:
+		if res.IsError {
+			out, _ := truncateLines(res.Content, 6)
+			if out != summary {
+				b.WriteString("\n" + indent(t.Fg(t.Error).Faint(true).Render(clipLines(out, width-6)), "    "))
+			}
+		}
+	}
+	return b.String()
+}
+
+func clipLines(s string, w int) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = clip(l, w)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func renderTodos(items []tools.Todo) string {
+	t := ui.Current()
+	var lines []string
+	for _, it := range items {
+		switch it.Status {
+		case "completed":
+			lines = append(lines, "    "+t.Fg(t.Success).Render("✓ ")+t.Faint.Strikethrough(true).Render(it.Content))
+		case "in_progress":
+			lines = append(lines, "    "+t.Fg(t.Primary).Render("◐ ")+t.Bold.Render(it.Content))
+		default:
+			lines = append(lines, "    "+t.Faint.Render("○ "+it.Content))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderPlan(d *tftools.PlanDisplay, width int) string {
+	t := ui.Current()
+	a := d.Analysis
+	if a == nil {
+		return ""
+	}
+	counts := fmt.Sprintf("%s  %s  %s  %s",
+		t.Fg(t.Create).Render(fmt.Sprintf("+%d create", a.Create)),
+		t.Fg(t.Update).Render(fmt.Sprintf("~%d update", a.Update)),
+		t.Fg(t.Replace).Render(fmt.Sprintf("±%d replace", a.Replace)),
+		t.Fg(t.Destroy).Render(fmt.Sprintf("-%d destroy", a.Delete)))
+	lines := []string{"    " + counts}
+	for i, c := range a.Changes {
+		if i == 14 {
+			lines = append(lines, t.Faint.Render(fmt.Sprintf("    … %d more changes", len(a.Changes)-14)))
+			break
+		}
+		sym := map[string]string{"create": "+", "update": "~", "replace": "±", "delete": "-", "read": "<"}[c.Action]
+		badge := ""
+		switch c.Risk {
+		case "critical":
+			badge = " " + t.Badge("CRITICAL", t.Critical)
+		case "high":
+			badge = " " + t.Badge("HIGH", t.High)
+		}
+		line := "    " + t.Fg(t.Action(c.Action)).Render(sym+" "+c.Address) + badge
+		lines = append(lines, clip(line, width+40))
+		for _, n := range c.Notes {
+			lines = append(lines, t.Faint.Render("        "+clip(n, width-10)))
+		}
+	}
+	if len(a.MoveHints) > 0 {
+		lines = append(lines, t.Fg(t.Warning).Render("    possible renames: add moved blocks to avoid destroy and create"))
+	}
+	if len(a.Drift) > 0 {
+		lines = append(lines, t.Fg(t.Warning).Render(fmt.Sprintf("    drift: %d resources changed outside Terraform", len(a.Drift))))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderScan(r *scan.Report, width int) string {
+	t := ui.Current()
+	var lines []string
+	if len(r.Ran) > 0 {
+		lines = append(lines, t.Faint.Render("    "+strings.Join(r.Ran, " · ")+"  ·  "+r.Duration.Round(100*time.Millisecond).String()))
+	}
+	for i, f := range r.Findings {
+		if i == 10 {
+			lines = append(lines, t.Faint.Render(fmt.Sprintf("    … %d more findings", len(r.Findings)-10)))
+			break
+		}
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
+		lines = append(lines, "    "+sev+" "+clip(f.Title, width-40)+t.Faint.Render("  "+loc))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderSandbox(r *sandbox.Result, width int) string {
+	t := ui.Current()
+	var lines []string
+	if r.Applied {
+		lines = append(lines, "    "+t.Fg(t.Success).Render(fmt.Sprintf("applied %d resources on %s", len(r.Resources), r.Engine))+t.Faint.Render(fmt.Sprintf("  ·  account %s  ·  %s", r.Account, r.Duration.Round(time.Second))))
+		for i, res := range r.Resources {
+			if i == 8 {
+				lines = append(lines, t.Faint.Render(fmt.Sprintf("      … %d more", len(r.Resources)-8)))
+				break
+			}
+			lines = append(lines, "      "+t.Fg(t.Create).Render("+ "+res))
+		}
+		if r.Destroyed {
+			lines = append(lines, t.Faint.Render("    destroyed again"))
+		}
+	} else {
+		lines = append(lines, "    "+t.Fg(t.Error).Render(clip(r.Error, width-6)))
+		for _, k := range r.KnownIssues {
+			lines = append(lines, t.Fg(t.Warning).Render("    "+clip(k, width-6)))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderNotice renders an informational line.
+func renderNotice(ev agent.Event) string {
+	t := ui.Current()
+	switch ev.Level {
+	case agent.LevelWarn:
+		return t.Fg(t.Warning).Render("  ! ") + ev.Text
+	case agent.LevelError:
+		return t.Fg(t.Error).Render("  ✗ ") + ev.Text
+	}
+	return t.Faint.Render("  · " + ev.Text)
+}
+
+// inputSummary describes a pending tool call while its input streams.
+func inputSummary(raw json.RawMessage) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	for _, k := range []string{"command", "path", "dir", "type", "pattern", "query", "url", "op"} {
+		if v, ok := m[k].(string); ok && v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func modeBadge(mode string) string {
+	t := ui.Current()
+	switch mode {
+	case "accept-edits":
+		return t.Badge(" ACCEPT EDITS ", t.Accent)
+	case "plan":
+		return t.Badge(" PLAN MODE ", t.Secondary)
+	case "auto":
+		return t.Badge(" AUTO ", t.Warning)
+	}
+	return t.Badge(" ASK ", t.Primary)
+}
+
+func targetBadge(target string) string {
+	t := ui.Current()
+	switch target {
+	case "cloud":
+		return t.Badge("CLOUD", t.Destroy)
+	case "none":
+		return t.Badge("PLAN ONLY", t.Muted)
+	}
+	return t.Badge("SANDBOX", t.Create)
+}
+
+func compactTokens(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 1000:
+		return fmt.Sprintf("%.1fk", float64(n)/1e3)
+	}
+	return fmt.Sprint(n)
+}
+
+var _ = brand.Name
