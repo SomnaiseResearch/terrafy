@@ -171,7 +171,7 @@ func (c *Console) Help() {
 	for _, row := range [][2]string{
 		{"inspect", "Map modules, provider locks and references"},
 		{"check", "Review code quality and security locally"},
-		{"review test|tflint|trivy", "Check the proposed files with external tools"},
+		{"review all|test|SCANNER", "Check the proposed files with external tools"},
 		{"verify [fresh]", "Validate a copy, fresh downloads dependencies"},
 		{"draft PROVIDER TYPE NAME", "Generate typed HCL from installed schema"},
 		{"rename TYPE.OLD NEW", "Stage references and a moved block"},

@@ -15,6 +15,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/project"
+	"github.com/SomnaiseResearch/terra/internal/scan"
 	"github.com/SomnaiseResearch/terra/internal/tf"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 	"github.com/SomnaiseResearch/terra/internal/ui"
@@ -29,7 +30,7 @@ Usage
   terra [-C DIR] -p "TASK"              One read-only run with a proposed diff
   terra [-C DIR] inspect                Show HCL map and locked providers
   terra [-C DIR] [-json] check          Audit HCL without a model
-  terra [-C DIR] review test|tflint|trivy Check the proposal with external tools
+  terra [-C DIR] review all|test|SCANNER    Run security scanners or plan-only tests
   terra [-C DIR] verify [fresh]         Check the proposal, optionally initialize a copy
   terra [-C DIR] draft PROVIDER TYPE NAME  Generate HCL from a local schema
   terra [-C DIR] rename TYPE.OLD NEW    Preview a resource migration
@@ -65,7 +66,7 @@ func main() {
 func run() error {
 	dir := flag.String("C", ".", "Terraform root module")
 	task := flag.String("p", "", "run a single prompt")
-	asJSON := flag.Bool("json", false, "machine-readable check output")
+	asJSON := flag.Bool("json", false, "machine-readable check and scanner output")
 	showVersion := flag.Bool("version", false, "print version")
 	model := flag.String("model", "", "override the model name")
 	budget := flag.Int("steps", 24, "maximum model calls per request")
@@ -179,7 +180,7 @@ func (a *app) command(ctx context.Context, args []string) error {
 		} else {
 			a.Line("Model   " + a.session.Config.Model + " (configured)")
 		}
-		for _, tool := range []string{"terraform", "git", "aws", "az", "gcloud", "tflint", "trivy", "checkov"} {
+		for _, tool := range append([]string{"terraform", "git", "aws", "az", "gcloud"}, scan.Names...) {
 			path, err := exec.LookPath(tool)
 			if err != nil {
 				path = "—"
@@ -256,9 +257,40 @@ func (a *app) command(ctx context.Context, args []string) error {
 		a.Diff(p.Diff())
 	case "review":
 		if len(args) != 1 {
-			return errors.New("usage: review test|tflint|trivy")
+			return errors.New("usage: review all|test|tflint|trivy|checkov|tfsec|terrascan|kics|gitleaks|conftest")
 		}
-		return printResult(tf.Review(ctx, p, args[0]))
+		if args[0] == "test" {
+			return printResult(tf.Test(ctx, p))
+		}
+		reports, err := scan.Run(ctx, p, args[0])
+		if err != nil {
+			return err
+		}
+		if a.asJSON {
+			if err := json.NewEncoder(os.Stdout).Encode(reports); err != nil {
+				return err
+			}
+		} else {
+			a.Line(scan.Format(reports))
+		}
+		detected, registered := false, false
+		for _, r := range reports {
+			if r.Status == "error" || r.Status == "missing" && args[0] != "all" {
+				return fmt.Errorf("incomplete scan: %s (%s)", r.Tool, r.Detail)
+			}
+			if r.Status == "findings" {
+				detected = true
+			}
+			if r.Status != "missing" {
+				registered = true
+			}
+		}
+		if !registered {
+			return errors.New("no installed scanners")
+		}
+		if detected {
+			return findings
+		}
 	case "verify":
 		if len(args) == 1 && args[0] == "fresh" {
 			return printResult(k.VerifyFresh(ctx))

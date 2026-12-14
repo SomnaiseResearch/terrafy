@@ -3,7 +3,7 @@ package tf
 import (
 	"os"
 	"path/filepath"
-	"strings"
+
 	"testing"
 )
 
@@ -17,14 +17,5 @@ run "b" { command = apply }`} {
 		if planOnly(dir) == nil {
 			t.Fatal(test)
 		}
-	}
-}
-func TestFilterScannerResults(t *testing.T) {
-	s, err := trivyReport([]byte(`{"Results":[{"Target":"a.tf","Misconfigurations":[{"ID":"AWS-001","Title":"public","CauseMetadata":{"StartLine":10,"Code":"secret"}}]}]}`))
-	if err != nil || !strings.Contains(s, "a.tf:10") || strings.Contains(s, "secret") {
-		t.Fatal(s, err)
-	}
-	if _, err := lintReport([]byte(`{"issues":[],"errors":[{}]}`)); err == nil {
-		t.Fatal("ignored scanner error")
 	}
 }

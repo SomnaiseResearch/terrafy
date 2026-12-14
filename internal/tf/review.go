@@ -16,88 +16,24 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 )
 
-// Review runs external tools against staged Terraform, without passing raw
-// scanner results (which can include code and input values) to the model.
-func Review(ctx context.Context, p *project.Project, tool string) (string, error) {
+// Test runs only explicit plan-mode tests against a temporary proposal.
+func Test(ctx context.Context, p *project.Project) (string, error) {
 	dir, err := os.MkdirTemp("", "terra-review-*")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	if err := snapshot(p, dir); err != nil {
+	if err := Snapshot(p, dir); err != nil {
 		return "", err
 	}
-	switch tool {
-	case "tflint":
-		raw, err := runner.Run(ctx, dir, []string{"TFLINT_NO_UPGRADE_CHECK=1"}, 8<<20, "tflint", "--format=json", "--force", "--recursive")
-		if err != nil {
-			return "", fmt.Errorf("TFLint failed: %w", err)
-		}
-		return lintReport(raw)
-	case "trivy":
-		raw, err := runner.Run(ctx, dir, nil, 24<<20, "trivy", "config", "--quiet", "--skip-version-check", "--skip-check-update", "--format", "json", ".")
-		if err != nil {
-			return "", fmt.Errorf("Trivy config failed: %w", err)
-		}
-		return trivyReport(raw)
-	case "test":
-		if err := planOnly(dir); err != nil {
-			return "", err
-		}
-		raw, err := runner.Run(ctx, dir, terraformEnv(p), 8<<20, "terraform", "test", "-json", "-no-color")
-		if err != nil && len(raw) == 0 {
-			return "", fmt.Errorf("terraform test: %w", err)
-		}
-		return testReport(raw, err)
-	default:
-		return "", errors.New("choose test, tflint or trivy")
+	if err := planOnly(dir); err != nil {
+		return "", err
 	}
-}
-
-func lintReport(raw []byte) (string, error) {
-	var report struct {
-		Issues []struct {
-			Rule    struct{ Name, Severity string }
-			Message string
-			Range   struct {
-				Filename string
-				Start    struct{ Line int }
-			}
-		}
-		Errors []json.RawMessage
+	raw, err := runner.Run(ctx, dir, terraformEnv(p), 8<<20, "terraform", "test", "-json", "-no-color")
+	if err != nil && len(raw) == 0 {
+		return "", fmt.Errorf("terraform test: %w", err)
 	}
-	if json.Unmarshal(raw, &report) != nil || report.Issues == nil || len(report.Errors) > 0 {
-		return "", errors.New("incomplete TFLint report")
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "TFLint · %d issues\n", len(report.Issues))
-	for _, issue := range report.Issues {
-		fmt.Fprintf(&out, "%s:%d %s %s · %s\n", issue.Range.Filename, issue.Range.Start.Line, issue.Rule.Severity, issue.Rule.Name, issue.Message)
-	}
-	return Redact(out.String()), nil
-}
-func trivyReport(raw []byte) (string, error) {
-	var report struct {
-		Results []struct {
-			Target            string
-			Misconfigurations []struct {
-				ID, Severity, Title string
-				CauseMetadata       struct{ StartLine int }
-			}
-		}
-	}
-	if json.Unmarshal(raw, &report) != nil || len(report.Results) == 0 {
-		return "", errors.New("no usable Trivy results")
-	}
-	var out strings.Builder
-	count := 0
-	for _, result := range report.Results {
-		for _, issue := range result.Misconfigurations {
-			fmt.Fprintf(&out, "%s:%d %s %s · %s\n", result.Target, issue.CauseMetadata.StartLine, issue.Severity, issue.ID, issue.Title)
-			count++
-		}
-	}
-	return fmt.Sprintf("Trivy · %d findings\n%s", count, Redact(out.String())), nil
+	return testReport(raw, err)
 }
 
 // terraform test defaults to apply. Check the actual copied test files.

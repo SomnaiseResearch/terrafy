@@ -41,7 +41,7 @@ func Run(ctx context.Context, dir string, extra []string, maxBytes int, program 
 		if strings.HasPrefix(k, "TERRA_") || k == "OPENAI_API_KEY" || k == "DEEPSEEK_API_KEY" || k == "BRAVE_API_KEY" || k == "ANTHROPIC_API_KEY" || k == "PWD" {
 			continue
 		}
-		if program == "terraform" && (strings.HasPrefix(k, "TF_") || strings.HasPrefix(k, "AWS_") || strings.HasPrefix(k, "ARM_") || strings.HasPrefix(k, "GOOGLE_")) {
+		if program != "/bin/sh" && program != "aws" && program != "gcloud" && program != "az" && (strings.HasPrefix(k, "BC_") || strings.HasPrefix(k, "PRISMA_") || strings.HasPrefix(k, "CKV_") || strings.HasPrefix(k, "TF_") || strings.HasPrefix(k, "AWS_") || strings.HasPrefix(k, "ARM_") || strings.HasPrefix(k, "GOOGLE_")) {
 			continue
 		}
 		cmd.Env = append(cmd.Env, item)

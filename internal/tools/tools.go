@@ -13,6 +13,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/project"
 	"github.com/SomnaiseResearch/terra/internal/runner"
+	"github.com/SomnaiseResearch/terra/internal/scan"
 	"github.com/SomnaiseResearch/terra/internal/tf"
 )
 
@@ -29,7 +30,7 @@ var Definitions = []Definition{
 	{"draft", "Generate typed HCL from required fields of an installed schema. Choose a short local label. Adapt to existing inputs and security requirements, then stage.", "provider kind name label"},
 	{"schema", "Query installed provider schema. provider=hashicorp/aws, kind=resource or data, name=aws_s3_bucket.", "provider kind name"},
 	{"docs", "Find versioned HashiCorp provider docs. Uses project lock or an explicit exact version when unlocked. Use full type name. Optional anchor selects a section.", "provider kind name version? anchor?"},
-	{"review", "Run one check against the proposed HCL. Choose tool=test for explicit plan-only Terraform tests, tflint for quality or trivy for security.", "tool"},
+	{"review", "Review proposed HCL. Use tool=all for all scanners, test for explicit plan-only tests, or one of tflint trivy checkov tfsec terrascan kics gitleaks conftest. Check every tool status.", "tool"},
 	{"verify_fresh", "For an uninitialized proposal, download dependencies using terraform init with the backend disabled, then verify in a disposable copy.", ""},
 	{"verify", "Run terraform fmt -check and validate -json in a temporary copy of the proposed root. May execute provider plugins.", ""},
 	{"web_search", "Search the public web with Brave. Use only public terms.", "query"},
@@ -183,7 +184,11 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 		if !k.ask("Review proposed files with "+a["tool"], "This can execute plugins, contact remote services or read cloud data.") {
 			return "", denied
 		}
-		return tf.Review(ctx, p, a["tool"])
+		if a["tool"] == "test" {
+			return tf.Test(ctx, p)
+		}
+		reports, err := scan.Run(ctx, p, a["tool"])
+		return scan.Format(reports), err
 	case "verify_fresh":
 		k.Checked = k.Revision
 		if !k.ask("Initialize and verify a temporary copy", "Downloads modules and runs provider code. Review the dependency sources first.\n"+k.SafeDiff()) {

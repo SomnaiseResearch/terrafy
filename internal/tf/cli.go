@@ -33,7 +33,7 @@ func validate(ctx context.Context, p *project.Project, fresh bool) (string, erro
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	if err := snapshot(p, dir); err != nil {
+	if err := Snapshot(p, dir); err != nil {
 		return "", err
 	}
 	env := terraformEnv(p)
@@ -187,7 +187,8 @@ func selectSchema(raw []byte, provider, kind, name, version string) (*schemaBloc
 	return item.Block, version, nil
 }
 
-func snapshot(p *project.Project, dir string) error {
+// Snapshot copies native configuration and the dependency lock into a private directory.
+func Snapshot(p *project.Project, dir string) error {
 	paths, err := p.Files(true)
 	if err != nil {
 		return err
