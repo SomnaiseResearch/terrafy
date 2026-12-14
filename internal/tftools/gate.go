@@ -90,6 +90,7 @@ type Gate struct {
 	prev      map[string]map[string]bool // module dir -> scanner finding keys of the last check
 	prevFiles map[string]map[string]bool // module dir -> files the last check covered (nil: all)
 	deployed  map[string]deployOutcome   // module dir + content hash -> deploy stage result
+	riskSeen  map[string]bool            // module dir + address -> destroy risk reported before
 }
 
 // compareRound records this round's scanner findings for dir and returns
@@ -308,6 +309,23 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					text += " (an offline plan with mock values: check whether this is a real problem before changing code)"
 				}
 				found = append(found, gateFinding{block, text})
+			}
+		}
+	}
+
+	// 2c. Existing objects the change would destroy: renames without moved
+	// blocks, count switched to for_each, resources moved into modules.
+	if m != nil && ctx.Err() == nil {
+		if risks := g.destroyRisks(ctx, dir); len(risks) > 0 {
+			blocking := 0
+			for _, r := range risks {
+				if r.blocking {
+					blocking++
+				}
+			}
+			found = append(found, risks...)
+			if blocking > 0 {
+				stage("plan", "fail", fmt.Sprintf("%d existing object(s) would be destroyed", len(risks)))
 			}
 		}
 	}
