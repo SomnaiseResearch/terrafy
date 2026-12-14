@@ -19,6 +19,8 @@ import (
 type Existing struct {
 	// Source names where the picture comes from: "state", "git" or "session".
 	Source string
+	// Where describes a git source in messages, such as "the last commit".
+	Where string
 	// Instances are full instance addresses from a state file, such as
 	// aws_subnet.private[0] or module.app.aws_s3_bucket.uploads.
 	Instances []string
@@ -252,7 +254,11 @@ func DestroyRisks(dir string, before Existing) ([]DestroyRisk, error) {
 		case "state":
 			msg = addr + " is in the state, but the configuration no longer declares it, so Terraform would destroy it."
 		case "git":
-			msg = addr + " is declared in the last commit but no longer: if it is deployed, Terraform would destroy it."
+			where := before.Where
+			if where == "" {
+				where = "the last commit"
+			}
+			msg = addr + " is declared in " + where + " but no longer: if it is deployed, Terraform would destroy it."
 		default:
 			msg = addr + " was declared before this change but no longer: if it is deployed, Terraform would destroy it."
 		}

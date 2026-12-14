@@ -85,6 +85,13 @@ var hclStart = hclStartPos()
 type Gate struct {
 	E   *Engine
 	Env *tools.Env
+	// BaseRef is the git revision that shows what exists before the
+	// change, for the destroy check (default HEAD; reviews use the merge
+	// base of the pull request).
+	BaseRef string
+	// Review marks a gate whose report people read (terrafy review):
+	// destroy risks are warnings there, not blocking.
+	Review bool
 
 	mu        sync.Mutex
 	prev      map[string]map[string]bool // module dir -> scanner finding keys of the last check
@@ -259,7 +266,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	}
 	if cfg.Validate && g.E.Runner.Bin != nil {
 		stage("validate", "running", rel)
-		res, err := g.E.Runner.Validate(ctx, dir, true, nil)
+		res, err := g.E.Runner.ValidateCopy(ctx, g.E.Root, dir)
 		switch {
 		case err != nil && configInvalid(err.Error()):
 			// init refused the configuration itself (duplicate blocks,

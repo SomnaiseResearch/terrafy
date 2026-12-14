@@ -49,6 +49,49 @@ func (r *Runner) Validate(ctx context.Context, dir string, allowInit bool, onOut
 	return res, nil
 }
 
+// ValidateCopy validates a module without touching it. An initialized
+// module is validated in place; otherwise the project is copied, the copy
+// is initialized from the plugin cache (see InitScratch) and validated.
+// That leaves no .terraform directory or lock file behind in the user's
+// workspace, needs no provider download, and never rewrites the shared
+// plugin cache, which an init of a directory without lock file does.
+func (r *Runner) ValidateCopy(ctx context.Context, projectRoot, moduleDir string) (*ValidateResult, error) {
+	if _, err := os.Stat(filepath.Join(moduleDir, ".terraform")); err == nil {
+		return r.Validate(ctx, moduleDir, false, nil)
+	}
+	work, err := os.MkdirTemp("", "terrafy-validate-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(work)
+	if err := copyConfig(projectRoot, work); err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(projectRoot, moduleDir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		// The module lies outside the project: copy it alone.
+		rel = "."
+		if err := copyConfig(moduleDir, work); err != nil {
+			return nil, err
+		}
+	}
+	dir := filepath.Join(work, rel)
+	out, err := r.InitScratch(ctx, dir, nil)
+	if err != nil {
+		return nil, err
+	}
+	res := &ValidateResult{InitOutput: out.Combined()}
+	if out.ExitCode != 0 {
+		return res, fmt.Errorf("init failed:\n%s", tail(out.Combined(), 4000))
+	}
+	v, err := r.Validate(ctx, dir, false, nil)
+	if err != nil {
+		return res, err
+	}
+	v.InitOutput = res.InitOutput
+	return v, nil
+}
+
 // FormatDiagnostics renders diagnostics with file, line and source snippet.
 func FormatDiagnostics(dir string, diags []tfjson.Diagnostic) string {
 	var b strings.Builder

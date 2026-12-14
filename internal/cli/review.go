@@ -34,7 +34,7 @@ func newReviewCmd() *cobra.Command {
 			"the pull request as a comment through the gh CLI. Exit code 2 when something blocks.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			files, err := changedTerraformFiles(ctx, base)
+			files, mergeBase, err := changedTerraformFiles(ctx, base)
 			if err != nil {
 				return err
 			}
@@ -46,7 +46,14 @@ func newReviewCmd() *cobra.Command {
 			for _, f := range files {
 				abs, _ := filepath.Abs(f)
 				if _, err := os.Stat(abs); err != nil {
-					continue // deleted
+					// A deleted file: check what remains of its module, so
+					// the destroy check sees the objects it declared.
+					if _, derr := os.Stat(filepath.Dir(abs)); derr == nil {
+						if _, ok := byDir[filepath.Dir(abs)]; !ok {
+							byDir[filepath.Dir(abs)] = nil
+						}
+					}
+					continue
 				}
 				byDir[filepath.Dir(abs)] = append(byDir[filepath.Dir(abs)], abs)
 			}
@@ -62,11 +69,17 @@ func newReviewCmd() *cobra.Command {
 				b.WriteString("No Terraform files changed.\n")
 			}
 			blocking := false
-			g := &tftools.Gate{E: e, Env: env}
+			g := &tftools.Gate{E: e, Env: env, BaseRef: mergeBase, Review: true}
 			for _, dir := range dirs {
 				var stages []reviewStage
 				text, ok := g.CheckModule(ctx, dir, byDir[dir], func(ev agent.Event) {
 					if ev.Kind == agent.EvGate && ev.GateStatus != "running" && ev.GateStage != "done" {
+						for i := range stages {
+							if stages[i].name == ev.GateStage {
+								stages[i] = reviewStage{ev.GateStage, ev.GateStatus, ev.Text} // the last status wins
+								return
+							}
+						}
 						stages = append(stages, reviewStage{ev.GateStage, ev.GateStatus, ev.Text})
 					}
 				})
@@ -87,15 +100,24 @@ func newReviewCmd() *cobra.Command {
 				if len(chips) > 0 {
 					b.WriteString(strings.Join(chips, " · ") + "\n\n")
 				}
-				var must, notes []string
+				var must, notes, destroys []string
 				for _, line := range strings.Split(text, "\n") {
 					line = strings.TrimSpace(line)
 					switch {
 					case strings.HasPrefix(line, "MUST FIX: "):
 						must = append(must, strings.TrimPrefix(line, "MUST FIX: "))
+					case strings.HasPrefix(line, "note: destroy: "):
+						destroys = append(destroys, strings.TrimPrefix(line, "note: destroy: "))
 					case strings.HasPrefix(line, "note: "):
 						notes = append(notes, strings.TrimPrefix(line, "note: "))
 					}
+				}
+				if len(destroys) > 0 {
+					b.WriteString("**⚠️ Would destroy existing objects** (check that this is intended)\n\n")
+					for _, d := range destroys {
+						b.WriteString("- " + d + "\n")
+					}
+					b.WriteString("\n")
 				}
 				if len(must) > 0 {
 					b.WriteString("**Must fix**\n\n")
@@ -143,15 +165,16 @@ func newReviewCmd() *cobra.Command {
 }
 
 // changedTerraformFiles lists .tf files changed between the merge base of
-// base and the working tree.
-func changedTerraformFiles(ctx context.Context, base string) ([]string, error) {
-	mb, err := exec.CommandContext(ctx, "git", "merge-base", base, "HEAD").Output()
+// base and the working tree, and returns the merge base.
+func changedTerraformFiles(ctx context.Context, base string) ([]string, string, error) {
+	mbOut, err := exec.CommandContext(ctx, "git", "merge-base", base, "HEAD").Output()
 	if err != nil {
-		return nil, fmt.Errorf("git merge-base %s HEAD: %w", base, err)
+		return nil, "", fmt.Errorf("git merge-base %s HEAD: %w", base, err)
 	}
-	out, err := exec.CommandContext(ctx, "git", "diff", "--name-only", strings.TrimSpace(string(mb))).Output()
+	mb := strings.TrimSpace(string(mbOut))
+	out, err := exec.CommandContext(ctx, "git", "diff", "--name-only", mb).Output()
 	if err != nil {
-		return nil, fmt.Errorf("git diff: %w", err)
+		return nil, "", fmt.Errorf("git diff: %w", err)
 	}
 	var files []string
 	for _, f := range strings.Split(string(out), "\n") {
@@ -159,7 +182,7 @@ func changedTerraformFiles(ctx context.Context, base string) ([]string, error) {
 			files = append(files, f)
 		}
 	}
-	return files, nil
+	return files, mb, nil
 }
 
 func postComment(ctx context.Context, pr, body string) error {

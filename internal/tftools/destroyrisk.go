@@ -19,7 +19,11 @@ func (g *Gate) existingFor(ctx context.Context, dir string) (terraform.Existing,
 			return ex, true
 		}
 	}
-	if ex, ok := gitExisting(ctx, dir); ok {
+	ref := g.BaseRef
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if ex, ok := gitExisting(ctx, dir, ref); ok {
 		return ex, true
 	}
 	if g.Env == nil || g.Env.Checkpoints == nil {
@@ -47,8 +51,8 @@ func (g *Gate) existingFor(ctx context.Context, dir string) (terraform.Existing,
 	return terraform.ExistingFromSources("session", files), true
 }
 
-// gitExisting reads the module's .tf files at HEAD.
-func gitExisting(ctx context.Context, dir string) (terraform.Existing, bool) {
+// gitExisting reads the module's .tf files at the git revision ref.
+func gitExisting(ctx context.Context, dir, ref string) (terraform.Existing, bool) {
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return terraform.Existing{}, false
@@ -69,7 +73,7 @@ func gitExisting(ctx context.Context, dir string) (terraform.Existing, bool) {
 	if rel != "." {
 		prefix = filepath.ToSlash(rel) + "/"
 	}
-	args := []string{"-C", root, "ls-tree", "--name-only", "HEAD"}
+	args := []string{"-C", root, "ls-tree", "--name-only", ref}
 	if prefix != "" {
 		args = append(args, "--", prefix) // git rejects an empty pathspec
 	}
@@ -82,12 +86,17 @@ func gitExisting(ctx context.Context, dir string) (terraform.Existing, bool) {
 		if !strings.HasSuffix(name, ".tf") {
 			continue
 		}
-		data, err := exec.CommandContext(ctx, "git", "-C", root, "show", "HEAD:"+name).Output()
+		data, err := exec.CommandContext(ctx, "git", "-C", root, "show", ref+":"+name).Output()
 		if err == nil {
 			files[name] = data
 		}
 	}
-	return terraform.ExistingFromSources("git", files), true
+	ex := terraform.ExistingFromSources("git", files)
+	ex.Where = "the last commit"
+	if ref != "HEAD" {
+		ex.Where = "the base of this branch"
+	}
+	return ex, true
 }
 
 func fileExists(p string) bool {
@@ -115,6 +124,12 @@ func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
 	}
 	var out []gateFinding
 	for _, r := range risks {
+		if g.Review {
+			// People read reviews; deleting on purpose is common in pull
+			// requests, so this warns without failing the check.
+			out = append(out, gateFinding{false, "destroy: " + r.Message})
+			continue
+		}
 		key := dir + "\x00" + r.Address
 		if g.riskSeen[key] {
 			out = append(out, gateFinding{false, "destroy: " + r.Message + " Kept after the warning, so it is treated as intended: say so in your answer."})
