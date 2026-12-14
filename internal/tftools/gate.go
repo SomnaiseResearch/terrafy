@@ -404,13 +404,15 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				passed = append(passed, fmt.Sprintf("%d finding(s) resolved since the last check", resolved))
 			}
 			for _, f := range shown {
-				// A finding blocks when the built-in policy pack reports it,
-				// when two scanners agree, or when it is critical. A single
-				// scanner's high rating is often a matter of taste (for example
-				// customer managed keys everywhere) and stays a note.
+				// A finding blocks when the built-in policy pack or TFLint
+				// rate it at the threshold themselves, when two scanners do,
+				// or when any tool rates it critical. A single scanner's high
+				// rating is often a matter of taste (for example customer
+				// managed keys everywhere) and stays a note, even when another
+				// tool reports the same problem at a lower severity.
 				// TFLint errors are correctness checks (invalid instance types,
 				// sizes, versions), not security opinions, so they block alone.
-				consensus := f.Confirmed()
+				consensus := f.ConfirmedAt(min)
 				isBlocking := scan.AtLeast(f.Severity, min) && consensus
 				if isBlocking {
 					blocking++
@@ -433,9 +435,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				if tool == "policy" {
 					tool = "policy-pack"
 				}
-				text := fmt.Sprintf("%s [%s] %s %s: %s (%s)", tool, f.Severity, loc, f.Resource, f.Title, id)
+				text := fmt.Sprintf("%s [%s] %s %s: %s (%s)", tool, f.SeverityText(), loc, f.Resource, f.Title, id)
 				if scan.AtLeast(f.Severity, min) && !consensus {
-					text += " Reported by one scanner only: fix it if it applies here, otherwise accept it."
+					text += " Only one scanner rates it " + f.Severity + ": fix it if it applies here, otherwise accept it."
 				}
 				if isNew[keyOf(f)] {
 					text = "NEW since the last check (did a fix introduce it?) " + text

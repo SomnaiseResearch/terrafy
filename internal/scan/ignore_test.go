@@ -16,3 +16,33 @@ func TestApplyIgnoresCoversMergedScanners(t *testing.T) {
 		t.Fatalf("tools %v", got)
 	}
 }
+
+func withTopics(fs []Finding) []Finding {
+	for i := range fs {
+		fs[i].Topic = topicOf(fs[i])
+	}
+	return fs
+}
+
+func TestConfirmedNeedsOwnRatings(t *testing.T) {
+	merged := Merge(withTopics([]Finding{
+		{Tool: "policy", RuleID: "TFY-AWS-007", Resource: "aws_s3_bucket.logs", File: "main.tf", Title: "S3 bucket has no public access block", Severity: "medium"},
+		{Tool: "trivy", RuleID: "AVD-AWS-0086", Resource: "aws_s3_bucket.logs", File: "main.tf", Title: "S3 Access block should block public ACL", Severity: "high"},
+	}))
+	if len(merged) != 1 || merged[0].Severity != "high" {
+		t.Fatalf("merge: %+v", merged)
+	}
+	if merged[0].ConfirmedAt("high") {
+		t.Error("one tool's high rating plus a medium from the policy pack must not block at high")
+	}
+	if !merged[0].ConfirmedAt("medium") {
+		t.Error("both tools rate it at least medium: it should block at medium")
+	}
+	two := Merge(withTopics([]Finding{
+		{Tool: "trivy", RuleID: "AVD-AWS-0107", Resource: "aws_security_group.ssh", File: "main.tf", Title: "Unrestricted ingress to SSH", Severity: "high"},
+		{Tool: "checkov", RuleID: "CKV_AWS_24", Resource: "aws_security_group.ssh", File: "main.tf", Title: "Ensure no security groups allow ingress from 0.0.0.0/0 to port 22 (SSH)", Severity: "high"},
+	}))
+	if len(two) != 1 || !two[0].ConfirmedAt("high") {
+		t.Fatalf("two scanners agreeing should block: %+v", two)
+	}
+}

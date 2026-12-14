@@ -67,6 +67,8 @@ type Finding struct {
 	URL         string   `json:"url,omitempty"`
 	Topic       string   `json:"topic,omitempty"`
 	Also        []string `json:"also,omitempty"` // other tool:rule ids merged into this finding
+	// Ratings holds each tool's own highest severity for a merged finding.
+	Ratings map[string]string `json:"ratings,omitempty"`
 }
 
 // Scanner is one external tool.
@@ -286,6 +288,9 @@ func Merge(in []Finding) []Finding {
 			continue
 		}
 		k := key{f.File, f.Resource, f.Topic}
+		if f.Ratings == nil {
+			f.Ratings = map[string]string{f.Tool: f.Severity}
+		}
 		if i, ok := index[k]; ok {
 			cur := &out[i]
 			if cur.Tool == f.Tool && cur.RuleID != f.RuleID {
@@ -294,6 +299,9 @@ func Merge(in []Finding) []Finding {
 				continue
 			}
 			cur.Also = append(cur.Also, f.Tool+":"+f.RuleID)
+			if prev, ok := cur.Ratings[f.Tool]; !ok || severityRank[f.Severity] < severityRank[prev] {
+				cur.Ratings[f.Tool] = f.Severity
+			}
 			if severityRank[f.Severity] < severityRank[cur.Severity] {
 				cur.Severity = f.Severity
 			}
@@ -364,13 +372,13 @@ func FormatReport(r *Report, max int) string {
 		if f.Line > 0 {
 			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
 		}
-		fmt.Fprintf(&b, "[%s] %s %s: %s (%s %s", f.Severity, loc, f.Resource, f.Title, f.Tool, f.RuleID)
+		fmt.Fprintf(&b, "[%s] %s %s: %s (%s %s", f.SeverityText(), loc, f.Resource, f.Title, f.Tool, f.RuleID)
 		if len(f.Also) > 0 {
 			fmt.Fprintf(&b, "; also %s", strings.Join(f.Also, ", "))
 		}
 		b.WriteString(")")
-		if AtLeast(f.Severity, "high") && !f.Confirmed() {
-			b.WriteString(" [advisory: one scanner's rating; fix it only if it applies here]")
+		if AtLeast(f.Severity, "high") && !f.ConfirmedAt("high") {
+			b.WriteString(" [advisory: only one scanner rates it high; fix it only if it applies here]")
 		}
 		b.WriteString("\n")
 		if f.Resolution != "" {
@@ -430,8 +438,64 @@ func run(ctx context.Context, env Env, dir string, extraEnv []string, name strin
 // pack, TFLint correctness errors, or two scanners that agree. A single
 // scanner's high rating is often a matter of taste (for example customer
 // managed keys or a WAF in front of every load balancer).
-func (f Finding) Confirmed() bool {
-	return f.Severity == "critical" || f.Tool == "policy" || f.Tool == "tflint" || len(f.Tools()) >= 2
+func (f Finding) Confirmed() bool { return f.ConfirmedAt(f.Severity) }
+
+// SeverityText is the severity, or each tool's own rating when the tools
+// of a merged finding disagree ("high by trivy, medium by policy-pack").
+func (f Finding) SeverityText() string {
+	differ := false
+	for _, sev := range f.Ratings {
+		if sev != f.Severity {
+			differ = true
+		}
+	}
+	if !differ {
+		return f.Severity
+	}
+	tools := make([]string, 0, len(f.Ratings))
+	for t := range f.Ratings {
+		tools = append(tools, t)
+	}
+	sort.Slice(tools, func(i, j int) bool {
+		ri, rj := severityRank[f.Ratings[tools[i]]], severityRank[f.Ratings[tools[j]]]
+		if ri != rj {
+			return ri < rj
+		}
+		return tools[i] < tools[j]
+	})
+	parts := make([]string, len(tools))
+	for i, t := range tools {
+		name := t
+		if name == "policy" {
+			name = "policy-pack"
+		}
+		parts[i] = f.Ratings[t] + " by " + name
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ConfirmedAt reports whether the evidence supports blocking at severity
+// min: some tool rates it critical, the policy pack or TFLint rate it at
+// least min themselves, or two tools do.
+func (f Finding) ConfirmedAt(min string) bool {
+	ratings := f.Ratings
+	if len(ratings) == 0 {
+		ratings = map[string]string{f.Tool: f.Severity}
+	}
+	agree := 0
+	for tool, sev := range ratings {
+		if sev == "critical" {
+			return true
+		}
+		if !AtLeast(sev, min) {
+			continue
+		}
+		if tool == "policy" || tool == "tflint" {
+			return true
+		}
+		agree++
+	}
+	return agree >= 2
 }
 
 // IDs returns every rule id of a merged finding, without tool prefixes.
