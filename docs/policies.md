@@ -1,0 +1,154 @@
+# Policies
+
+Terrafy ships a Rego policy pack that runs inside the binary through an embedded [Open Policy Agent](https://www.openpolicyagent.org/). It needs no installed tool, no network and no credentials, so it is always part of the quality gate, of `terrafy scan` and of `terrafy check`. Its findings are merged with those of Trivy, Checkov, KICS and TFLint when they are installed.
+
+The pack follows the CIS Foundations Benchmarks for AWS, Azure and Google Cloud where a control can be checked from Terraform code, and adds a few high-confidence rules that no CIS control covers.
+
+## Profiles
+
+| Profile | What runs | Use it for |
+|---|---|---|
+| `baseline` (default) | Rules with a clear, almost always wanted fix: open SSH or RDP, unencrypted databases, public buckets and datasets, wildcard IAM, TLS minimums | Everyday work: the agent fixes high findings and mentions the rest |
+| `cis` | Every rule, including the CIS controls that are a matter of policy (flow logs, key rotation, CloudTrail settings, password policy, network defaults) | Audits, regulated environments, landing zones |
+| `off` | Nothing | When another policy system owns this job |
+
+Set it in the configuration (`[policy] profile = "cis"`), per command (`terrafy scan --profile cis`, `terrafy policy --profile baseline`) or in a project file. An untrusted project may tighten the profile but cannot turn it off.
+
+## How findings are used
+
+Security work can crowd out the task: an agent that chases every scanner message changes behavior nobody asked to change. Terrafy ranks the work explicitly, in the gate and in its system prompt.
+
+1. **Functional errors first.** Schema and `terraform validate` errors block before anything else.
+2. **High and critical findings in changed files block.** The agent fixes them before it finishes its turn. The threshold is `[gate] fail_on`.
+3. **Medium and low findings are suggestions.** The agent mentions them and fixes them only when the fix is small and keeps the requested behavior.
+4. **Explicit requirements win.** When a rule conflicts with what the user asked for (a website bucket that must be public, SSH from a known jump host), the agent keeps the requirement, adds a suppression with the reason and tells the user.
+5. **Suppressions need a reason.** The gate rejects a new suppression comment without one, and shows every new suppression to the user.
+6. **Regressions are visible.** The gate remembers its last check per module and marks findings that appeared after a fix.
+
+## Suppressing a rule
+
+Put `terrafy:ignore:<rule id>` and a reason in a comment inside the block or directly above it:
+
+```hcl
+# terrafy:ignore:TFY-AWS-007 static website bucket, public by design (ticket WEB-142)
+resource "aws_s3_bucket" "site" {
+  bucket = "www.example.com"
+}
+```
+
+The suppression applies to that resource only. Suppressions for the other scanners (`checkov:skip=`, `trivy:ignore:`, `kics-scan ignore-line`, `tflint-ignore:`) are audited the same way.
+
+## How the pack reads your code
+
+The policies see a normalized model of the configuration, built without running Terraform:
+
+- literal values, variable defaults, literal locals and pure functions such as `jsonencode`, `merge` or `format` are evaluated;
+- references between resources are recorded, so a rule can ask whether a bucket has a public access block or a VPC a flow log, also through an `aws_iam_policy_document`;
+- values that are only known after apply are **unknown**, and an unknown value never triggers a finding.
+
+The same rules can run on a plan (`terraform show -json`), where more values are known. The pack does not follow resources in other configurations: an account setting managed in another stack is invisible to it, and rules that depend on such settings (account-wide S3 public access block, organization trails) only judge what the configuration declares.
+
+## Rules
+
+The rule IDs are stable. "Pinned version" is the CIS control the finding reports; "newest version" is the same control in the newest benchmark release that a source maps.
+
+| Rule | Severity | Profile | Resources | Finding | CIS, pinned version | CIS, newest version |
+|---|---|---|---|---|---|---|
+| TFY-AWS-001 | high | baseline | `aws_security_group`<br>`aws_security_group_rule`<br>`aws_vpc_security_group_ingress_rule` | Security group allows SSH or RDP from the internet | AWS 5.0.0: 5.3, 5.4 | AWS 7.1.0: 6.3, 6.4 |
+| TFY-AWS-002 | medium, low | cis | `aws_default_security_group`<br>`aws_vpc` | The default security group allows traffic<br>The VPC's default security group keeps the AWS default rules | AWS 5.0.0: 5.5 | AWS 7.1.0: 6.5 |
+| TFY-AWS-003 | low | cis | `aws_vpc` | VPC has no flow log | AWS 5.0.0: 3.7 | AWS 7.1.0: 4.7 |
+| TFY-AWS-004 | medium | baseline | `aws_ebs_volume` | EBS volume is not encrypted | none | none |
+| TFY-AWS-005 | high | baseline | `aws_db_instance`<br>`aws_rds_cluster` | Database storage is not encrypted at rest | AWS 5.0.0: 2.2.1 | AWS 7.1.0: 3.2.1 |
+| TFY-AWS-006 | high | baseline | `aws_db_instance`<br>`aws_rds_cluster_instance` | Database instance is publicly accessible | AWS 5.0.0: 2.2.3 | AWS 7.1.0: 3.2.3 |
+| TFY-AWS-007 | medium | baseline | `aws_s3_bucket` | S3 bucket has no public access block | AWS 5.0.0: 2.1.4 | AWS 7.1.0: 3.1.4 |
+| TFY-AWS-008 | high | baseline | `aws_s3_bucket_public_access_block` | S3 public access block disables &lt;setting&gt; | AWS 5.0.0: 2.1.4 | AWS 7.1.0: 3.1.4 |
+| TFY-AWS-009 | low | cis | `aws_s3_bucket` | S3 bucket policy does not deny requests without TLS | AWS 5.0.0: 2.1.1 | AWS 7.1.0: 3.1.1 |
+| TFY-AWS-011 | medium | cis | `aws_cloudtrail` | CloudTrail trail is not multi-region | AWS 5.0.0: 3.1 | AWS 7.1.0: 4.1 |
+| TFY-AWS-012 | medium | cis | `aws_cloudtrail` | CloudTrail log file validation is disabled | AWS 5.0.0: 3.2 | AWS 7.1.0: 4.2 |
+| TFY-AWS-013 | low | cis | `aws_cloudtrail` | CloudTrail logs are not encrypted with KMS | AWS 5.0.0: 3.5 | AWS 7.1.0: 4.5 |
+| TFY-AWS-014 | medium | cis | `aws_kms_key` | KMS key rotation is disabled | AWS 5.0.0: 3.6 | AWS 7.1.0: 4.6 |
+| TFY-AWS-015 | medium | cis | `aws_iam_account_password_policy` | IAM password policy allows passwords shorter than 14 characters | AWS 5.0.0: 1.7 | AWS 7.1.0: 2.8 |
+| TFY-AWS-016 | low | cis | `aws_iam_account_password_policy` | IAM password policy allows password reuse | AWS 5.0.0: 1.8 | AWS 7.1.0: 2.9 |
+| TFY-AWS-017 | high | baseline | `aws_iam_group_policy`<br>`aws_iam_policy`<br>`aws_iam_role_policy`<br>`aws_iam_user_policy`<br>data `aws_iam_policy_document` | IAM policy grants full administrative privileges (Action * on Resource *) | AWS 5.0.0: 1.15 | AWS 7.1.0: 2.14 |
+| TFY-AWS-018 | medium | cis | `aws_instance`<br>`aws_launch_template` | Instance metadata service v1 is allowed | AWS 5.0.0: 5.7 | AWS 7.1.0: 6.7 |
+| TFY-AWS-019 | medium | cis | `aws_efs_file_system` | EFS file system is not encrypted at rest | AWS 5.0.0: 2.3.1 | AWS 7.1.0: 3.3.1 |
+| TFY-AWS-020 | medium | cis | `aws_ebs_encryption_by_default` | EBS encryption by default is turned off | AWS 5.0.0: 5.1.1 | AWS 7.1.0: 6.1.1 |
+| TFY-AZ-001 | high | baseline | `azurerm_storage_account` | Storage account accepts unencrypted HTTP | Azure 2.0.0: 3.1 | Azure 6.0.0: 9.3.4 |
+| TFY-AZ-002 | high | baseline | `azurerm_storage_account` | Storage account allows TLS versions below 1.2 | Azure 2.0.0: 3.15 | Azure 6.0.0: 9.3.6 |
+| TFY-AZ-003 | high | baseline | `azurerm_storage_account` | Storage account allows public blob access | Azure 2.0.0: 3.7 | Azure 6.0.0: 9.3.8 |
+| TFY-AZ-004 | low | cis | `azurerm_storage_account` | Storage account network access is not denied by default | Azure 2.0.0: 3.8 | Azure 6.0.0: 9.3.2.2, 9.3.2.3 |
+| TFY-AZ-005 | medium | cis | `azurerm_key_vault` | Key Vault purge protection is disabled | Azure 2.0.0: 8.5 | Azure 6.0.0: 8.3.5 |
+| TFY-AZ-006 | high | baseline | `azurerm_network_security_group`<br>`azurerm_network_security_rule` | Network security rule allows SSH or RDP from the internet<br>Network security group allows SSH or RDP from the internet | Azure 2.0.0: 6.1, 6.2 | Azure 6.0.0: 7.1, 7.2 |
+| TFY-AZ-007 | medium | cis | `azurerm_mssql_server` | SQL server is reachable from public networks | Azure 2.0.0: 4.1.2 | none |
+| TFY-AZ-008 | high | baseline | `azurerm_mssql_server` | SQL server allows TLS versions below 1.2 | none | none |
+| TFY-AZ-009 | high | baseline | `azurerm_linux_function_app`<br>`azurerm_linux_web_app`<br>`azurerm_windows_function_app`<br>`azurerm_windows_web_app` | App Service accepts HTTP | Azure 2.0.0: 9.2 | none |
+| TFY-AZ-010 | medium | cis | `azurerm_linux_web_app`<br>`azurerm_windows_web_app` | App Service allows TLS versions below 1.2 | Azure 2.0.0: 9.3 | none |
+| TFY-AZ-011 | high | baseline | `azurerm_postgresql_flexible_server_configuration` | PostgreSQL server allows connections without TLS | Azure 3.0.0: 5.2.1 | none |
+| TFY-AZ-012 | high | baseline | `azurerm_mssql_firewall_rule` | SQL firewall rule admits every internet address | Azure 2.0.0: 4.1.2 | none |
+| TFY-GCP-001 | medium | baseline | `google_storage_bucket` | Bucket does not use uniform bucket-level access | GCP 3.0: 5.2 | GCP 5.0.1: 5.2 |
+| TFY-GCP-002 | low | cis | `google_storage_bucket` | Bucket does not enforce public access prevention | GCP 3.0: 5.1 (prevention) | GCP 5.0.1: 5.1 (prevention) |
+| TFY-GCP-003 | high | baseline | `google_storage_bucket_iam_binding`<br>`google_storage_bucket_iam_member` | Bucket is granted to allUsers or allAuthenticatedUsers | GCP 3.0: 5.1 | GCP 5.0.1: 5.1 |
+| TFY-GCP-004 | high | baseline | `google_compute_firewall` | Firewall allows SSH or RDP from the internet | GCP 3.0: 3.6, 3.7 | GCP 5.0.1: 3.6, 3.7 |
+| TFY-GCP-005 | high | baseline | `google_sql_database_instance` | Cloud SQL accepts connections from any address | GCP 3.0: 6.5 | GCP 5.0.1: 6.5 |
+| TFY-GCP-006 | medium | cis | `google_sql_database_instance` | Cloud SQL does not require SSL | GCP 3.0: 6.4 | GCP 5.0.1: 6.4 |
+| TFY-GCP-007 | medium | cis | `google_compute_instance` | Instance uses the default service account with full API access | GCP 3.0: 4.2 | GCP 5.0.1: 4.2 |
+| TFY-GCP-008 | medium | cis | `google_compute_instance` | OS Login is disabled on the instance | GCP 3.0: 4.4 | GCP 5.0.1: 4.4 |
+| TFY-GCP-009 | medium | cis | `google_compute_instance`<br>`google_compute_instance_template`<br>`google_compute_region_instance_template` | Shielded VM protection &lt;setting&gt; is turned off | GCP 3.0: 4.8 | GCP 5.0.1: 4.8 |
+| TFY-GCP-010 | medium | cis | `google_kms_crypto_key` | KMS key is not rotated at least every 90 days | GCP 3.0: 1.10 | GCP 5.0.1: 1.11 |
+| TFY-GCP-011 | low | cis | `google_compute_subnetwork` | Subnet has no VPC flow logs<br>Subnet flow logs do not capture everything the benchmark asks for | GCP 3.0: 3.8 | GCP 5.0.1: 3.10 |
+| TFY-GCP-012 | high | baseline | `google_bigquery_dataset`<br>`google_bigquery_dataset_iam_binding`<br>`google_bigquery_dataset_iam_member` | BigQuery dataset is granted to allUsers or allAuthenticatedUsers | GCP 3.0: 7.1 | GCP 5.0.1: 7.1 |
+| TFY-GCP-013 | low | cis | `google_sql_database_instance` | Cloud SQL instance has a public IP address | GCP 3.0: 6.6 | GCP 5.0.1: 6.7 |
+
+Sources and versions:
+
+- **Pinned versions.** Each provider is pinned to the newest benchmark version whose numbering two independent sources confirm: CIS AWS Foundations **5.0.0** ([AWS Security Hub](https://docs.aws.amazon.com/securityhub/latest/userguide/cis-aws-foundations-benchmark.html) and the [Prowler](https://github.com/prowler-cloud/prowler/tree/8f909f47bef117e1aad28fea67bb35472aff733e/prowler/compliance) compliance mapping), CIS Microsoft Azure Foundations **2.0.0** ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/governance/policy/samples/cis-azure-2-0-0) and Prowler) and CIS Google Cloud Platform Foundation **3.0** ([Security Command Center](https://cloud.google.com/security-command-center/docs/concepts-vulnerabilities-findings) and Prowler).
+- **Single source.** TFY-AWS-017 (AWS 5.0.0 1.15; Security Hub maps no 5.0.0 control to it) and TFY-AZ-011 (Azure 3.0.0 5.2.1, flexible servers) rest on the Prowler mapping alone. So do all IDs in the "newest version" column: AWS 7.1.0, Azure 6.0.0 and GCP 5.0.1.
+- **No newer Azure ID.** From Azure Foundations 4.0.0 on, SQL, App Service and PostgreSQL controls moved to separate CIS benchmarks (Azure Database Services, Azure Compute Services) that no source we checked maps. Azure Foundations 7.0.0 is not mapped by any source yet.
+- **Not CIS.** TFY-AWS-004 and TFY-AZ-008 are good practice without a verified CIS control. S3 versioning is not a CIS control and is left to the external scanners.
+- CIS benchmark texts are published by the Center for Internet Security. Terrafy does not include them; the titles above are our own words.
+
+Mappings were checked on 2026-12-14. Benchmark numbering changes between versions (AWS shifted every section by one from 5.0.0 to 6.0.0, Azure renumbered in 4.0.0 and 5.0.0), so the IDs always name their version.
+
+## Writing your own rules
+
+Custom rules use the same contract as the built-in pack. Put `.rego` files in `~/.terrafy/policies` or, for a trusted project, in a directory listed in `[policy] dirs`:
+
+```toml
+[policy]
+profile = "baseline"
+dirs = [".terrafy/policies"]
+```
+
+A rule is a package below `terrafy.rules` with a `findings` set. The helpers in [`internal/policy/rules/lib.rego`](../internal/policy/rules/lib.rego) are available as `data.terrafy.lib`:
+
+```rego
+package terrafy.rules.acme
+
+import data.terrafy.lib
+import rego.v1
+
+# Every S3 bucket needs a cost center tag.
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket")
+	not lib.unknown(r, "tags")
+	tags := lib.val(r, "tags", {})
+	not tags.CostCenter
+	f := object.union(
+		lib.finding("ACME-001", r, "medium", "baseline", "Bucket has no CostCenter tag", "Add tags = { CostCenter = ... }."),
+		{"reference": "ACME tagging standard 2.1"},
+	)
+}
+```
+
+| Helper | Meaning |
+|---|---|
+| `lib.resources(type)`, `lib.datas(type)` | Managed resources or data sources of a type |
+| `lib.val(r, key, default)` | A known attribute value, or `default` when it is not set |
+| `lib.unknown(r, key)` | The value is only known after apply |
+| `lib.known_false(r, key)` | The attribute is explicitly `false` |
+| `lib.first(obj, key)` | The first nested block, or `{}` |
+| `lib.referenced(addr, type, attr)` | A resource of `type` references `addr` in `attr` |
+| `lib.public_cidr(c)`, `lib.public_source(s)` | `0.0.0.0/0`, `::/0`, and Azure's `*`, `Internet`, `Any` |
+| `lib.finding(id, r, severity, profile, title, fix)` | Builds a finding with file and line |
+
+Custom policies run sandboxed: `http.send`, `net.lookup_ip_addr` and `opa.runtime` are not available, so a policy file cannot send data anywhere. Try rules with `terrafy policy --json`.

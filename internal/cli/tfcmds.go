@@ -206,8 +206,13 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			eng, err := policy.Default(cmd.Context())
-			if err != nil {
+			var eng *policy.Engine
+			if e, _, err := engineFor(cmd.Context(), dir); err == nil && len(e.PolicyDirs()) > 0 {
+				eng, err = policy.New(cmd.Context(), e.PolicyDirs())
+				if err != nil {
+					return err
+				}
+			} else if eng, err = policy.Default(cmd.Context()); err != nil {
 				return err
 			}
 			fs, err := eng.Eval(cmd.Context(), in, profile)

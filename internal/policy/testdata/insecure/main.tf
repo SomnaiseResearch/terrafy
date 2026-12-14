@@ -104,3 +104,9 @@ resource "google_kms_crypto_key" "k" {
   name     = "k"
   key_ring = "r"
 }
+
+# terrafy:ignore:TFY-GCP-001 legacy bucket, ACLs still needed by the importer
+resource "google_storage_bucket" "legacy" {
+  name     = "legacy"
+  location = "EU"
+}

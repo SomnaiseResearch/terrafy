@@ -123,7 +123,8 @@ func FromConfig(dir string) (*Input, error) {
 				r.Address = "data." + r.Address
 			}
 			r.Values, r.Unknown = bodyValues(b.Body, ctx, r.Refs, "")
-			text := string(f.src[b.Range().Start.Byte:min(b.Range().End.Byte, len(f.src))])
+			start := leadingComments(f.src, b.Range().Start.Byte)
+			text := string(f.src[start:min(b.Range().End.Byte, len(f.src))])
 			for _, m := range ignoreRE.FindAllStringSubmatch(text, -1) {
 				r.Ignored = append(r.Ignored, m[1])
 			}
@@ -132,6 +133,30 @@ func FromConfig(dir string) (*Input, error) {
 	}
 	sort.Slice(in.Resources, func(i, j int) bool { return in.Resources[i].Address < in.Resources[j].Address })
 	return in, nil
+}
+
+// leadingComments moves start back over the comment lines directly above a
+// block, so "# terrafy:ignore:ID reason" can sit above the resource too.
+func leadingComments(src []byte, start int) int {
+	for start > 0 {
+		prevEnd := start - 1 // the newline before the current line
+		for prevEnd > 0 && src[prevEnd] != '\n' {
+			prevEnd--
+		}
+		if prevEnd <= 0 {
+			break
+		}
+		lineStart := prevEnd - 1
+		for lineStart > 0 && src[lineStart-1] != '\n' {
+			lineStart--
+		}
+		line := strings.TrimSpace(string(src[lineStart:prevEnd]))
+		if !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "//") {
+			break
+		}
+		start = lineStart
+	}
+	return start
 }
 
 // bodyValues converts a block body into plain values. Nested blocks become

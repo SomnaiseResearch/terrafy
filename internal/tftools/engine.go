@@ -124,16 +124,33 @@ func (e *Engine) ModuleDir(env *tools.Env, dir string) (string, *terraform.Modul
 	return abs, m, nil
 }
 
+// PolicyDirs returns the directories with custom Rego policies:
+// ~/.terrafy/policies when it exists, then [policy] dirs (relative paths
+// are relative to the project root).
+func (e *Engine) PolicyDirs() []string {
+	var dirs []string
+	if fi, err := os.Stat(filepath.Join(e.Home, "policies")); err == nil && fi.IsDir() {
+		dirs = append(dirs, filepath.Join(e.Home, "policies"))
+	}
+	for _, d := range e.Cfg.Policy.Dirs {
+		if strings.HasPrefix(d, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				d = filepath.Join(home, d[2:])
+			}
+		}
+		if !filepath.IsAbs(d) {
+			d = filepath.Join(e.Root, d)
+		}
+		dirs = append(dirs, d)
+	}
+	return dirs
+}
+
 // ScanEnv returns scanner settings.
 func (e *Engine) ScanEnv() scan.Env {
 	timeout, _ := time.ParseDuration(e.Cfg.Scanners.Timeout)
 	env := scan.Env{CacheDir: filepath.Join(e.Home, "cache"), Timeout: timeout, PolicyProfile: e.Cfg.Policy.Profile}
-	for _, d := range e.Cfg.Policy.Dirs {
-		if !filepath.IsAbs(d) {
-			d = filepath.Join(e.Root, d)
-		}
-		env.PolicyDirs = append(env.PolicyDirs, d)
-	}
+	env.PolicyDirs = e.PolicyDirs()
 	return env
 }
 

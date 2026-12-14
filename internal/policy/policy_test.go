@@ -2,6 +2,8 @@ package policy
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -52,6 +54,7 @@ func TestBuiltinRulesOnInsecureFixture(t *testing.T) {
 		"TFY-AWS-001 aws_vpc_security_group_ingress_rule.https", // 443 is fine
 		"TFY-AWS-006 aws_db_instance.db",                        // suppressed with a reason
 		"TFY-AWS-007 aws_s3_bucket.safe",                        // has a public access block
+		"TFY-GCP-001 google_storage_bucket.legacy",              // suppressed in a comment above the block
 	} {
 		if got[notWant] {
 			t.Errorf("unexpected finding %s", notWant)
@@ -119,5 +122,75 @@ func TestCISProfileRules(t *testing.T) {
 		if got[n] {
 			t.Errorf("unexpected finding %s", n)
 		}
+	}
+}
+
+func TestCustomPolicyDirAndSandbox(t *testing.T) {
+	dir, src := t.TempDir(), t.TempDir()
+	rule := `package terrafy.rules.acme
+
+import data.terrafy.lib
+import rego.v1
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket")
+	not lib.unknown(r, "tags")
+	tags := lib.val(r, "tags", {})
+	not tags.CostCenter
+	f := object.union(
+		lib.finding("ACME-001", r, "medium", "baseline", "Bucket has no CostCenter tag", "Add tags = { CostCenter = ... }."),
+		{"reference": "ACME tagging standard 2.1"},
+	)
+}
+`
+	write := func(path, s string) {
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "acme.rego"), rule)
+	write(filepath.Join(src, "main.tf"), `resource "aws_s3_bucket" "a" {
+  bucket = "a"
+}
+
+resource "aws_s3_bucket" "b" {
+  bucket = "b"
+  tags   = { CostCenter = "42" }
+}
+`)
+	eng, err := New(context.Background(), []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acme []Finding
+	for _, f := range fs {
+		if f.ID == "ACME-001" {
+			acme = append(acme, f)
+		}
+	}
+	if len(acme) != 1 || acme[0].Address != "aws_s3_bucket.a" || acme[0].Reference != "ACME tagging standard 2.1" {
+		t.Fatalf("custom findings: %+v", acme)
+	}
+
+	// Network builtins are not available to policies.
+	write(filepath.Join(dir, "leak.rego"), `package terrafy.rules.leak
+
+import rego.v1
+
+findings contains f if {
+	resp := http.send({"method": "GET", "url": "https://example.com"})
+	f := {"id": "LEAK", "title": resp.body}
+}
+`)
+	if _, err := New(context.Background(), []string{dir}); err == nil || !strings.Contains(err.Error(), "http.send") {
+		t.Fatalf("http.send compiled: %v", err)
 	}
 }

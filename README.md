@@ -1,0 +1,256 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+    <img alt="Terrafy" src="assets/logo-dark.svg" width="560">
+  </picture>
+</p>
+
+<p align="center">
+  <b>The Terraform coding agent.</b><br>
+  An open source agent for your terminal that writes, checks, secures and safely tests infrastructure code for AWS, Azure and Google Cloud.
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="docs/policies.md">Policies</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/research.md">Research</a>
+</p>
+
+---
+
+## Why another coding agent
+
+General coding agents write Terraform from memory, and memory is the problem. Provider schemas change with every release. Studies of model-written Terraform found that:
+
+- 94.5% of technical failures were schema errors such as arguments that do not exist [[F1]](docs/research.md#references);
+- about 90% of generated configurations pass `terraform validate` whether or not they do what was asked [[B5]](docs/research.md#references);
+- generated infrastructure code had 3.2 to 3.9 times the vulnerability density of human templates [[B7]](docs/research.md#references).
+
+Repair loops add problems of their own. Some fixes only silence the scanner [[S13]](docs/research.md#references), and some add new security regressions [[S15]](docs/research.md#references).
+
+Terrafy is built around these findings. It is a complete coding agent with files, shell, web, sub-agents, MCP, hooks and skills. Its tools, prompts and guard rails are designed for Terraform and OpenTofu.
+
+## What it does
+
+- **Grounded in your provider version.**
+  - `tf_schema` reads the exact schema of the provider version in your lock file.
+  - Every file Terrafy writes is checked against that schema before `terraform validate` runs, with "did you mean" suggestions.
+  - `tf_docs` fetches the registry documentation for the same version.
+- **A quality gate before every answer.** When a turn changed `.tf` files, Terrafy checks them with:
+  - the provider schema and `terraform validate`;
+  - TFLint, the built-in policy pack and every installed scanner.
+
+  It keeps working until blocking findings are fixed, for at most three rounds by default.
+- **Security that serves the goal.**
+  - 44 Rego policies run in process. Almost all of them implement a CIS Foundations Benchmark control. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
+  - Functional errors come first and high findings block. Medium and low findings are suggestions.
+  - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix".
+- **Honest fixes.** Suppressions need a reason, and findings that appear after a fix are flagged as possible regressions.
+- **Plans you can read.** `tf_plan` saves the plan and computes a rule-based blast radius:
+  - deletes, and replacements with the attributes that force them;
+  - changes to IAM, network and data resources;
+  - `moved` hints for renames.
+- **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are the official AWS Emulator, Floci, moto and LocalStack. Real credentials are removed from the environment.
+- **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources. This helps with imports and with references to existing infrastructure.
+- **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool, and emergency compaction is the fallback.
+- **Your choice of model.**
+  - Anthropic, with Claude Opus 5.5 as the default.
+  - DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq, xAI, Together and Fireworks.
+  - Local models through Ollama, LM Studio or vLLM.
+- **Extensible.**
+  - 18 built-in Terraform skills and custom slash commands.
+  - Hooks compatible with Claude Code.
+  - MCP servers, for example the HashiCorp Terraform MCP server.
+  - Your own Rego policies.
+- **Safe by default.**
+  - Permission modes, allow and deny rules, and protected paths for state and credentials.
+  - Hidden text in repository files is made visible to the model.
+  - Approval is always required for configurations that run programs, such as `data "external"` and `local-exec`.
+
+## Install
+
+Terrafy is a single Go binary. With Go 1.26 or later:
+
+```sh
+go install github.com/SomnaiseResearch/terra/cmd/terrafy@latest
+```
+
+Or build from a clone:
+
+```sh
+git clone https://github.com/SomnaiseResearch/terra
+cd terra
+go build -o terrafy ./cmd/terrafy
+```
+
+Terrafy needs `terraform` or `tofu` on the PATH. Some features need newer versions: import blocks need Terraform 1.5 and `terraform test` needs 1.6. The following are optional:
+
+- Docker for the sandbox;
+- `trivy`, `checkov`, `kics` and `tflint` for more scanners;
+- the `aws`, `az` and `gcloud` CLIs for cloud context.
+
+`terrafy doctor` shows what it found.
+
+## Quick start
+
+```sh
+export ANTHROPIC_API_KEY=...        # or DEEPSEEK_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, ...
+cd my-infrastructure
+terrafy
+```
+
+Then describe what you want:
+
+> Create a private S3 bucket for application logs in eu-central-1 with a 90 day expiry, and prove that it deploys in the sandbox.
+
+Terrafy explores the workspace and reads the schemas it needs. It writes the code, validates and scans it, and applies it to the local emulator. Then it reports what it verified.
+
+For one prompt, scripts or CI:
+
+```sh
+terrafy -p "Add a CloudWatch alarm for 5xx errors on the load balancer in modules/web" --mode accept-edits
+terrafy -m deepseek/deepseek-flash -p "Explain what this module creates" --output-format json
+terrafy -c                          # continue the last session in this project
+```
+
+Inside the interface, type `/` for commands:
+
+| Command | What it does |
+|---|---|
+| `/model` | Show or switch the model |
+| `/effort` | Set the reasoning effort |
+| `/mode` | Set the permission mode (shift+tab cycles) |
+| `/target` | Choose where changes may be applied |
+| `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
+| `/sandbox` | Show, start or stop the local emulator |
+| `/undo` | Revert the files changed in the last turn |
+| `/init` | Write a `TERRAFY.md` with the project's conventions |
+| `/cost` | Show tokens and cost of the session |
+| `/help` | List everything else |
+
+## Where changes go
+
+Terrafy never runs `terraform apply` against a real account unless you ask for it.
+
+| Target | Real applies | Sandbox applies | Use it for |
+|---|---|---|---|
+| `sandbox` (default) | never | yes, to the local emulator | Writing and testing code |
+| `cloud` | yes, with a plan from the same session and a typed confirmation for every apply | yes | Operating real infrastructure |
+| `none` | never | never | Review and planning only |
+
+Set the target with `--target`, `/target` or `target = "cloud"` in your user configuration. The project file of an untrusted project cannot unlock `cloud`. Through the shell, `terraform apply` and `destroy` are refused unless the target is `cloud`, and even then they always ask first.
+
+The **permission mode** decides how often Terrafy asks:
+
+| Mode | Behavior |
+|---|---|
+| `default` | Asks before file edits and before commands that change things |
+| `accept-edits` | Edits files without asking; still asks for commands |
+| `plan` | Read only: it investigates and proposes, nothing is changed |
+| `auto` | Runs normal actions without asking; dangerous ones still ask |
+
+## Use it without a model
+
+The Terraform tools also work as plain commands. They are useful in CI:
+
+```sh
+terrafy check modules/network                 # schema, validate, lint, policies, scanners; exit 2 on blocking findings
+terrafy scan --format sarif > terrafy.sarif   # for GitHub code scanning
+terrafy scan --profile cis --fail-on medium   # stricter audit
+terrafy policy --profile cis                  # only the Rego policy pack
+terrafy plan --from plan.json                 # blast radius of an existing plan
+terrafy schema aws_s3_bucket_lifecycle_configuration
+terrafy docs azurerm_key_vault --section arguments
+terrafy sandbox up                            # start the local AWS emulator and print its environment
+terrafy skills                                # list skills
+terrafy mcp                                   # connect to configured MCP servers and list their tools
+```
+
+## Security checks
+
+The policy pack has two profiles. `baseline` is the default and covers open SSH and RDP, unencrypted databases, public buckets, wildcard IAM and TLS minimums. `cis` adds the CIS controls that are a matter of policy. Rules that implement a CIS control name it, with a benchmark version pinned per provider. Two independent sources confirmed the numbering of each pinned version. See [docs/policies.md](docs/policies.md) for the rules, their sources and how to write your own.
+
+When a rule conflicts with something you asked for, Terrafy keeps your requirement and documents the exception. For example, a website bucket must be public:
+
+```hcl
+# terrafy:ignore:TFY-AWS-007 static website bucket, public by design
+resource "aws_s3_bucket" "site" {
+  bucket = "www.example.com"
+}
+```
+
+## The sandbox
+
+`sandbox_apply` copies the module and points every AWS endpoint at a local emulator. It applies the copy with an empty environment that contains no real credentials. Then it runs your verification commands (for example `aws s3api get-bucket-encryption`) and destroys everything. Overrides pin the account ID, so a misconfigured endpoint fails instead of reaching a real account.
+
+| Engine | Image | Notes |
+|---|---|---|
+| `aws-emulator` | built from AWS's published package | Official AWS Emulator (CC0). Open Terraform gaps: `aws_s3_bucket` with hashicorp/aws 6.23.0 or later, `aws_security_group` egress |
+| `floci` | `floci/floci` | MIT |
+| `moto` | `motoserver/moto` | Apache-2.0 |
+| `localstack` | `localstack/localstack` | Needs `LOCALSTACK_AUTH_TOKEN` |
+
+Azure and Google Cloud have no comparable emulators. For them, Terrafy relies on `terraform test` with mock providers, on plans and on the policy checks.
+
+## Extend it
+
+- **Skills** are Markdown playbooks that the agent loads when a task matches. It has 18 built in, for example `aws-s3-secure`, `state-refactoring`, `import-existing`, `provider-upgrade` and `drift-remediation`. Add your own in `~/.terrafy/skills/<name>/SKILL.md` or, for a trusted project, in `.terrafy/skills`.
+- **Slash commands** are prompt templates in `~/.terrafy/commands/<name>.md` or `.terrafy/commands`. They support `$ARGUMENTS` and `$1` to `$9`.
+- **Hooks** use the Claude Code format (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart`). Exit code 2 blocks an action.
+- **MCP servers** come from your configuration:
+
+  ```toml
+  [mcp_servers.terraform]
+  command = "docker"
+  args = ["run", "-i", "--rm", "hashicorp/terraform-mcp-server"]
+  ```
+
+- **Policies** are your own Rego rules in `~/.terrafy/policies`.
+- **Project instructions** are read from `TERRAFY.md`, `AGENTS.md` or `CLAUDE.md` in the project.
+
+## Configuration
+
+Settings are read in layers. Later layers win:
+
+1. built-in defaults;
+2. `~/.terrafy/config.toml`;
+3. `.terrafy/config.toml`, then `.terrafy/config.local.toml`;
+4. `TERRAFY_*` environment variables;
+5. flags.
+
+```toml
+model  = "anthropic/claude-opus-5-5"
+effort = "high"
+target = "sandbox"
+
+[permissions]
+mode  = "default"
+allow = ["bash(terraform plan*)", "tf_plan"]
+
+[gate]
+fail_on = "high"
+
+[policy]
+profile = "baseline"
+
+[cloud.aws]
+profile = "readonly"
+region  = "eu-central-1"
+```
+
+Project files can execute code or redirect credentials through hooks, MCP servers, providers and allow rules. Terrafy therefore applies them only after you trust the project with `terrafy config trust` or `--trust`. Until then, a project file can only make Terrafy stricter. See [docs/configuration.md](docs/configuration.md) for every setting.
+
+## Status
+
+Terrafy is young. Everything described here is implemented and covered by tests, and the agent loop has been exercised end to end with DeepSeek models. Expect rough edges, and read every plan before you apply it. [docs/research.md](docs/research.md) explains which design decisions rest on which evidence, and where the evidence is thin.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup. Please report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
