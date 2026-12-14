@@ -15,6 +15,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/bundle"
+	"github.com/SomnaiseResearch/terra/internal/policy"
 	"github.com/SomnaiseResearch/terra/internal/project"
 	"github.com/SomnaiseResearch/terra/internal/scan"
 	"github.com/SomnaiseResearch/terra/internal/tf"
@@ -38,6 +39,8 @@ Usage
   terra [-C DIR] rename TYPE.OLD NEW    Preview a resource migration
   terra [-C DIR] schema PROVIDER TYPE   Inspect installed schema
   terra [-C DIR] docs PROVIDER TYPE [VERSION]
+  terra controls TYPE                   List security criteria for a resource
+  terra [-json] policy [FILE.json|-]     Run embedded controls on a JSON plan
   terra plan [FILE.json|-]              Read terraform show -json output
   terra cloud aws|azure|gcp             Read current CLI identity or project
   terra web QUERY                       Search the web via Brave
@@ -379,12 +382,39 @@ func (a *app) command(ctx context.Context, args []string) error {
 			return errors.New("usage: cloud aws|azure|gcp")
 		}
 		return printResult(tools.Cloud(ctx, args[0]))
-	case "plan":
+	case "controls":
+		if len(args) != 1 {
+			return errors.New("usage: controls aws_db_instance")
+		}
+		return printResult(policy.Guidance(args[0]))
+	case "policy", "plan":
+		evaluate := func(reader io.Reader) error {
+			if cmd == "plan" {
+				return printResult(tf.ReviewPlan(reader))
+			}
+			results, err := policy.Evaluate(ctx, reader)
+			if err != nil {
+				return err
+			}
+			if a.asJSON {
+				if err := json.NewEncoder(os.Stdout).Encode(results); err != nil {
+					return err
+				}
+			} else {
+				a.Line(policy.Format(results))
+			}
+			for _, r := range results {
+				if r.Status == "fail" {
+					return findings
+				}
+			}
+			return nil
+		}
 		if len(args) == 0 || args[0] == "-" {
 			if a.interactive || term.IsTerminal(int(os.Stdin.Fd())) {
 				return errors.New("pass a saved JSON plan or pipe terraform show -json to terra plan")
 			}
-			return printResult(tf.ReviewPlan(os.Stdin))
+			return evaluate(os.Stdin)
 		}
 		path := args[0]
 		if !filepath.IsAbs(path) {
@@ -395,7 +425,7 @@ func (a *app) command(ctx context.Context, args []string) error {
 			return err
 		}
 		defer f.Close()
-		return printResult(tf.ReviewPlan(f))
+		return evaluate(f)
 	default:
 		return fmt.Errorf("unknown command %q. Try help", cmd)
 	}

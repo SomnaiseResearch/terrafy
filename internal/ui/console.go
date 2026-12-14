@@ -24,7 +24,7 @@ const (
 	bold   = "1"
 )
 
-var Commands = []string{"help", "edit", "doctor", "inspect", "check", "review", "verify", "draft", "schema", "docs", "plan", "web", "cloud", "rename", "impact", "diff", "save", "discard", "clear", "status", "exit"}
+var Commands = []string{"help", "edit", "doctor", "inspect", "check", "review", "verify", "draft", "schema", "docs", "policy", "controls", "plan", "web", "cloud", "rename", "impact", "diff", "save", "discard", "clear", "status", "exit"}
 
 type Console struct {
 	tty   *term.Terminal
@@ -178,6 +178,8 @@ func (c *Console) Help() {
 		{"rename TYPE.OLD NEW", "Stage references and a moved block"},
 		{"schema PROVIDER TYPE", "Show installed arguments and nested blocks"},
 		{"docs PROVIDER TYPE [VER]", "Read release-matched documentation"},
+		{"controls TYPE", "Show security criteria before coding"},
+		{"policy FILE.json", "Evaluate AWS, Azure and GCP controls"},
 		{"plan FILE.json", "Review a saved JSON plan locally"},
 		{"cloud aws|azure|gcp", "Inspect active CLI context"},
 		{"web QUERY", "Search via Brave"},

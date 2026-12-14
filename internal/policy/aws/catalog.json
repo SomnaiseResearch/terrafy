@@ -1,0 +1,1165 @@
+[
+  {
+    "id": "2.8",
+    "package": "cis_2_8",
+    "severity": "medium",
+    "triggers": [
+      "aws_iam_account_password_policy",
+      "aws_iam_user",
+      "aws_iam_group"
+    ],
+    "criteria": [
+      "has_password_policy",
+      "minimum_length_at_least_14"
+    ]
+  },
+  {
+    "id": "2.9",
+    "package": "cis_2_9",
+    "severity": "medium",
+    "triggers": [
+      "aws_iam_account_password_policy",
+      "aws_iam_user",
+      "aws_iam_group"
+    ],
+    "criteria": [
+      "has_password_policy",
+      "password_reuse_prevented"
+    ]
+  },
+  {
+    "id": "2.13",
+    "package": "cis_2_13",
+    "severity": "medium",
+    "triggers": [
+      "aws_iam_user",
+      "aws_iam_user_policy",
+      "aws_iam_user_policy_attachment",
+      "aws_iam_group"
+    ],
+    "criteria": [
+      "no_inline_user_policies",
+      "no_direct_managed_policy_attachments"
+    ]
+  },
+  {
+    "id": "2.14",
+    "package": "cis_2_14",
+    "severity": "critical",
+    "triggers": [
+      "aws_iam_policy",
+      "aws_iam_role_policy",
+      "aws_iam_group_policy",
+      "aws_iam_user_policy",
+      "aws_iam_role_policy_attachment"
+    ],
+    "criteria": [
+      "no_wildcard_admin_statement",
+      "no_administrator_access_attachment"
+    ]
+  },
+  {
+    "id": "2.15",
+    "package": "cis_2_15",
+    "severity": "low",
+    "triggers": [
+      "aws_iam_role"
+    ],
+    "criteria": [
+      "has_iam_role",
+      "support_access_policy_attached"
+    ]
+  },
+  {
+    "id": "2.16",
+    "package": "cis_2_16",
+    "severity": "high",
+    "triggers": [
+      "aws_instance",
+      "aws_launch_template"
+    ],
+    "criteria": [
+      "has_ec2_compute",
+      "compute_uses_iam_instance_profile"
+    ]
+  },
+  {
+    "id": "2.18",
+    "package": "cis_2_18",
+    "severity": "medium",
+    "triggers": [
+      "aws_accessanalyzer_analyzer",
+      "aws_iam_role",
+      "aws_iam_policy"
+    ],
+    "criteria": [
+      "has_access_analyzer",
+      "analyzer_detects_external_access"
+    ]
+  },
+  {
+    "id": "2.20",
+    "package": "cis_2_20",
+    "severity": "medium",
+    "triggers": [
+      "aws_iam_user",
+      "aws_iam_user_policy_attachment",
+      "aws_iam_group_policy_attachment"
+    ],
+    "criteria": [
+      "no_cloudshell_full_access_attachment",
+      "no_unrestricted_cloudshell_permissions"
+    ]
+  },
+  {
+    "id": "2.21",
+    "package": "cis_2_21",
+    "severity": "critical",
+    "triggers": [
+      "aws_s3_bucket_policy",
+      "aws_sqs_queue",
+      "aws_sns_topic",
+      "aws_kms_key",
+      "aws_ecr_repository",
+      "aws_lambda_permission",
+      "aws_iam_role",
+      "aws_secretsmanager_secret",
+      "aws_opensearch_domain",
+      "aws_api_gateway_rest_api",
+      "aws_efs_file_system"
+    ],
+    "criteria": [
+      "no_public_resource_policy",
+      "no_public_assume_role_policy",
+      "no_wildcard_lambda_permission"
+    ]
+  },
+  {
+    "id": "3.1.1",
+    "package": "cis_3_1_1",
+    "severity": "high",
+    "triggers": [
+      "aws_s3_bucket"
+    ],
+    "criteria": [
+      "has_bucket_policy",
+      "policies_deny_insecure_transport",
+      "all_buckets_deny_http"
+    ]
+  },
+  {
+    "id": "3.1.4",
+    "package": "cis_3_1_4",
+    "severity": "critical",
+    "triggers": [
+      "aws_s3_bucket"
+    ],
+    "criteria": [
+      "has_public_access_block",
+      "public_access_blocks_fully_enabled",
+      "all_buckets_block_public_access"
+    ]
+  },
+  {
+    "id": "3.2.1",
+    "package": "cis_3_2_1",
+    "severity": "critical",
+    "triggers": [
+      "aws_db_instance",
+      "aws_rds_cluster",
+      "aws_rds_cluster_instance"
+    ],
+    "criteria": [
+      "has_rds_database",
+      "databases_encrypted_at_rest"
+    ]
+  },
+  {
+    "id": "3.2.2",
+    "package": "cis_3_2_2",
+    "severity": "medium",
+    "triggers": [
+      "aws_db_instance",
+      "aws_rds_cluster_instance"
+    ],
+    "criteria": [
+      "has_rds_instance",
+      "auto_minor_version_upgrade_enabled"
+    ]
+  },
+  {
+    "id": "3.2.3",
+    "package": "cis_3_2_3",
+    "severity": "critical",
+    "triggers": [
+      "aws_db_instance",
+      "aws_rds_cluster_instance"
+    ],
+    "criteria": [
+      "has_rds_instance",
+      "not_publicly_accessible"
+    ]
+  },
+  {
+    "id": "3.2.4",
+    "package": "cis_3_2_4",
+    "severity": "medium",
+    "triggers": [
+      "aws_db_instance"
+    ],
+    "criteria": [
+      "has_db_instance",
+      "multi_az_enabled"
+    ]
+  },
+  {
+    "id": "3.3.1",
+    "package": "cis_3_3_1",
+    "severity": "high",
+    "triggers": [
+      "aws_efs_file_system"
+    ],
+    "criteria": [
+      "has_efs_file_system",
+      "file_systems_encrypted"
+    ]
+  },
+  {
+    "id": "4.1",
+    "package": "cis_4_1",
+    "severity": "critical",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "multi_region_trail_exists",
+      "global_service_events_included",
+      "logging_enabled"
+    ]
+  },
+  {
+    "id": "4.2",
+    "package": "cis_4_2",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "log_file_validation_enabled"
+    ]
+  },
+  {
+    "id": "4.3",
+    "package": "cis_4_3",
+    "severity": "high",
+    "triggers": [
+      "aws_config_configuration_recorder",
+      "aws_config_delivery_channel",
+      "aws_config_configuration_recorder_status"
+    ],
+    "criteria": [
+      "has_configuration_recorder",
+      "records_all_supported_resources",
+      "includes_global_resource_types",
+      "has_delivery_channel",
+      "recorder_is_enabled"
+    ]
+  },
+  {
+    "id": "4.4",
+    "package": "cis_4_4",
+    "severity": "medium",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "has_bucket_logging",
+      "cloudtrail_bucket_has_access_logging",
+      "access_logs_target_separate_bucket"
+    ]
+  },
+  {
+    "id": "4.5",
+    "package": "cis_4_5",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "trails_encrypted_with_kms",
+      "customer_managed_key_defined"
+    ]
+  },
+  {
+    "id": "4.6",
+    "package": "cis_4_6",
+    "severity": "medium",
+    "triggers": [
+      "aws_kms_key"
+    ],
+    "criteria": [
+      "has_kms_key",
+      "symmetric_keys_rotate"
+    ]
+  },
+  {
+    "id": "4.7",
+    "package": "cis_4_7",
+    "severity": "medium",
+    "triggers": [
+      "aws_vpc"
+    ],
+    "criteria": [
+      "has_vpc",
+      "has_flow_log",
+      "all_vpcs_have_flow_logs",
+      "flow_logs_capture_rejects"
+    ]
+  },
+  {
+    "id": "4.8",
+    "package": "cis_4_8",
+    "severity": "medium",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "s3_data_events_selected",
+      "write_events_logged"
+    ]
+  },
+  {
+    "id": "4.9",
+    "package": "cis_4_9",
+    "severity": "medium",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "s3_data_events_selected",
+      "read_events_logged"
+    ]
+  },
+  {
+    "id": "4.10",
+    "package": "cis_4_10",
+    "severity": "medium",
+    "triggers": [
+      "aws_cloudfront_distribution",
+      "aws_lb",
+      "aws_alb",
+      "aws_api_gateway_rest_api",
+      "aws_api_gateway_stage",
+      "aws_api_gateway_method",
+      "aws_apigatewayv2_api",
+      "aws_apigatewayv2_stage"
+    ],
+    "criteria": [
+      "has_web_frontend",
+      "cloudfront_access_logging_enabled",
+      "load_balancer_access_logging_enabled",
+      "api_gateway_access_logging_enabled"
+    ]
+  },
+  {
+    "id": "5.1",
+    "package": "cis_5_1",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.2",
+    "package": "cis_5_2",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.3",
+    "package": "cis_5_3",
+    "severity": "critical",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.4",
+    "package": "cis_5_4",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.5",
+    "package": "cis_5_5",
+    "severity": "critical",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.6",
+    "package": "cis_5_6",
+    "severity": "medium",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.7",
+    "package": "cis_5_7",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.8",
+    "package": "cis_5_8",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.9",
+    "package": "cis_5_9",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.10",
+    "package": "cis_5_10",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.11",
+    "package": "cis_5_11",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.12",
+    "package": "cis_5_12",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.13",
+    "package": "cis_5_13",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.14",
+    "package": "cis_5_14",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.15",
+    "package": "cis_5_15",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudwatch_log_metric_filter",
+      "aws_cloudwatch_metric_alarm",
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_metric_filter",
+      "filter_pattern_matches",
+      "filter_targets_log_group",
+      "alarm_wired_to_filter"
+    ]
+  },
+  {
+    "id": "5.16",
+    "package": "cis_5_16",
+    "severity": "medium",
+    "triggers": [
+      "aws_securityhub_account",
+      "aws_config_configuration_recorder"
+    ],
+    "criteria": [
+      "has_security_hub_account",
+      "security_standards_enabled"
+    ]
+  },
+  {
+    "id": "6.1.1",
+    "package": "cis_6_1_1",
+    "severity": "high",
+    "triggers": [
+      "aws_ebs_volume",
+      "aws_ebs_encryption_by_default",
+      "aws_instance",
+      "aws_launch_template"
+    ],
+    "criteria": [
+      "has_ebs_storage",
+      "declared_volumes_encrypted",
+      "account_default_encryption_enabled"
+    ]
+  },
+  {
+    "id": "6.1.2",
+    "package": "cis_6_1_2",
+    "severity": "critical",
+    "triggers": [
+      "aws_security_group",
+      "aws_security_group_rule",
+      "aws_vpc_security_group_ingress_rule",
+      "aws_network_acl",
+      "aws_network_acl_rule",
+      "aws_default_network_acl"
+    ],
+    "criteria": [
+      "has_network_controls",
+      "no_unrestricted_cifs_ingress"
+    ]
+  },
+  {
+    "id": "6.2",
+    "package": "cis_6_2",
+    "severity": "high",
+    "triggers": [
+      "aws_network_acl",
+      "aws_network_acl_rule",
+      "aws_default_network_acl"
+    ],
+    "criteria": [
+      "has_network_acl",
+      "no_unrestricted_admin_ingress"
+    ]
+  },
+  {
+    "id": "6.3",
+    "package": "cis_6_3",
+    "severity": "critical",
+    "triggers": [
+      "aws_security_group",
+      "aws_security_group_rule",
+      "aws_vpc_security_group_ingress_rule"
+    ],
+    "criteria": [
+      "has_security_group",
+      "no_unrestricted_admin_ingress"
+    ]
+  },
+  {
+    "id": "6.4",
+    "package": "cis_6_4",
+    "severity": "critical",
+    "triggers": [
+      "aws_security_group",
+      "aws_security_group_rule",
+      "aws_vpc_security_group_ingress_rule"
+    ],
+    "criteria": [
+      "has_security_group",
+      "no_unrestricted_ipv6_admin_ingress"
+    ]
+  },
+  {
+    "id": "6.5",
+    "package": "cis_6_5",
+    "severity": "high",
+    "triggers": [
+      "aws_default_security_group",
+      "aws_vpc"
+    ],
+    "criteria": [
+      "has_default_security_group",
+      "default_group_has_no_rules",
+      "all_vpcs_manage_default_group"
+    ]
+  },
+  {
+    "id": "6.6",
+    "package": "cis_6_6",
+    "severity": "medium",
+    "triggers": [
+      "aws_vpc_peering_connection",
+      "aws_vpc_peering_connection_accepter"
+    ],
+    "criteria": [
+      "has_vpc_peering_connection",
+      "peering_routes_are_specific"
+    ]
+  },
+  {
+    "id": "6.7",
+    "package": "cis_6_7",
+    "severity": "high",
+    "triggers": [
+      "aws_instance",
+      "aws_launch_template"
+    ],
+    "criteria": [
+      "has_ec2_compute",
+      "metadata_service_requires_tokens"
+    ]
+  },
+  {
+    "id": "6.8",
+    "package": "cis_6_8",
+    "severity": "medium",
+    "triggers": [
+      "aws_vpc_endpoint",
+      "aws_vpc"
+    ],
+    "criteria": [
+      "has_vpc",
+      "has_vpc_endpoint",
+      "all_vpcs_have_endpoints"
+    ]
+  },
+  {
+    "id": "HC.1",
+    "package": "hc_1",
+    "severity": "critical",
+    "triggers": [
+      "*"
+    ],
+    "criteria": [
+      "no_hardcoded_credential_values",
+      "no_aws_access_key_literals"
+    ]
+  },
+  {
+    "id": "HC.2",
+    "package": "hc_2",
+    "severity": "critical",
+    "triggers": [
+      "aws_security_group",
+      "aws_security_group_rule",
+      "aws_vpc_security_group_ingress_rule"
+    ],
+    "criteria": [
+      "has_security_group",
+      "no_public_data_store_ports",
+      "no_all_ports_open_to_internet"
+    ]
+  },
+  {
+    "id": "HC.3",
+    "package": "hc_3",
+    "severity": "medium",
+    "triggers": [
+      "aws_subnet"
+    ],
+    "criteria": [
+      "has_subnet",
+      "no_auto_assign_public_ip",
+      "instances_not_publicly_addressed"
+    ]
+  },
+  {
+    "id": "HC.4",
+    "package": "hc_4",
+    "severity": "high",
+    "triggers": [
+      "aws_iam_policy",
+      "aws_iam_role_policy",
+      "aws_iam_group_policy",
+      "aws_iam_user_policy"
+    ],
+    "criteria": [
+      "no_service_wildcard_actions",
+      "no_unscoped_write_permissions"
+    ]
+  },
+  {
+    "id": "HC.5",
+    "package": "hc_5",
+    "severity": "medium",
+    "triggers": [
+      "aws_cloudwatch_log_group"
+    ],
+    "criteria": [
+      "has_log_group",
+      "log_groups_have_retention",
+      "log_groups_encrypted_with_kms"
+    ]
+  },
+  {
+    "id": "HC.6",
+    "package": "hc_6",
+    "severity": "high",
+    "triggers": [
+      "aws_s3_bucket"
+    ],
+    "criteria": [
+      "has_s3_bucket",
+      "all_buckets_have_encryption",
+      "encryption_uses_kms",
+      "encryption_uses_customer_managed_key"
+    ]
+  },
+  {
+    "id": "HC.7",
+    "package": "hc_7",
+    "severity": "medium",
+    "triggers": [
+      "aws_s3_bucket"
+    ],
+    "criteria": [
+      "has_s3_bucket",
+      "all_buckets_versioned",
+      "versioning_status_enabled"
+    ]
+  },
+  {
+    "id": "HC.8",
+    "package": "hc_8",
+    "severity": "medium",
+    "triggers": [
+      "aws_dynamodb_table"
+    ],
+    "criteria": [
+      "has_dynamodb_table",
+      "tables_use_managed_encryption",
+      "encryption_names_customer_key",
+      "point_in_time_recovery_enabled"
+    ]
+  },
+  {
+    "id": "HC.9",
+    "package": "hc_9",
+    "severity": "medium",
+    "triggers": [
+      "aws_kinesis_stream"
+    ],
+    "criteria": [
+      "has_kinesis_stream",
+      "streams_encrypted_with_kms",
+      "streams_name_a_key"
+    ]
+  },
+  {
+    "id": "HC.10",
+    "package": "hc_10",
+    "severity": "high",
+    "triggers": [
+      "aws_redshift_cluster"
+    ],
+    "criteria": [
+      "has_redshift_cluster",
+      "clusters_encrypted",
+      "clusters_not_publicly_accessible",
+      "enhanced_vpc_routing_enabled",
+      "audit_logging_enabled"
+    ]
+  },
+  {
+    "id": "HC.11",
+    "package": "hc_11",
+    "severity": "high",
+    "triggers": [
+      "aws_opensearch_domain",
+      "aws_elasticsearch_domain"
+    ],
+    "criteria": [
+      "has_opensearch_domain",
+      "encryption_at_rest_enabled",
+      "node_to_node_encryption_enabled",
+      "https_enforced",
+      "deployed_inside_vpc"
+    ]
+  },
+  {
+    "id": "HC.12",
+    "package": "hc_12",
+    "severity": "high",
+    "triggers": [
+      "aws_elasticache_replication_group"
+    ],
+    "criteria": [
+      "has_replication_group",
+      "at_rest_encryption_enabled",
+      "transit_encryption_enabled",
+      "authentication_required"
+    ]
+  },
+  {
+    "id": "HC.13",
+    "package": "hc_13",
+    "severity": "high",
+    "triggers": [
+      "aws_db_instance",
+      "aws_rds_cluster"
+    ],
+    "criteria": [
+      "has_database",
+      "deletion_protection_enabled",
+      "backup_retention_configured",
+      "final_snapshot_retained"
+    ]
+  },
+  {
+    "id": "HC.14",
+    "package": "hc_14",
+    "severity": "medium",
+    "triggers": [
+      "aws_lambda_function"
+    ],
+    "criteria": [
+      "has_lambda_function",
+      "functions_deployed_in_vpc",
+      "tracing_enabled",
+      "environment_variables_encrypted"
+    ]
+  },
+  {
+    "id": "HC.15",
+    "package": "hc_15",
+    "severity": "high",
+    "triggers": [
+      "aws_lambda_function_url"
+    ],
+    "criteria": [
+      "function_urls_require_iam",
+      "function_url_cors_restricted"
+    ]
+  },
+  {
+    "id": "HC.16",
+    "package": "hc_16",
+    "severity": "high",
+    "triggers": [
+      "aws_eks_cluster",
+      "aws_eks_node_group"
+    ],
+    "criteria": [
+      "has_eks_cluster",
+      "secrets_encryption_enabled",
+      "private_endpoint_enabled",
+      "public_endpoint_restricted",
+      "control_plane_logging_enabled"
+    ]
+  },
+  {
+    "id": "HC.17",
+    "package": "hc_17",
+    "severity": "medium",
+    "triggers": [
+      "aws_ecr_repository"
+    ],
+    "criteria": [
+      "has_ecr_repository",
+      "image_scanning_enabled",
+      "tags_are_immutable",
+      "repository_encrypted_with_kms"
+    ]
+  },
+  {
+    "id": "HC.18",
+    "package": "hc_18",
+    "severity": "high",
+    "triggers": [
+      "aws_lb_listener",
+      "aws_alb_listener",
+      "aws_lb",
+      "aws_alb"
+    ],
+    "criteria": [
+      "has_listener",
+      "listeners_terminate_tls_or_redirect",
+      "tls_listeners_have_certificate",
+      "modern_ssl_policy"
+    ]
+  },
+  {
+    "id": "HC.19",
+    "package": "hc_19",
+    "severity": "medium",
+    "triggers": [
+      "aws_lb_target_group",
+      "aws_alb_target_group"
+    ],
+    "criteria": [
+      "has_target_group",
+      "backend_protocol_encrypted",
+      "health_check_protocol_encrypted"
+    ]
+  },
+  {
+    "id": "HC.20",
+    "package": "hc_20",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudfront_distribution"
+    ],
+    "criteria": [
+      "has_distribution",
+      "viewer_protocol_enforces_https",
+      "minimum_tls_version_modern",
+      "origin_connections_encrypted"
+    ]
+  },
+  {
+    "id": "HC.21",
+    "package": "hc_21",
+    "severity": "high",
+    "triggers": [
+      "aws_api_gateway_rest_api",
+      "aws_api_gateway_stage",
+      "aws_api_gateway_method",
+      "aws_apigatewayv2_api",
+      "aws_apigatewayv2_stage"
+    ],
+    "criteria": [
+      "has_api_gateway",
+      "methods_require_authorization",
+      "stage_throttling_configured",
+      "response_cache_encrypted"
+    ]
+  },
+  {
+    "id": "HC.22",
+    "package": "hc_22",
+    "severity": "medium",
+    "triggers": [
+      "aws_wafv2_web_acl",
+      "aws_wafv2_web_acl_association"
+    ],
+    "criteria": [
+      "has_web_acl",
+      "web_acl_is_attached",
+      "web_acl_has_rules",
+      "web_acl_logging_configured"
+    ]
+  },
+  {
+    "id": "HC.23",
+    "package": "hc_23",
+    "severity": "medium",
+    "triggers": [
+      "aws_secretsmanager_secret",
+      "aws_secretsmanager_secret_version"
+    ],
+    "criteria": [
+      "has_secret",
+      "secrets_use_customer_managed_key",
+      "rotation_configured",
+      "recovery_window_retained"
+    ]
+  },
+  {
+    "id": "HC.24",
+    "package": "hc_24",
+    "severity": "medium",
+    "triggers": [
+      "aws_cognito_user_pool"
+    ],
+    "criteria": [
+      "has_user_pool",
+      "password_length_sufficient",
+      "password_complexity_required",
+      "mfa_enabled"
+    ]
+  },
+  {
+    "id": "HC.25",
+    "package": "hc_25",
+    "severity": "low",
+    "triggers": [
+      "aws_acm_certificate"
+    ],
+    "criteria": [
+      "has_certificate",
+      "dns_validation_used",
+      "validation_resource_present"
+    ]
+  },
+  {
+    "id": "HC.26",
+    "package": "hc_26",
+    "severity": "high",
+    "triggers": [
+      "aws_cloudtrail"
+    ],
+    "criteria": [
+      "has_cloudtrail",
+      "logs_group_configured",
+      "logs_role_configured",
+      "log_group_defined_in_configuration"
+    ]
+  },
+  {
+    "id": "HC.27",
+    "package": "hc_27",
+    "severity": "medium",
+    "triggers": [
+      "aws_sns_topic"
+    ],
+    "criteria": [
+      "has_sns_topic",
+      "topics_encrypted_with_kms",
+      "topics_use_customer_managed_key"
+    ]
+  },
+  {
+    "id": "HC.28",
+    "package": "hc_28",
+    "severity": "medium",
+    "triggers": [
+      "aws_sqs_queue"
+    ],
+    "criteria": [
+      "has_sqs_queue",
+      "queues_encrypted",
+      "queues_use_customer_managed_key",
+      "dead_letter_queue_configured"
+    ]
+  },
+  {
+    "id": "HC.29",
+    "package": "hc_29",
+    "severity": "medium",
+    "triggers": [
+      "aws_cognito_user_pool_client"
+    ],
+    "criteria": [
+      "has_user_pool_client",
+      "no_implicit_oauth_flow",
+      "no_plaintext_password_flow",
+      "user_existence_errors_prevented"
+    ]
+  }
+]

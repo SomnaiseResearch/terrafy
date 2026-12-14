@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/SomnaiseResearch/terra/internal/policy"
 	"github.com/SomnaiseResearch/terra/internal/project"
 	"github.com/SomnaiseResearch/terra/internal/runner"
 	"github.com/SomnaiseResearch/terra/internal/scan"
@@ -27,6 +28,7 @@ var Definitions = []Definition{
 	{"grep", "Find literal text in visible source files.", "query"},
 	{"stage", "Stage a unique exact text replacement. For a new file old must be empty. Use complete valid HCL. Changes wait for user review.", "path old new"},
 	{"rename_resource", "Rename a root managed resource and rewrite references. Adds a moved block. Supply from=type.name and new=bare_name.", "from new"},
+	{"controls", "List AWS research policy criteria or Azure/GCP hardening checks for the resource type. Use before writing cloud code. This is guidance, not a plan verdict.", "name"},
 	{"impact", "Compare proposed address removals, moves and count or for_each transitions against the original project.", ""},
 	{"diff", "Show current proposal as a unified diff.", ""},
 	{"draft", "Generate typed HCL from required fields of an installed schema. Choose a short local label. Adapt to existing inputs and security requirements, then stage.", "provider kind name label"},
@@ -180,6 +182,8 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 		return excerpt(src, a["anchor"])
 	case "stage", "rename_resource":
 		return k.Edit(name, a)
+	case "controls":
+		return policy.Guidance(a["name"])
 	case "impact":
 		return tf.Impact(p)
 	case "diff":
