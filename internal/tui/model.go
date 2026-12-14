@@ -169,6 +169,9 @@ func (m model) welcomeText() string {
 	line("model", a.ModelKey+t.Faint.Render("  ·  effort "+a.Agent.Effort()))
 	line("project", a.Root)
 	line("toolchain", tf+t.Faint.Render("  ·  scanners: "+orNone(strings.Join(a.Facts.Scanners, ", "))))
+	if ws := workspaceLine(a.Root); ws != "" {
+		line("workspace", ws)
+	}
 	line("safety", modeBadge(string(a.Perms.Mode()))+" "+targetBadge(a.Target())+t.Faint.Render("  shift+tab mode  ·  /target sandbox|cloud|none"))
 	if len(a.Loaded.UntrustedKeys) > 0 {
 		b.WriteString("\n  " + t.Fg(t.Warning).Render("! ") + "This project's config sets " + strings.Join(a.Loaded.UntrustedKeys, ", ") +

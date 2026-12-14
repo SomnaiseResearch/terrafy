@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"github.com/SomnaiseResearch/terra/internal/ui"
 )
 
@@ -128,7 +130,10 @@ func renderGateCard(stages []gateStageView, done agent.Event) string {
 	}
 	var notes []string
 	for _, s := range stages {
-		if s.status != "running" && s.detail != "" && (s.status == "fail" || s.status == "note" || s.name == "scan") {
+		if s.status == "running" || s.detail == "" || strings.HasPrefix(s.detail, "0 ") {
+			continue
+		}
+		if s.status == "fail" || s.status == "note" || s.status == "skip" || s.name == "scan" {
 			notes = append(notes, s.name+": "+s.detail)
 		}
 	}
@@ -137,6 +142,55 @@ func renderGateCard(stages []gateStageView, done agent.Event) string {
 		line += "\n  " + t.Faint.Render(strings.Join(notes, " · "))
 	}
 	return line
+}
+
+// workspaceLine summarizes the Terraform code of the project for the
+// welcome screen: modules, resources and the providers with their versions.
+func workspaceLine(root string) string {
+	t := ui.Current()
+	ws, err := terraform.Scan(root)
+	if err != nil || len(ws.Modules) == 0 {
+		return t.Faint.Render("no Terraform files yet, describe what to build")
+	}
+	roots, children, resources := 0, 0, 0
+	providers := map[string]string{}
+	for _, m := range ws.Modules {
+		if m.Root && len(m.UsedBy) == 0 {
+			roots++
+		} else {
+			children++
+		}
+		resources += len(m.Resources)
+		for addr, v := range m.Locked {
+			providers[strings.TrimPrefix(addr, "registry.terraform.io/")] = v
+		}
+		for name, req := range m.RequiredProviders {
+			key := req.Source
+			if key == "" {
+				key = name
+			}
+			if _, ok := providers[key]; !ok {
+				providers[key] = req.Version
+			}
+		}
+	}
+	var ps []string
+	for p, v := range providers {
+		p = strings.TrimPrefix(p, "hashicorp/")
+		if v != "" {
+			p += " " + t.Faint.Render(v)
+		}
+		ps = append(ps, p)
+	}
+	sort.Strings(ps)
+	s := fmt.Sprintf("%d root · %d child modules · %d resources", roots, children, resources)
+	if len(ps) > 0 {
+		if len(ps) > 4 {
+			ps = append(ps[:4], fmt.Sprintf("+%d", len(ps)-4))
+		}
+		s += t.Faint.Render("  ·  ") + strings.Join(ps, t.Faint.Render(", "))
+	}
+	return s
 }
 
 // sessionSummary is printed when the interface closes.

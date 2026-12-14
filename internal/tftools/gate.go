@@ -206,6 +206,23 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			}
 		}
 		n := 0
+		// Duplicate blocks across files: init would refuse the module.
+		seen := map[string]string{}
+		for _, group := range []struct {
+			prefix string
+			blocks []terraform.Block
+		}{{"", m.Resources}, {"data.", m.DataSources}} {
+			for _, b := range group.blocks {
+				addr := group.prefix + b.Address()
+				where := fmt.Sprintf("%s:%d", b.File, b.Line)
+				if first, ok := seen[addr]; ok {
+					n++
+					found = append(found, gateFinding{true, fmt.Sprintf("schema: %s: %s is declared twice (first at %s); give one of them another name or remove it", where, addr, first)})
+					continue
+				}
+				seen[addr] = where
+			}
+		}
 		for _, f := range targets {
 			src, err := os.ReadFile(f)
 			if err != nil {
@@ -241,8 +258,13 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		stage("validate", "running", rel)
 		res, err := g.E.Runner.Validate(ctx, dir, true, nil)
 		switch {
+		case err != nil && configInvalid(err.Error()):
+			// init refused the configuration itself (duplicate blocks,
+			// bad module sources, invalid syntax): that is a real error.
+			stage("validate", "fail", "init rejected the configuration")
+			found = append(found, gateFinding{true, "validate: init rejected the configuration: " + initErrors(err.Error())})
 		case err != nil:
-			stage("validate", "skip", "could not run")
+			stage("validate", "skip", "could not run: "+oneLine(err.Error(), 80))
 			found = append(found, gateFinding{false, "validate could not run: " + oneLine(err.Error(), 300)})
 		case !res.Valid:
 			stage("validate", "fail", fmt.Sprintf("%d error(s)", res.Errors))
@@ -471,6 +493,29 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		b.WriteString("  passed: " + strings.Join(passed, ", ") + "\n")
 	}
 	return b.String(), ok
+}
+
+// configInvalid reports whether an init failure comes from the
+// configuration rather than from the network or the registry.
+func configInvalid(msg string) bool {
+	return strings.Contains(msg, "must be valid before initialization") ||
+		strings.Contains(msg, "Duplicate resource") || strings.Contains(msg, "Duplicate provider") ||
+		strings.Contains(msg, "Invalid module source") || strings.Contains(msg, "Argument or block definition required")
+}
+
+// initErrors extracts the "Error:" lines of an init failure.
+func initErrors(msg string) string {
+	var errs []string
+	for _, l := range strings.Split(msg, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "Error: ") && !strings.Contains(l, "encountered problems during initialisation") {
+			errs = append(errs, strings.TrimPrefix(l, "Error: "))
+		}
+	}
+	if len(errs) == 0 {
+		return oneLine(msg, 300)
+	}
+	return oneLine(strings.Join(errs, "; "), 400)
 }
 
 func oneLine(s string, n int) string {

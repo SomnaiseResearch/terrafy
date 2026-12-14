@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
@@ -247,6 +248,9 @@ func renderPlan(d *tftools.PlanDisplay, width int) string {
 		t.Fg(t.Replace).Render(fmt.Sprintf("±%d replace", a.Replace)),
 		t.Fg(t.Destroy).Render(fmt.Sprintf("-%d destroy", a.Delete)))
 	lines := []string{"    " + counts}
+	if bar := blastBar(a.Create, a.Update, a.Replace, a.Delete, min(width-8, 48)); bar != "" {
+		lines = append(lines, "    "+bar)
+	}
 	for i, c := range a.Changes {
 		if i == 14 {
 			lines = append(lines, t.Faint.Render(fmt.Sprintf("    … %d more changes", len(a.Changes)-14)))
@@ -273,6 +277,37 @@ func renderPlan(d *tftools.PlanDisplay, width int) string {
 		lines = append(lines, t.Fg(t.Warning).Render(fmt.Sprintf("    drift: %d resources changed outside Terraform", len(a.Drift))))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// blastBar draws the share of creates, updates, replaces and deletes as one
+// bar, so a destructive plan is visible at a glance.
+func blastBar(create, update, replace, del, width int) string {
+	t := ui.Current()
+	total := create + update + replace + del
+	if total == 0 || width < 10 {
+		return ""
+	}
+	parts := []struct {
+		n int
+		c color.Color
+	}{{create, t.Create}, {update, t.Update}, {replace, t.Replace}, {del, t.Destroy}}
+	var b strings.Builder
+	used := 0
+	for i, p := range parts {
+		if p.n == 0 {
+			continue
+		}
+		w := p.n * width / total
+		if w == 0 {
+			w = 1
+		}
+		if i == len(parts)-1 || used+w > width {
+			w = max(width-used, 1)
+		}
+		used += w
+		b.WriteString(t.Fg(p.c).Render(strings.Repeat("█", w)))
+	}
+	return b.String()
 }
 
 func renderScan(r *scan.Report, width int) string {
