@@ -175,3 +175,29 @@ func TestSanitizeAddsMissingResults(t *testing.T) {
 		t.Fatalf("sanitize did not add the missing result: %+v", out)
 	}
 }
+
+func TestCompactSharesTheCachedPrefix(t *testing.T) {
+	a, p, _, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "read", Input: map[string]any{"path": "main.tf"}}}},
+		mock.Turn{Text: "The file defines a bucket."},
+		mock.Turn{Text: "Summary: main.tf defines a bucket."},
+	)
+	if err := a.Run(context.Background(), "What is in main.tf?"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Compact(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	reqs := p.Requests
+	main, compact := reqs[len(reqs)-2], reqs[len(reqs)-1]
+	if len(compact.Tools) == 0 || len(compact.Tools) != len(main.Tools) {
+		t.Errorf("compaction request has %d tools, the main loop %d", len(compact.Tools), len(main.Tools))
+	}
+	if compact.Effort != main.Effort || compact.ShowThinking != main.ShowThinking || compact.Model != main.Model {
+		t.Errorf("compaction changes effort, display or model: %+v vs %+v", compact, main)
+	}
+	h := a.History()
+	if len(h) != 1 || !strings.Contains(h[0].Text(), "main.tf defines a bucket") {
+		t.Errorf("history after compaction: %+v", h)
+	}
+}

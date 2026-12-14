@@ -81,9 +81,17 @@ func (t TaskTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			reg.Add(tl)
 		}
 	}
+	// Exploration may run on the configured small model; reviews always
+	// use the main model.
+	provider, model := a.Provider, a.Model
+	if in.Type != "review" && a.Cfg.SmallModel != "" {
+		if p, info, _, err := a.ResolveModel(a.Cfg.SmallModel); err == nil {
+			provider, model = p, info
+		}
+	}
 	sub := agent.New(agent.Options{
-		Provider:        a.Provider,
-		Model:           a.Model,
+		Provider:        provider,
+		Model:           model,
 		Tools:           reg,
 		Perms:           a.Perms,
 		Approver:        a.Agent.Approver(),

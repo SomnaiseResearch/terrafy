@@ -9,7 +9,8 @@ import "github.com/SomnaiseResearch/terra/internal/brand"
 type Config struct {
 	// Model is the main model as "provider/model", e.g. "anthropic/claude-opus-5-5".
 	Model string `toml:"model" json:"model"`
-	// SmallModel is used for cheap side tasks such as titles and summaries.
+	// SmallModel, when set, runs explore sub-agents (the task tool) more
+	// cheaply. Reviews and the main conversation use Model.
 	SmallModel string `toml:"small_model" json:"small_model"`
 	// Effort is the reasoning effort: low, medium, high, xhigh or max.
 	Effort string `toml:"effort" json:"effort"`
@@ -40,8 +41,8 @@ type Config struct {
 
 // Policy configures the built-in Rego policy checks.
 type Policy struct {
-	// Profile is "baseline" (high-confidence rules), "cis" (every rule
-	// inspired by the CIS Foundations Benchmarks) or "off".
+	// Profile is "baseline" (high-confidence rules), "cis" (every rule,
+	// including the CIS controls that are a matter of policy) or "off".
 	Profile string `toml:"profile" json:"profile"`
 	// Dirs holds extra .rego files (project dirs only when trusted).
 	Dirs []string `toml:"dirs" json:"dirs,omitempty"`

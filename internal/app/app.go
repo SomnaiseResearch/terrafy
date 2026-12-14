@@ -289,28 +289,37 @@ func emitNotice(emit func(agent.Event), text string) {
 	}
 }
 
-// SetModel switches to "provider/model".
-func (a *App) SetModel(key string) error {
+// ResolveModel builds the provider and model metadata for "provider/model".
+func (a *App) ResolveModel(key string) (llm.Provider, llm.ModelInfo, string, error) {
 	provID, modelID := llm.SplitModel(key)
 	if provID == "" {
-		return fmt.Errorf("model %q: write it as provider/model, e.g. anthropic/claude-opus-5-5 or deepseek/deepseek-flash", key)
+		return nil, llm.ModelInfo{}, "", fmt.Errorf("model %q: write it as provider/model, e.g. anthropic/claude-opus-5-5 or deepseek/deepseek-flash", key)
 	}
 	if modelID == "" {
 		if p, ok := llm.Presets[provID]; ok && p.DefaultModel != "" {
 			modelID = p.DefaultModel
 		} else {
-			return fmt.Errorf("model %q: missing model id", key)
+			return nil, llm.ModelInfo{}, "", fmt.Errorf("model %q: missing model id", key)
 		}
 	}
 	prov, err := providers.Build(a.Cfg, provID)
 	if err != nil {
-		return err
+		return nil, llm.ModelInfo{}, "", err
 	}
 	info := llm.LookupModel(provID, modelID)
 	if ov, ok := a.Cfg.Models[provID+"/"+modelID]; ok {
 		applyOverride(&info, ov)
 	}
-	a.Provider, a.Model, a.ModelKey = prov, info, provID+"/"+modelID
+	return prov, info, provID + "/" + modelID, nil
+}
+
+// SetModel switches to "provider/model".
+func (a *App) SetModel(key string) error {
+	prov, info, full, err := a.ResolveModel(key)
+	if err != nil {
+		return err
+	}
+	a.Provider, a.Model, a.ModelKey = prov, info, full
 	if a.Agent != nil {
 		a.Agent.SetModel(prov, info)
 	}

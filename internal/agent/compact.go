@@ -39,12 +39,19 @@ func (a *Agent) Compact(ctx context.Context, instructions string) error {
 	a.mu.Lock()
 	opts := a.opts
 	a.mu.Unlock()
+	// Same tools, system prompt, effort and thinking display as the main
+	// loop: the request then shares the cached prefix and the conversation
+	// is read from the cache. Providers also reject tool blocks in messages
+	// when the request defines no tools.
 	req := &llm.Request{
-		Model:     opts.Model.ID,
-		System:    opts.System,
-		Messages:  msgs,
-		MaxTokens: 16000,
-		Effort:    "medium",
+		Model:        opts.Model.ID,
+		System:       opts.System,
+		Messages:     msgs,
+		Tools:        opts.Tools.Specs(opts.ToolFilter),
+		MaxTokens:    16000,
+		Effort:       opts.Effort,
+		ShowThinking: opts.ShowThinking,
+		SessionID:    opts.SessionID,
 	}
 	resp, err := opts.Provider.Stream(ctx, req, func(llm.Event) {})
 	if err != nil {
