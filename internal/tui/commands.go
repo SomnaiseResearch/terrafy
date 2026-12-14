@@ -276,7 +276,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		if m.running {
 			return m, tea.Sequence(echo, m.say(t.Fg(t.Primary).Render("  ◎ Goal set. It is checked when the current turn ends.")))
 		}
-		return m, tea.Sequence(echo, m.startRun("Work toward this goal until it is achieved, and verify it with tools:\n\n"+arg))
+		cmd := tea.Sequence(echo, m.startRun("Work toward this goal until it is achieved, and verify it with tools:\n\n"+arg))
+		return m, cmd
 	case "compact":
 		if m.running {
 			return busy()
@@ -298,7 +299,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			"on this Terraform code. Cover module layout, environments, providers and pinned versions, naming and tagging conventions, " +
 			"backend and state setup, how to validate and test, and anything that must never be changed without asking. Use tf_map first; " +
 			"keep it under 80 lines and state only what you verified in the code."
-		return m, tea.Sequence(echo, m.startRun(prompt))
+		cmd := tea.Sequence(echo, m.startRun(prompt))
+		return m, cmd
 	case "plan", "validate", "scan", "check", "map", "sandbox":
 		if m.running {
 			return busy()
@@ -317,13 +319,15 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 				input["dir"] = arg
 			}
 		}
-		return m, tea.Sequence(echo, m.runTool(toolName, input))
+		cmd := tea.Sequence(echo, m.runTool(toolName, input))
+		return m, cmd
 	}
 	if c, ok := customcmd.Find(m.app.Commands, name); ok {
 		if m.running {
 			return busy()
 		}
-		return m, tea.Sequence(echo, m.startRun(c.Expand(arg)))
+		cmd := tea.Sequence(echo, m.startRun(c.Expand(arg)))
+		return m, cmd
 	}
 	return m, m.say(t.Fg(t.Error).Render("  Unknown command /" + name + ". Type /help."))
 }

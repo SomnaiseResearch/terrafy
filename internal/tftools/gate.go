@@ -174,13 +174,16 @@ func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Even
 // CheckModule runs every check on one module; files limits findings to
 // those files (all files when empty).
 func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit func(agent.Event)) (string, bool) {
-	note := func(s string) {
+	rel := g.Env.Rel(dir)
+	if rel == "." {
+		rel = "root module"
+	}
+	cfg := g.E.Cfg.Gate
+	stage := func(name, status, detail string) {
 		if emit != nil {
-			emit(agent.Event{Kind: agent.EvNotice, Level: agent.LevelInfo, Text: s})
+			emit(agent.Event{Kind: agent.EvGate, GateStage: name, GateStatus: status, Text: detail})
 		}
 	}
-	rel := g.Env.Rel(dir)
-	cfg := g.E.Cfg.Gate
 	var found []gateFinding
 	var passed []string
 	relFiles := make([]string, 0, len(files))
@@ -190,6 +193,8 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	}
 
 	// 1. Syntax and schema.
+	stage("schema", "running", rel)
+	schemaErrors := 0
 	m, err := terraform.ScanModule(dir)
 	if err == nil {
 		loaded := g.E.SchemasFor(ctx, m)
@@ -212,6 +217,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				}
 			}
 		}
+		schemaErrors = n
 		if n == 0 {
 			if len(loaded) > 0 {
 				passed = append(passed, "schema")
@@ -220,15 +226,25 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			}
 		}
 	}
+	if schemaErrors > 0 {
+		stage("schema", "fail", fmt.Sprintf("%d schema error(s)", schemaErrors))
+	} else {
+		stage("schema", "pass", "")
+	}
 
 	// 2. terraform validate.
+	if !cfg.Validate || g.E.Runner.Bin == nil {
+		stage("validate", "skip", "")
+	}
 	if cfg.Validate && g.E.Runner.Bin != nil {
-		note("Quality gate: validating " + rel)
+		stage("validate", "running", rel)
 		res, err := g.E.Runner.Validate(ctx, dir, true, nil)
 		switch {
 		case err != nil:
+			stage("validate", "skip", "could not run")
 			found = append(found, gateFinding{false, "validate could not run: " + oneLine(err.Error(), 300)})
 		case !res.Valid:
+			stage("validate", "fail", fmt.Sprintf("%d error(s)", res.Errors))
 			for _, d := range res.Diagnostics {
 				if d.Severity != "error" {
 					continue
@@ -240,6 +256,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				found = append(found, gateFinding{true, "validate: " + loc + d.Summary + ". " + oneLine(d.Detail, 300)})
 			}
 		default:
+			stage("validate", "pass", "")
 			passed = append(passed, "validate")
 		}
 	}
@@ -261,14 +278,22 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 		opts := g.E.ScanOptions(only)
 		run, _ := scan.Select(opts)
+		if len(run) == 0 {
+			stage("scan", "skip", "")
+		}
 		if len(run) > 0 {
-			note("Quality gate: scanning " + rel)
+			names := make([]string, 0, len(run))
+			for _, s := range run {
+				names = append(names, s.Name())
+			}
+			stage("scan", "running", strings.Join(names, ", "))
 			rep := scan.Run(ctx, dir, opts)
 			min := cfg.FailOn
 			if min == "" {
 				min = "high"
 			}
 			blocking := 0
+			var firstBlocking string
 			shown := scan.Filter(rep.Findings, "medium", relFiles)
 			keys := map[string]string{}
 			keyOf := func(f scan.Finding) string { return f.Tool + "|" + f.RuleID + "|" + f.Resource + "|" + f.File }
@@ -283,6 +308,12 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				isBlocking := scan.AtLeast(f.Severity, min)
 				if isBlocking {
 					blocking++
+					if firstBlocking == "" {
+						firstBlocking = f.Title
+						if f.Resource != "" {
+							firstBlocking += " (" + f.Resource + ")"
+						}
+					}
 				}
 				loc := f.File
 				if f.Line > 0 {
@@ -306,6 +337,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			}
 			if blocking == 0 {
 				passed = append(passed, "security ("+strings.Join(rep.Ran, ", ")+")")
+				stage("scan", "pass", fmt.Sprintf("%d note(s)", len(shown)))
+			} else {
+				stage("scan", "fail", fmt.Sprintf("%d blocking, e.g. %s", blocking, firstBlocking))
 			}
 		}
 	}
@@ -337,6 +371,17 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
+	blockingCount := 0
+	for _, f := range found {
+		if f.blocking {
+			blockingCount++
+		}
+	}
+	if blockingCount > 0 {
+		stage("done", "fail", fmt.Sprintf("%d to fix in %s", blockingCount, rel))
+	} else {
+		stage("done", "pass", rel)
+	}
 	var b strings.Builder
 	if len(found) > 0 {
 		b.WriteString("Priorities: first fix functional errors (schema, validate), then MUST FIX security findings in what you changed. " +

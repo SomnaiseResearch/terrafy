@@ -28,6 +28,7 @@ const (
 	EvNotice
 	EvCompaction
 	EvGoal // a goal check finished (see GoalAchieved)
+	EvGate // a quality gate stage changed (see GateStage, GateStatus)
 	EvTurnEnd
 	EvError
 )
@@ -60,6 +61,10 @@ type Event struct {
 	ContextWindow int
 	StopReason    llm.StopReason
 	Err           error
+	// Quality gate stages: GateStage is schema, validate, scan, suppressions
+	// or done; GateStatus is running, pass, fail or skip.
+	GateStage  string
+	GateStatus string
 	// Goal checks.
 	GoalAchieved bool
 	GoalNext     string

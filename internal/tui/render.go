@@ -138,20 +138,25 @@ func toolTitle(ev agent.Event) string {
 }
 
 // renderToolEnd renders a finished tool call for the scrollback.
-func renderToolEnd(ev agent.Event, width int) string {
+func renderToolEnd(ev agent.Event, width int, took time.Duration) string {
 	t := ui.Current()
 	res := ev.Result
 	if res == nil {
 		return ""
 	}
-	bullet := t.Fg(t.Primary).Render("●")
+	lk := lookFor(ev.ToolName)
+	icon := t.Fg(lk.color).Render(lk.icon)
 	if res.IsError {
-		bullet = t.Fg(t.Error).Render("●")
+		icon = t.Fg(t.Error).Render(lk.icon)
 	}
 	name := t.Bold.Render(ev.ToolName)
-	title := clip(toolTitle(ev), width-len(ev.ToolName)-6)
+	dur := ""
+	if took >= 500*time.Millisecond {
+		dur = t.Faint.Render("  " + elapsedText(took))
+	}
+	title := clip(toolTitle(ev), width-len(ev.ToolName)-14)
 	var b strings.Builder
-	b.WriteString(bullet + " " + name + " " + t.Faint.Render(title) + "\n")
+	b.WriteString(icon + " " + name + " " + t.Faint.Render(title) + dur + "\n")
 	summary := res.Summary
 	if summary == "" {
 		summary = firstLine(res.Content)
@@ -164,7 +169,7 @@ func renderToolEnd(ev agent.Event, width int) string {
 	switch d := res.Display.(type) {
 	case *tools.DiffDisplay:
 		if d.Diff != "" {
-			b.WriteString("\n" + indent(renderDiff(d.Diff, 40), "    "))
+			b.WriteString("\n" + renderCodeDiff(d.Diff, width, 40))
 		}
 	case *tools.CommandDisplay:
 		out, more := truncateLines(strings.TrimSpace(d.Output), 6)

@@ -260,7 +260,11 @@ func newCheckCmd() *cobra.Command {
 			g := &tftools.Gate{E: e, Env: env}
 			t := ui.Current()
 			text, ok := g.CheckModule(cmd.Context(), abs, nil, func(ev agent.Event) {
-				lipgloss.Println(t.Faint.Render("  · " + ev.Text))
+				if ev.Kind != agent.EvGate || ev.GateStatus == "running" || ev.GateStage == "done" {
+					return
+				}
+				mark := map[string]string{"pass": t.Fg(t.Success).Render("✓"), "fail": t.Fg(t.Error).Render("✗"), "skip": t.Faint.Render("–")}[ev.GateStatus]
+				lipgloss.Println("  " + mark + " " + ev.GateStage + t.Faint.Render("  "+ev.Text))
 			})
 			fmt.Print(text)
 			if !ok {

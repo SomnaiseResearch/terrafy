@@ -81,6 +81,32 @@ type model struct {
 	welcomed   bool
 	cmdSeq     int
 	suggestion []command
+	gate       []gateStageView
+	turns      int
+	// outbox holds scrollback text; flushMsg prints it strictly in order.
+	outbox   []string
+	flushing bool
+}
+
+type flushMsg struct{}
+
+// out queues text for the scrollback. Commands from different updates run
+// concurrently, so printing through one queue keeps the order of events.
+func (m *model) out(s ...string) tea.Cmd {
+	for _, x := range s {
+		if x != "" {
+			m.outbox = append(m.outbox, x)
+		}
+	}
+	if m.flushing || len(m.outbox) == 0 {
+		return nil
+	}
+	m.flushing = true
+	return func() tea.Msg { return flushMsg{} }
+}
+
+type gateStageView struct {
+	name, status, detail string
 }
 
 func newModel(ctx context.Context, a *app.App, initial string) model {
@@ -215,20 +241,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agentMsg:
 		return m.handleEvent(msg.ev)
 
+	case flushMsg:
+		if len(m.outbox) == 0 {
+			m.flushing = false
+			return m, nil
+		}
+		text := strings.Join(m.outbox, "\n")
+		m.outbox = nil
+		return m, tea.Sequence(tea.Println(text), func() tea.Msg { return flushMsg{} })
+
 	case runDoneMsg:
 		m.running = false
 		m.cancel = nil
 		var cmds []tea.Cmd
+		var lines []string
 		if s := strings.TrimSpace(m.streaming.String()); s != "" {
-			cmds = append(cmds, tea.Println(m.md.render(s, m.width)))
+			lines = append(lines, assistantBlock(m.md.render(s, m.width-2)))
 		}
 		m.streaming.Reset()
 		m.thinking.Reset()
 		m.tools = map[string]*toolView{}
 		m.order = nil
+		m.gate = nil
 		if msg.err != nil {
-			cmds = append(cmds, tea.Println(ui.Current().Fg(ui.Current().Error).Render("  ✗ "+msg.err.Error())))
+			lines = append(lines, ui.Current().Fg(ui.Current().Error).Render("  ✗ "+msg.err.Error()))
 		}
+		cmds = append(cmds, m.out(lines...))
 		if len(m.queue) > 0 {
 			next := m.queue[0]
 			m.queue = m.queue[1:]
@@ -240,10 +278,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delete(m.tools, msg.id)
 		m.removeOrder(msg.id)
 		if msg.notice != "" {
-			return m, tea.Println(msg.notice)
+			cmd := m.out(msg.notice)
+			return m, cmd
 		}
 		if msg.ev.Result != nil {
-			return m, tea.Println(renderToolEnd(msg.ev, m.width))
+			cmd := m.out(renderToolEnd(msg.ev, m.width, 0))
+			return m, cmd
 		}
 		return m, nil
 
@@ -382,9 +422,8 @@ func (m model) quit() tea.Cmd {
 	if m.cancel != nil {
 		m.cancel()
 	}
-	t := ui.Current()
-	bye := t.Faint.Render(fmt.Sprintf("  Session saved. Resume with %s -r %s", brand.Binary, m.app.Session.ID))
-	return tea.Sequence(tea.Println(bye), tea.Quit)
+	pending := strings.Join(append(m.outbox, m.sessionSummary()), "\n")
+	return tea.Sequence(tea.Println(pending), tea.Quit)
 }
 
 func (m model) submit(text string) (tea.Model, tea.Cmd) {
@@ -392,12 +431,15 @@ func (m model) submit(text string) (tea.Model, tea.Cmd) {
 		return m.runCommand(text)
 	}
 	t := ui.Current()
-	echo := t.Fg(t.Primary).Bold(true).Render("› ") + strings.ReplaceAll(text, "\n", "\n  ")
+	bar := t.Fg(t.Primary).Render("▌ ")
+	echo := bar + t.Bold.Render(strings.ReplaceAll(text, "\n", "\n"+bar))
 	if m.running {
 		m.queue = append(m.queue, text)
-		return m, tea.Println(echo + t.Faint.Render("  (queued)"))
+		cmd := m.out(echo + t.Faint.Render("  (queued)"))
+		return m, cmd
 	}
-	return m, tea.Sequence(tea.Println("\n"+echo), m.startRun(text))
+	cmd := tea.Batch(m.out("\n"+echo), m.startRun(text))
+	return m, cmd
 }
 
 func (m *model) startRun(prompt string) tea.Cmd {
@@ -422,23 +464,24 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 	case agent.EvThinkingDelta:
 		m.thinking.WriteString(ev.Text)
 	case agent.EvAssistantDone:
-		var cmds []tea.Cmd
+		var lines []string
 		if th := strings.TrimSpace(m.thinking.String()); th != "" && m.app.Cfg.UI.ShowThinking {
 			short, more := truncateLines(th, 4)
 			txt := t.Faint.Italic(true).Render("  ✻ " + strings.ReplaceAll(clipLines(short, m.width-6), "\n", "\n    "))
 			if more > 0 {
 				txt += t.Faint.Render(fmt.Sprintf(" …(%d more lines)", more))
 			}
-			cmds = append(cmds, tea.Println(txt))
+			lines = append(lines, txt)
 		}
 		m.thinking.Reset()
 		if ev.Message != nil {
 			if txt := strings.TrimSpace(ev.Message.Text()); txt != "" {
-				cmds = append(cmds, tea.Println(m.md.render(txt, m.width)))
+				lines = append(lines, assistantBlock(m.md.render(txt, m.width-2)))
 			}
 		}
 		m.streaming.Reset()
-		return m, tea.Sequence(cmds...)
+		cmd := m.out(lines...)
+		return m, cmd
 	case agent.EvToolPending:
 		if _, ok := m.tools[ev.CallID]; !ok {
 			m.tools[ev.CallID] = &toolView{id: ev.CallID, name: ev.ToolName, title: "", started: time.Now()}
@@ -467,20 +510,50 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 			}
 		}
 	case agent.EvToolEnd:
+		var took time.Duration
+		if tv, ok := m.tools[ev.CallID]; ok && !tv.started.IsZero() {
+			took = time.Since(tv.started)
+		}
 		delete(m.tools, ev.CallID)
 		m.removeOrder(ev.CallID)
-		return m, tea.Println(renderToolEnd(ev, m.width))
+		cmd := m.out(renderToolEnd(ev, m.width, took))
+		return m, cmd
 	case agent.EvUsage:
 		m.ctxTokens, m.window, m.cost, m.total = ev.ContextTokens, ev.ContextWindow, ev.Cost, ev.Total
 	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
-		return m, tea.Println(renderNotice(ev))
+		if ev.Text == "Quality gate passed." {
+			return m, nil // the gate card already says so
+		}
+		cmd := m.out(renderNotice(ev))
+		return m, cmd
+	case agent.EvGate:
+		if ev.GateStage == "done" {
+			card := renderGateCard(m.gate, ev)
+			m.gate = nil
+			cmd := m.out(card)
+			return m, cmd
+		}
+		found := false
+		for i := range m.gate {
+			if m.gate[i].name == ev.GateStage {
+				m.gate[i].status, m.gate[i].detail = ev.GateStatus, ev.Text
+				found = true
+			}
+		}
+		if !found {
+			m.gate = append(m.gate, gateStageView{ev.GateStage, ev.GateStatus, ev.Text})
+		}
+		return m, m.spin.Tick
 	case agent.EvGoal:
-		return m, tea.Println(renderGoal(ev, m.width))
+		cmd := m.out(renderGoal(ev, m.width))
+		return m, cmd
 	case agent.EvError:
-		return m, tea.Println(t.Fg(t.Error).Render("  ✗ " + ev.Text))
+		cmd := m.out(t.Fg(t.Error).Render("  ✗ " + ev.Text))
+		return m, cmd
 	case agent.EvTurnEnd:
 		if ev.Text == "interrupted" {
-			return m, tea.Println(t.Fg(t.Warning).Render("  ⏹ Interrupted. Tell Terrafy what to do instead."))
+			cmd := m.out(t.Fg(t.Warning).Render("  ⏹ Interrupted. Tell Terrafy what to do instead."))
+			return m, cmd
 		}
 	}
 	return m, nil
@@ -514,17 +587,26 @@ func (m model) View() tea.View {
 		if title == "" {
 			title = "preparing"
 		}
-		b.WriteString(m.spin.View() + " " + t.Bold.Render(tv.name) + " " + t.Faint.Render(clip(title, w-len(tv.name)-12)) + elapsed + "\n")
+		lk := lookFor(tv.name)
+		label := t.Fg(lk.color).Render(lk.icon+" "+lk.verb) + "  " + t.Faint.Render(clip(title, w-lipgloss.Width(lk.verb)-16))
+		b.WriteString(m.spin.View() + " " + label + elapsed + "\n")
 		for _, p := range tv.progress {
 			b.WriteString(t.Faint.Render("    "+clip(p, w-6)) + "\n")
 		}
 	}
-	if m.running && len(m.order) == 0 && strings.TrimSpace(m.streaming.String()) == "" {
+	if len(m.gate) > 0 {
+		b.WriteString(m.gateLadder() + "\n")
+	}
+	if m.running && len(m.order) == 0 && len(m.gate) == 0 && strings.TrimSpace(m.streaming.String()) == "" {
 		label := "Thinking"
 		if m.thinking.Len() > 0 {
 			label = "Reasoning"
 		}
-		b.WriteString(m.spin.View() + " " + t.Fg(t.Primary).Render(label) + t.Faint.Render(fmt.Sprintf("  %ds  ·  esc to interrupt", int(time.Since(m.turnStart).Seconds()))) + "\n")
+		meta := fmt.Sprintf("  %s", elapsedText(time.Since(m.turnStart)))
+		if m.total.InputTokens+m.total.CacheReadTokens > 0 {
+			meta += fmt.Sprintf("  ·  ↑ %s ↓ %s", compactTokens(m.total.InputTokens+m.total.CacheReadTokens+m.total.CacheWriteTokens), compactTokens(m.total.OutputTokens))
+		}
+		b.WriteString(m.spin.View() + " " + gradientWord(label) + t.Faint.Render(meta+"  ·  esc to interrupt") + "\n")
 	}
 	if m.approval != nil {
 		b.WriteString(m.approvalView(w) + "\n")
@@ -562,7 +644,7 @@ func (m model) statusLine(w int) string {
 		if pct > 70 {
 			col = t.Warning
 		}
-		parts = append(parts, t.Fg(col).Render(fmt.Sprintf("context %s (%d%%)", compactTokens(m.ctxTokens), pct)))
+		parts = append(parts, contextBar(pct)+" "+t.Fg(col).Render(fmt.Sprintf("%d%%", pct)))
 	}
 	if m.app.Model.PriceKnown && m.cost > 0 {
 		parts = append(parts, t.Faint.Render(fmt.Sprintf("$%.2f", m.cost)))

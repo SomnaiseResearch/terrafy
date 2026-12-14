@@ -78,6 +78,19 @@ func (h *headless) emit(e agent.Event) {
 		if h.format == "text" {
 			lipgloss.Fprintln(h.err, t.Fg(t.Accent).Render("  ! ")+e.Text)
 		}
+	case agent.EvGate:
+		if h.format == "text" && e.GateStatus != "running" {
+			mark := map[string]string{"pass": "✓", "fail": "✗", "skip": "–"}[e.GateStatus]
+			detail := ""
+			if e.Text != "" {
+				detail = "  " + e.Text
+			}
+			if e.GateStage == "done" {
+				lipgloss.Fprintln(h.err, t.Fg(t.Primary).Render("  ◈ quality gate ")+mark+t.Faint.Render(detail))
+			} else {
+				lipgloss.Fprintln(h.err, t.Faint.Render("    "+mark+" "+e.GateStage+detail))
+			}
+		}
 	case agent.EvGoal:
 		if h.format == "text" {
 			if e.GoalAchieved {
@@ -125,6 +138,8 @@ func (h *headless) streamJSON(e agent.Event) {
 		m["type"], m["usage"], m["total"], m["cost_usd"], m["context_tokens"] = "usage", e.Usage, e.Total, e.Cost, e.ContextTokens
 	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
 		m["type"], m["text"] = "notice", e.Text
+	case agent.EvGate:
+		m["type"], m["stage"], m["status"], m["detail"] = "gate", e.GateStage, e.GateStatus, e.Text
 	case agent.EvGoal:
 		m["type"], m["achieved"], m["reason"], m["next"], m["round"] = "goal", e.GoalAchieved, e.Text, e.GoalNext, e.GoalRound
 	case agent.EvError:
