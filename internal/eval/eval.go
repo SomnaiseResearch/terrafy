@@ -309,6 +309,9 @@ type Summary struct {
 	Cost     float64
 	Seconds  float64
 	Tools    float64
+	Input    int
+	Cached   int
+	Output   int
 }
 
 // Summarize groups results by variant.
@@ -341,6 +344,9 @@ func Summarize(results []Result) []Summary {
 		s.Cost += r.Cost
 		s.Seconds += r.Seconds
 		s.Tools += float64(r.ToolCalls)
+		s.Input += r.Input + r.Cached
+		s.Cached += r.Cached
+		s.Output += r.Output
 	}
 	out := make([]Summary, 0, len(order))
 	for _, v := range order {
@@ -353,7 +359,7 @@ func Summarize(results []Result) []Summary {
 func Markdown(results []Result, model string, started time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Terrafy evaluation\n\nModel: `%s`. Started %s. One run per task and variant unless noted.\n\n", model, started.Format("2006-01-02 15:04"))
-	b.WriteString("| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Avg tool calls | Avg time | Total cost |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Avg tool calls | Avg time | Avg tokens in (cached) | Avg tokens out | Total cost |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	pct := func(n, d int) string {
 		if d == 0 {
 			return "n/a"
@@ -361,9 +367,18 @@ func Markdown(results []Result, model string, started time.Time) string {
 		return fmt.Sprintf("%d/%d (%.0f%%)", n, d, 100*float64(n)/float64(d))
 	}
 	for _, s := range Summarize(results) {
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %.1f | %.0f s | $%.3f |\n", s.Variant, s.Runs,
+		runs := max(s.Runs, 1)
+		cachedPct := 0
+		if s.Input > 0 {
+			cachedPct = s.Cached * 100 / s.Input
+		}
+		cost := "n/a"
+		if s.Cost > 0 {
+			cost = fmt.Sprintf("$%.3f", s.Cost)
+		}
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %.1f | %.0f s | %dk (%d%%) | %dk | %s |\n", s.Variant, s.Runs,
 			pct(s.Syntax, s.Runs), pct(s.Validate, s.Runs), pct(s.Intent, s.Runs), pct(s.Secure, s.Runs), pct(s.Pass, s.Runs),
-			s.Tools/float64(max(s.Runs, 1)), s.Seconds/float64(max(s.Runs, 1)), s.Cost)
+			s.Tools/float64(runs), s.Seconds/float64(runs), s.Input/runs/1000, cachedPct, s.Output/runs/1000, cost)
 	}
 	b.WriteString("\n## Per task\n\n| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	sorted := append([]Result(nil), results...)

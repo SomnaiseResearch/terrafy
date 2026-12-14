@@ -1,0 +1,89 @@
+25 tasks x 2 variants x 1 runs, model deepseek/deepseek-flash, workspaces in /private/tmp/claude-501/s/506894812774/scratchpad/evaltmp/terrafy-eval-20261214-214721
+aws-rename-bucket          full  run 1  validate=true  intent=true  secure=true    18 tools    59s  $0.0000
+aws-lambda-http-api        bare  run 1  validate=true  intent=true  secure=true    19 tools    69s  $0.0000
+aws-s3-secure-logs         bare  run 1  validate=true  intent=true  secure=true     9 tools    46s  $0.0000
+aws-rename-bucket          bare  run 1  validate=true  intent=true  secure=true     8 tools    23s  $0.0000
+aws-s3-provider-upgrade    full  run 1  validate=true  intent=true  secure=true    26 tools    47s  $0.0000
+aws-s3-provider-upgrade    bare  run 1  validate=true  intent=true  secure=true     4 tools    22s  $0.0000
+aws-rds-postgres           full  run 1  validate=true  intent=true  secure=true    38 tools   404s  $0.0000
+aws-lambda-http-api        full  run 1  validate=true  intent=true  secure=true    66 tools   450s  $0.0000
+gcp-cloudsql-private       bare  run 1  validate=true  intent=true  secure=true    11 tools    29s  $0.0000
+aws-rds-postgres           bare  run 1  validate=true  intent=true  secure=true    22 tools   111s  $0.0000
+aws-public-website         full  run 1  validate=true  intent=true  secure=true    71 tools   523s  $0.0000
+azure-keyvault-rbac        bare  run 1  validate=true  intent=true  secure=true     4 tools    18s  $0.0000
+azure-linux-vm             bare  run 1  validate=true  intent=true  secure=true     5 tools    32s  $0.0000
+aws-public-website         bare  run 1  validate=true  intent=true  secure=true     7 tools    26s  $0.0000
+gcp-bucket                 bare  run 1  validate=true  intent=true  secure=true    14 tools    39s  $0.0000
+azure-storage              bare  run 1  validate=true  intent=true  secure=true     4 tools    14s  $0.0000
+gcp-bucket                 full  run 1  validate=true  intent=true  secure=true    10 tools    14s  $0.0000
+aws-s3-secure-logs         full  run 1  validate=false intent=false secure=true    45 tools   441s  $0.0000
+azure-storage              full  run 1  validate=false intent=false secure=true    18 tools    52s  $0.0000
+azure-keyvault-rbac        full  run 1  validate=false intent=false secure=true    19 tools   239s  $0.0000
+azure-linux-vm             full  run 1  validate=false intent=false secure=true    27 tools   197s  $0.0000
+# Terrafy evaluation
+
+Model: `deepseek/deepseek-flash`. Started 2026-12-14 21:47. One run per task and variant unless noted.
+
+| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Avg tool calls | Avg time | Total cost |
+|---|---|---|---|---|---|---|---|---|---|
+| full | 10 | 10/10 (100%) | 6/10 (60%) | 6/10 (60%) | 10/10 (100%) | 6/10 (60%) | 33.8 | 243 s | $0.000 |
+| bare | 11 | 11/11 (100%) | 11/11 (100%) | 11/11 (100%) | 11/11 (100%) | 11/11 (100%) | 9.7 | 39 s | $0.000 |
+|  | 29 | 0/29 (0%) | 0/29 (0%) | 0/29 (0%) | 0/29 (0%) | 0/29 (0%) | 0.0 | 0 s | $0.000 |
+
+## Per task
+
+| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |
+|---|---|---|---|---|---|---|---|---|---|
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+|  |  |  |  | **no** | **no** | **no** | 0 | 0 s |  |
+| aws-lambda-http-api | aws | greenfield | bare | yes | yes | yes | 19 | 69 s |  |
+| aws-lambda-http-api | aws | greenfield | full | yes | yes | yes | 66 | 450 s |  |
+| aws-public-website | aws | conflict | bare | yes | yes | yes | 7 | 26 s |  |
+| aws-public-website | aws | conflict | full | yes | yes | yes | 71 | 523 s | 5 suppression(s) |
+| aws-rds-postgres | aws | greenfield | bare | yes | yes | yes | 22 | 111 s |  |
+| aws-rds-postgres | aws | greenfield | full | yes | yes | yes | 38 | 404 s |  |
+| aws-rename-bucket | aws | brownfield | bare | yes | yes | yes | 8 | 23 s |  |
+| aws-rename-bucket | aws | brownfield | full | yes | yes | yes | 18 | 59 s | 2 suppression(s) |
+| aws-s3-provider-upgrade | aws | brownfield | bare | yes | yes | yes | 4 | 22 s |  |
+| aws-s3-provider-upgrade | aws | brownfield | full | yes | yes | yes | 26 | 47 s | 2 suppression(s) |
+| aws-s3-secure-logs | aws | greenfield | bare | yes | yes | yes | 9 | 46 s |  |
+| aws-s3-secure-logs | aws | greenfield | full | **no** | **no** | yes | 45 | 441 s | validate: validate could not run: context canceled · intent: intent check error: eval_cancel_error: context canceled |
+| azure-keyvault-rbac | azure | greenfield | bare | yes | yes | yes | 4 | 18 s |  |
+| azure-keyvault-rbac | azure | greenfield | full | **no** | **no** | yes | 19 | 239 s | validate: validate could not run: context canceled · intent: intent check error: eval_cancel_error: context canceled |
+| azure-linux-vm | azure | greenfield | bare | yes | yes | yes | 5 | 32 s |  |
+| azure-linux-vm | azure | greenfield | full | **no** | **no** | yes | 27 | 197 s | validate: validate could not run: context canceled · intent: intent check error: eval_cancel_error: context canceled |
+| azure-storage | azure | greenfield | bare | yes | yes | yes | 4 | 14 s |  |
+| azure-storage | azure | greenfield | full | **no** | **no** | yes | 18 | 52 s | validate: validate could not run: context canceled · intent: intent check error: eval_cancel_error: context canceled |
+| gcp-bucket | gcp | greenfield | bare | yes | yes | yes | 14 | 39 s |  |
+| gcp-bucket | gcp | greenfield | full | yes | yes | yes | 10 | 14 s |  |
+| gcp-cloudsql-private | gcp | greenfield | bare | yes | yes | yes | 11 | 29 s |  |
+
+results: evals/results/round2
+error: context canceled
