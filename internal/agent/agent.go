@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SomnaiseResearch/terra/internal/llm"
@@ -44,8 +45,8 @@ type Options struct {
 
 // Agent is one conversation.
 type Agent struct {
-	opts Options
-	emit func(Event)
+	opts    Options
+	emitter atomic.Pointer[func(Event)]
 
 	mu        sync.Mutex
 	history   []llm.Message
@@ -77,7 +78,8 @@ func New(opts Options, emit func(Event)) *Agent {
 	if opts.ContextMode == "" {
 		opts.ContextMode = ContextSelf
 	}
-	a := &Agent{opts: opts, emit: emit, changed: map[string]bool{}, started: time.Now()}
+	a := &Agent{opts: opts, changed: map[string]bool{}, started: time.Now()}
+	a.emitter.Store(&emit)
 	if opts.Env != nil {
 		env := *opts.Env
 		env.Emit = func(p tools.Progress) {
@@ -136,6 +138,42 @@ func (a *Agent) Effort() string {
 
 // Env returns the tool environment.
 func (a *Agent) Env() *tools.Env { return a.opts.Env }
+
+// SetApprover sets who answers permission prompts.
+func (a *Agent) SetApprover(ap Approver) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.opts.Approver = ap
+}
+
+// SetEmitter replaces the event sink.
+func (a *Agent) SetEmitter(emit func(Event)) {
+	if emit == nil {
+		emit = func(Event) {}
+	}
+	a.emitter.Store(&emit)
+}
+
+// emit sends an event to the current sink.
+func (a *Agent) emit(e Event) {
+	if fn := a.emitter.Load(); fn != nil {
+		(*fn)(e)
+	}
+}
+
+// SetSystem replaces the system prompt (only between turns).
+func (a *Agent) SetSystem(sys []llm.SystemBlock) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.opts.System = sys
+}
+
+// Busy reports whether a request is running.
+func (a *Agent) Busy() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running
+}
 
 // Clear starts a fresh conversation.
 func (a *Agent) Clear() {
