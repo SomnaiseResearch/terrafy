@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
+
+	"github.com/SomnaiseResearch/terra/internal/textsafe"
 )
 
 // skipDirs are never descended into by search tools.
@@ -216,6 +218,9 @@ func grepRipgrep(ctx context.Context, env *Env, rg, base string, in grepInput) *
 		text = strings.ReplaceAll(text, env.Root+string(filepath.Separator), "")
 	}
 	n := strings.Count(text, "\n")
+	if revealedText, k := textsafe.Reveal(text); k > 0 {
+		text = revealedText + hiddenWarning(k)
+	}
 	return &Result{Content: env.Limit(text), Summary: fmt.Sprintf("%d result lines for %s", n, in.Pattern)}
 }
 
