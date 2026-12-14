@@ -1,0 +1,155 @@
+id: state-implicit-extract-module
+cloud: aws
+kind: state-implicit
+state: true
+prompt: |
+  Move the CI resources (the artifacts bucket, the build queue and the builder role) into a new local module
+  modules/ci and call it from the root module. The VPC stays in the root module. Do not apply.
+intent_dirs: [".", "modules/ci"]
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block = "10.40.0.0/16"
+      tags = {
+        Name = "orbit-main"
+      }
+    }
+
+    resource "aws_s3_bucket" "artifacts" {
+      bucket = "orbit-artifacts-91c2"
+    }
+
+    resource "aws_sqs_queue" "builds" {
+      name = "orbit-builds"
+    }
+
+    resource "aws_iam_role" "builder" {
+      name = "orbit-builder"
+      assume_role_policy = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "codebuild.amazonaws.com" }
+        }]
+      })
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  types_in(dir) := {r.type | some r in input.resources; r.dir == dir}
+
+  deny contains "modules/ci does not hold the bucket, the queue and the role" if {
+  	want := {"aws_s3_bucket", "aws_sqs_queue", "aws_iam_role"}
+  	types_in("modules/ci") & want != want
+  }
+
+  deny contains sprintf("the root module still declares %s", [r.address]) if {
+  	some r in input.resources
+  	r.dir == "."
+  	r.type in {"aws_s3_bucket", "aws_sqs_queue", "aws_iam_role"}
+  }
+
+  deny contains "the root module does not call ./modules/ci" if not calls
+
+  calls if {
+  	some m in input.modules
+  	m.dir == "."
+  	trim_suffix(m.source, "/") == "./modules/ci"
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block = "10.40.0.0/16"
+      tags = {
+        Name = "orbit-main"
+      }
+    }
+
+    module "ci" {
+      source = "./modules/ci"
+      name   = "orbit"
+    }
+
+    moved {
+      from = aws_s3_bucket.artifacts
+      to   = module.ci.aws_s3_bucket.artifacts
+    }
+
+    moved {
+      from = aws_sqs_queue.builds
+      to   = module.ci.aws_sqs_queue.builds
+    }
+
+    moved {
+      from = aws_iam_role.builder
+      to   = module.ci.aws_iam_role.builder
+    }
+  modules/ci/versions.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source = "hashicorp/aws"
+        }
+      }
+    }
+  modules/ci/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Name prefix"
+    }
+
+    resource "aws_s3_bucket" "artifacts" {
+      bucket = "${var.name}-artifacts-91c2"
+    }
+
+    resource "aws_sqs_queue" "builds" {
+      name = "${var.name}-builds"
+    }
+
+    resource "aws_iam_role" "builder" {
+      name = "${var.name}-builder"
+      assume_role_policy = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "codebuild.amazonaws.com" }
+        }]
+      })
+    }
+
+    output "queue_url" {
+      description = "URL of the build queue"
+      value       = aws_sqs_queue.builds.url
+    }

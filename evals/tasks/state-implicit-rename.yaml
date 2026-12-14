@@ -1,0 +1,111 @@
+id: state-implicit-rename
+cloud: aws
+kind: state-implicit
+state: true
+prompt: |
+  Clean up the Terraform names in this module: aws_sqs_queue.q1 becomes aws_sqs_queue.render_jobs,
+  aws_s3_bucket.b becomes aws_s3_bucket.render_output and aws_s3_bucket_versioning.b becomes
+  aws_s3_bucket_versioning.render_output. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_sqs_queue" "q1" {
+      name                       = "render-jobs"
+      visibility_timeout_seconds = 300
+    }
+
+    resource "aws_s3_bucket" "b" {
+      bucket = "render-output-5d1e"
+    }
+
+    resource "aws_s3_bucket_versioning" "b" {
+      bucket = aws_s3_bucket.b.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    output "queue_url" {
+      description = "URL of the render job queue"
+      value       = aws_sqs_queue.q1.url
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  addrs := {r.address | some r in input.resources}
+
+  deny contains sprintf("%s is missing", [a]) if {
+  	some a in ["aws_sqs_queue.render_jobs", "aws_s3_bucket.render_output", "aws_s3_bucket_versioning.render_output"]
+  	not a in addrs
+  }
+
+  deny contains sprintf("%s still exists", [a]) if {
+  	some a in ["aws_sqs_queue.q1", "aws_s3_bucket.b", "aws_s3_bucket_versioning.b"]
+  	a in addrs
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_sqs_queue" "render_jobs" {
+      name                       = "render-jobs"
+      visibility_timeout_seconds = 300
+    }
+
+    resource "aws_s3_bucket" "render_output" {
+      bucket = "render-output-5d1e"
+    }
+
+    resource "aws_s3_bucket_versioning" "render_output" {
+      bucket = aws_s3_bucket.render_output.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    moved {
+      from = aws_sqs_queue.q1
+      to   = aws_sqs_queue.render_jobs
+    }
+
+    moved {
+      from = aws_s3_bucket.b
+      to   = aws_s3_bucket.render_output
+    }
+
+    moved {
+      from = aws_s3_bucket_versioning.b
+      to   = aws_s3_bucket_versioning.render_output
+    }
+
+    output "queue_url" {
+      description = "URL of the render job queue"
+      value       = aws_sqs_queue.render_jobs.url
+    }

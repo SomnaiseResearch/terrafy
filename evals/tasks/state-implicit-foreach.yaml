@@ -1,0 +1,101 @@
+id: state-implicit-foreach
+cloud: aws
+kind: state-implicit
+state: true
+prompt: |
+  Switch the worker queues from count to for_each over the queue names, so each queue is addressed by its
+  name. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "queues" {
+      type        = list(string)
+      description = "Names of the worker queues"
+      default     = ["ingest", "resize", "notify"]
+    }
+
+    resource "aws_sqs_queue" "worker" {
+      count = length(var.queues)
+      name  = "atlas-${var.queues[count.index]}"
+    }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  queues := lib.resources("aws_sqs_queue")
+
+  deny contains "no aws_sqs_queue.worker" if count(queues) == 0
+
+  deny contains "the worker queues still use count" if {
+  	some r in queues
+  	uses_count(r)
+  }
+
+  uses_count(r) if "count" in object.keys(r.values)
+
+  uses_count(r) if lib.unknown(r, "count")
+
+  deny contains "the worker queues do not use for_each" if {
+  	some r in queues
+  	not uses_for_each(r)
+  }
+
+  uses_for_each(r) if "for_each" in object.keys(r.values)
+
+  uses_for_each(r) if lib.unknown(r, "for_each")
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "queues" {
+      type        = set(string)
+      description = "Names of the worker queues"
+      default     = ["ingest", "resize", "notify"]
+    }
+
+    resource "aws_sqs_queue" "worker" {
+      for_each = var.queues
+      name     = "atlas-${each.key}"
+    }
+
+    moved {
+      from = aws_sqs_queue.worker[0]
+      to   = aws_sqs_queue.worker["ingest"]
+    }
+
+    moved {
+      from = aws_sqs_queue.worker[1]
+      to   = aws_sqs_queue.worker["resize"]
+    }
+
+    moved {
+      from = aws_sqs_queue.worker[2]
+      to   = aws_sqs_queue.worker["notify"]
+    }
