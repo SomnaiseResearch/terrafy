@@ -22,7 +22,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/textsafe"
 )
 
-// UserAgent identifies Terra on the web.
+// UserAgent identifies the agent on the web.
 func UserAgent() string {
 	return fmt.Sprintf("%s/%s (+%s)", brand.Binary, buildinfo.Version, brand.RepoURL)
 }

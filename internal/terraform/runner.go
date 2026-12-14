@@ -1,0 +1,178 @@
+package terraform
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Runner executes terraform commands.
+type Runner struct {
+	Bin *Binary
+	// PluginCacheDir is shared by all runs.
+	PluginCacheDir string
+	// Env is added to every command.
+	Env []string
+	// Timeout bounds each command.
+	Timeout time.Duration
+}
+
+// Output is the result of one command.
+type Output struct {
+	Args     []string
+	Stdout   string
+	Stderr   string
+	ExitCode int
+	Duration time.Duration
+}
+
+// Combined returns stdout and stderr.
+func (o *Output) Combined() string {
+	s := strings.TrimRight(o.Stdout, "\n")
+	if e := strings.TrimRight(o.Stderr, "\n"); e != "" {
+		if s != "" {
+			s += "\n"
+		}
+		s += e
+	}
+	return s
+}
+
+// Err returns an error for a non-zero exit.
+func (o *Output) Err() error {
+	if o.ExitCode == 0 {
+		return nil
+	}
+	msg := strings.TrimSpace(o.Stderr)
+	if msg == "" {
+		msg = strings.TrimSpace(o.Stdout)
+	}
+	if len(msg) > 4000 {
+		msg = msg[len(msg)-4000:]
+	}
+	return fmt.Errorf("%s %s exited with %d: %s", "terraform", strings.Join(o.Args, " "), o.ExitCode, msg)
+}
+
+// locks serializes commands per directory: two concurrent inits in one
+// directory corrupt .terraform.
+var (
+	locksMu sync.Mutex
+	locks   = map[string]*sync.Mutex{}
+)
+
+func dirLock(dir string) *sync.Mutex {
+	locksMu.Lock()
+	defer locksMu.Unlock()
+	l, ok := locks[dir]
+	if !ok {
+		l = &sync.Mutex{}
+		locks[dir] = l
+	}
+	return l
+}
+
+// RunOptions tune one invocation.
+type RunOptions struct {
+	// OnOutput streams output lines (may be nil).
+	OnOutput func(string)
+	// Env is added for this command only.
+	Env []string
+	// Stdin is fed to the process.
+	Stdin []byte
+	// Timeout overrides the runner timeout.
+	Timeout time.Duration
+}
+
+// Run executes the binary in dir.
+func (r *Runner) Run(ctx context.Context, dir string, args []string, o RunOptions) (*Output, error) {
+	if r == nil || r.Bin == nil {
+		return nil, ErrNotFound
+	}
+	l := dirLock(dir)
+	l.Lock()
+	defer l.Unlock()
+	timeout := o.Timeout
+	if timeout <= 0 {
+		timeout = r.Timeout
+	}
+	if timeout <= 0 {
+		timeout = 15 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, r.Bin.Path, args...)
+	cmd.Dir = dir
+	env := append(os.Environ(),
+		"TF_IN_AUTOMATION=1",
+		"TF_INPUT=0",
+		"CHECKPOINT_DISABLE=1",
+		"NO_COLOR=1",
+	)
+	if r.PluginCacheDir != "" && os.Getenv("TF_PLUGIN_CACHE_DIR") == "" {
+		_ = os.MkdirAll(r.PluginCacheDir, 0o755)
+		env = append(env, "TF_PLUGIN_CACHE_DIR="+r.PluginCacheDir)
+	}
+	env = append(env, r.Env...)
+	cmd.Env = append(env, o.Env...)
+	if o.Stdin != nil {
+		cmd.Stdin = bytes.NewReader(o.Stdin)
+	}
+	setPgid(cmd)
+	var stdout, stderr bytes.Buffer
+	if o.OnOutput != nil {
+		cmd.Stdout = &lineWriter{buf: &stdout, fn: o.OnOutput}
+		cmd.Stderr = &lineWriter{buf: &stderr, fn: o.OnOutput}
+	} else {
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	}
+	start := time.Now()
+	err := cmd.Run()
+	out := &Output{Args: args, Stdout: stdout.String(), Stderr: stderr.String(), Duration: time.Since(start)}
+	if cctx.Err() == context.DeadlineExceeded {
+		out.ExitCode = -1
+		out.Stderr += fmt.Sprintf("\n[timed out after %s]", timeout)
+		return out, nil
+	}
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			out.ExitCode = ee.ExitCode()
+		} else {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+type lineWriter struct {
+	mu  sync.Mutex
+	buf *bytes.Buffer
+	fn  func(string)
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	w.fn(string(p))
+	return len(p), nil
+}
+
+// Init runs init. backend=false keeps remote backends out of it.
+func (r *Runner) Init(ctx context.Context, dir string, backend, upgrade bool, onOutput func(string)) (*Output, error) {
+	args := []string{"init", "-input=false", "-no-color"}
+	if !backend {
+		args = append(args, "-backend=false")
+	}
+	if upgrade {
+		args = append(args, "-upgrade")
+	}
+	return r.Run(ctx, dir, args, RunOptions{OnOutput: onOutput})
+}

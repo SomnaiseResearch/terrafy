@@ -1,7 +1,7 @@
 # Build output
 /dist/
 /bin/
-/terra
+/terrafy
 *.test
 *.out
 coverage.*
@@ -16,8 +16,8 @@ crash.log
 .terraform.tfstate.lock.info
 
 # Local configuration
-.terra/config.local.toml
-.terra/sandbox/
+.terrafy/config.local.toml
+.terrafy/sandbox/
 .env
 .env.*
 

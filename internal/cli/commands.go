@@ -56,7 +56,7 @@ func newDoctorCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			t := ui.Current()
-			lipgloss.Println(ui.Logo())
+			lipgloss.Println(ui.Logo(terminalWidth()))
 			fmt.Println()
 			cwd, _ := os.Getwd()
 			loaded, err := config.Load(config.Options{Cwd: cwd})

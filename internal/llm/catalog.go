@@ -22,7 +22,7 @@ type ModelInfo struct {
 	EffortLevels []string
 	// Fallbacks is true when the provider supports server-side refusal fallbacks.
 	Fallbacks bool
-	// PriceKnown is false for models whose prices Terra does not ship.
+	// PriceKnown is false for models whose prices are not shipped.
 	PriceKnown bool
 }
 
@@ -71,7 +71,7 @@ type ProviderPreset struct {
 	DefaultModel string
 }
 
-// Presets are the providers Terra knows out of the box. Any other endpoint
+// Presets are the providers known out of the box. Any other endpoint
 // that speaks the Anthropic Messages or OpenAI Chat Completions protocol can
 // be added in the config file.
 var Presets = map[string]ProviderPreset{

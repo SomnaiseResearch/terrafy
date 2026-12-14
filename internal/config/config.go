@@ -3,6 +3,8 @@
 // variables and finally command-line flags.
 package config
 
+import "github.com/SomnaiseResearch/terra/internal/brand"
+
 // Config is the merged configuration of one session.
 type Config struct {
 	// Model is the main model as "provider/model", e.g. "anthropic/claude-opus-5-5".
@@ -83,7 +85,7 @@ type Permissions struct {
 	Ask   []string `toml:"ask" json:"ask,omitempty"`
 	Deny  []string `toml:"deny" json:"deny,omitempty"`
 	// AllowApply unlocks terraform apply/destroy against real clouds after an
-	// explicit confirmation. Off by default: Terra applies only to sandboxes.
+	// explicit confirmation. Off by default: only sandboxes are applied to.
 	AllowApply bool `toml:"allow_apply" json:"allow_apply"`
 	// ProtectedPaths are never read or written (state files, credentials).
 	ProtectedPaths []string `toml:"protected_paths" json:"protected_paths,omitempty"`
@@ -259,7 +261,7 @@ func Defaults() *Config {
 		Web:        Web{Search: "auto"},
 		Context: Context{
 			Management:      "self",
-			ProjectFiles:    []string{"TERRA.md", "AGENTS.md", "CLAUDE.md"},
+			ProjectFiles:    []string{brand.ProjectFile, "AGENTS.md", "CLAUDE.md"},
 			MapBudget:       12000,
 			CompactAt:       0.8,
 			ToolOutputLimit: 30000,

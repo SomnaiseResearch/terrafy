@@ -21,7 +21,7 @@ import (
 // skipDirs are never descended into by search tools.
 var skipDirs = map[string]bool{
 	".git": true, ".terraform": true, "node_modules": true, ".terragrunt-cache": true,
-	".venv": true, "vendor": true, "__pycache__": true, ".idea": true, ".terra": false,
+	".venv": true, "vendor": true, "__pycache__": true, ".idea": true,
 }
 
 // GlobTool finds files by pattern.

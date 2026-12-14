@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -314,7 +315,7 @@ func (a *Agent) loop(ctx context.Context) error {
 					}
 					a.clearChanged()
 					if !pass {
-						a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Quality gate found issues (round %d of %d); Terra keeps working.", a.gateRound, a.opts.GateRounds)})
+						a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Quality gate found issues (round %d of %d); "+brand.Name+" keeps working.", a.gateRound, a.opts.GateRounds)})
 						a.append(llm.UserText("<quality-gate>\n" + report + "\n</quality-gate>\nFix these findings before you finish. If a finding is intended or a false positive, add a short justification instead (for scanners, an inline skip comment with the reason)."))
 						continue
 					}

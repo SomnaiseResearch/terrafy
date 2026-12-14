@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/SomnaiseResearch/terra/internal/app"
@@ -142,4 +143,13 @@ func appOptions(f *rootFlags, interactive bool) app.Options {
 		ContextMode:        f.contextMode,
 		Interactive:        interactive,
 	}
+}
+
+// terminalWidth returns the width of stdout, or 0 when it is not a terminal.
+func terminalWidth() int {
+	w, _, err := term.GetSize(os.Stdout.Fd())
+	if err != nil {
+		return 0
+	}
+	return w
 }

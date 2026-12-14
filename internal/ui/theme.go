@@ -19,10 +19,10 @@ type Theme struct {
 	Dark    bool
 	Palette brand.Palette
 
-	Primary, Secondary, Accent, Muted, Subtle, Surface color.Color
-	Create, Update, Replace, Destroy, Read             color.Color
-	Critical, High, Medium, Low, Info                  color.Color
-	Success, Warning, Error                            color.Color
+	Primary, Secondary, Accent, Hot, Muted, Subtle, Surface color.Color
+	Create, Update, Replace, Destroy, Read                  color.Color
+	Critical, High, Medium, Low, Info                       color.Color
+	Success, Warning, Error                                 color.Color
 
 	Bold, Faint, Title, Code, Prompt lipgloss.Style
 }
@@ -50,7 +50,7 @@ func New(name string) *Theme {
 	case "dark":
 		dark = true
 	default:
-		if os.Getenv("TERRA_THEME") == "light" {
+		if os.Getenv(brand.EnvVar("THEME")) == "light" {
 			dark = false
 		} else if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 			dark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
@@ -63,7 +63,7 @@ func New(name string) *Theme {
 	c := lipgloss.Color
 	t := &Theme{
 		Dark: dark, Palette: p,
-		Primary: c(p.Primary), Secondary: c(p.Secondary), Accent: c(p.Accent), Muted: c(p.Muted), Subtle: c(p.Subtle), Surface: c(p.Surface),
+		Primary: c(p.Primary), Secondary: c(p.Secondary), Accent: c(p.Accent), Hot: c(p.Hot), Muted: c(p.Muted), Subtle: c(p.Subtle), Surface: c(p.Surface),
 		Create: c(p.Create), Update: c(p.Update), Replace: c(p.Replace), Destroy: c(p.Destroy), Read: c(p.Read),
 		Critical: c(p.Critical), High: c(p.High), Medium: c(p.Medium), Low: c(p.Low), Info: c(p.Info),
 		Success: c(p.Success), Warning: c(p.Warning), Error: c(p.Error),
@@ -116,56 +116,77 @@ func (t *Theme) Badge(text string, fg color.Color) string {
 	return lipgloss.NewStyle().Foreground(fg).Bold(true).Render(text)
 }
 
-// Gradient colors each line of the given rows with consecutive gradient stops.
-func Gradient(rows []string) []string {
-	stops := []color.Color{}
-	for _, s := range brand.Gradient {
-		stops = append(stops, lipgloss.Color(s))
+// stops returns the brand gradient for the current background.
+func (t *Theme) stops() []string {
+	if t.Dark {
+		return brand.Gradient
 	}
-	cols := lipgloss.Blend1D(max(len(rows), 2), stops...)
-	out := make([]string, len(rows))
-	for i, r := range rows {
-		out[i] = lipgloss.NewStyle().Foreground(cols[i]).Render(r)
-	}
-	return out
+	return brand.GradientLight
 }
 
-// HorizontalGradient colors each column of text along the brand gradient.
-func HorizontalGradient(text string, width int) string {
-	stops := []color.Color{}
-	for _, s := range brand.Gradient {
-		stops = append(stops, lipgloss.Color(s))
-	}
+// GradientText colors text column by column along the brand gradient.
+// Shadow characters (box drawing) get a darker shade of their column color.
+func (t *Theme) GradientText(text string, width int) string {
 	runes := []rune(text)
 	if width < len(runes) {
 		width = len(runes)
 	}
-	cols := lipgloss.Blend1D(max(width, 2), stops...)
+	shade := 0.45
+	if !t.Dark {
+		shade = 0.75
+	}
 	var b strings.Builder
 	for i, r := range runes {
 		if r == ' ' {
 			b.WriteRune(r)
 			continue
 		}
-		b.WriteString(lipgloss.NewStyle().Foreground(cols[i]).Render(string(r)))
+		hex := brand.GradientAt(t.stops(), float64(i)/float64(max(width-1, 1)))
+		if strings.ContainsRune("╗╔╚╝═║╠╣╦╩╬", r) {
+			hex = brand.Shade(hex, shade)
+		}
+		b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(hex)).Render(string(r)))
 	}
 	return b.String()
 }
 
-// Logo renders the terraced-hill mark next to the wordmark and tagline.
-func Logo() string {
+// planetRows colors the planet mark from Glacier at the top to Magma at the bottom.
+func (t *Theme) planetRows() []string {
+	stops := t.stops()
+	rev := make([]string, len(stops))
+	for i, s := range stops {
+		rev[len(stops)-1-i] = s
+	}
+	out := make([]string, len(brand.Planet))
+	for i, row := range brand.Planet {
+		hex := brand.GradientAt(rev, float64(i)/float64(len(brand.Planet)-1))
+		out[i] = lipgloss.NewStyle().Foreground(lipgloss.Color(hex)).Render(row)
+	}
+	return out
+}
+
+// Logo renders the planet mark with the large wordmark when the terminal is
+// wide enough, otherwise a compact version.
+func Logo(width int) string {
 	t := Current()
-	mark := Gradient(brand.Mark[:])
+	planet := t.planetRows()
+	tagline := t.Faint.Render(brand.Tagline + "  ·  " + versionLabel())
+	bannerWidth := lipgloss.Width(brand.Banner[0])
+	if width == 0 || width >= bannerWidth+len([]rune(brand.Planet[0]))+6 {
+		var lines []string
+		for i := range brand.Banner {
+			lines = append(lines, planet[i]+"   "+t.GradientText(brand.Banner[i], bannerWidth))
+		}
+		pad := strings.Repeat(" ", len([]rune(brand.Planet[0]))+3)
+		lines = append(lines, pad+tagline)
+		return strings.Join(lines, "\n")
+	}
 	word := brand.Wordmark(brand.Name)
 	w := lipgloss.Width(word[0])
-	right := []string{
-		HorizontalGradient(word[0], w),
-		HorizontalGradient(word[1], w),
-		t.Faint.Render(brand.Tagline + "  ·  " + versionLabel()),
-	}
+	right := []string{"", t.GradientText(word[0], w), t.GradientText(word[1], w), "", tagline, ""}
 	var lines []string
-	for i := range 3 {
-		lines = append(lines, mark[i]+"   "+right[i])
+	for i := range planet {
+		lines = append(lines, planet[i]+"  "+right[i])
 	}
 	return strings.Join(lines, "\n")
 }

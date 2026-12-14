@@ -203,7 +203,7 @@ func filterUntrusted(m map[string]any) []string {
 	if p, ok := m["permissions"].(map[string]any); ok {
 		for _, k := range []string{"allow", "allow_apply", "mode", "protected_paths"} {
 			if _, ok := p[k]; ok {
-				// An untrusted project may only make Terra stricter.
+				// An untrusted project may only make the agent stricter.
 				if k == "mode" && p[k] == "plan" {
 					continue
 				}

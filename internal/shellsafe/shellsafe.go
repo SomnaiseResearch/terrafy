@@ -446,7 +446,7 @@ func classifyTerraform(c *Command, opts Options) {
 		if opts.AllowApply {
 			set(Dangerous, tool+" "+sub+" changes real infrastructure")
 		} else {
-			set(Forbidden, fmt.Sprintf("%s %s changes real infrastructure; Terra applies only to the local sandbox (sandbox_apply). Set permissions.allow_apply = true to unlock real applies", tool, sub))
+			set(Forbidden, fmt.Sprintf("%s %s changes real infrastructure; only the local sandbox is applied to (sandbox_apply). Set permissions.allow_apply = true to unlock real applies", tool, sub))
 		}
 	default:
 		set(Normal, tool+" "+sub)

@@ -20,7 +20,7 @@ type PromptInput struct {
 	TerraformBinary  string
 	TerraformVersion string
 	GitBranch        string
-	// ProjectDocs are instruction files (TERRA.md, AGENTS.md, ...) by name.
+	// ProjectDocs are instruction files (TERRAFY.md, AGENTS.md, ...) by name.
 	ProjectDocs []ProjectDoc
 	// WorkspaceMap is a compact overview of the Terraform code.
 	WorkspaceMap string
@@ -54,7 +54,7 @@ const method = `# How you work
 Wrong argument and block names are the most common failure of generated Terraform, far more common than syntax errors. So:
 - Before you write or change a resource or data source you have not checked in this session, call tf_schema for it. It returns the exact arguments, nested blocks, required fields and deprecations for the provider version the project locks.
 - Use tf_docs when you need semantics, constraints or examples (for instance how two resources must be combined). Retrieve when unsure; never guess an argument name.
-- After every edit of a .tf file Terra checks the file against the schema and reports unknown arguments and missing required ones. Fix those before moving on.
+- After every edit of a .tf file ` + brand.Name + ` checks the file against the schema and reports unknown arguments and missing required ones. Fix those before moving on.
 
 ## Understand before you change
 - Start with tf_map to see modules, providers, versions, variables and resources. Then read the files you will touch, and grep for references before renaming anything.
@@ -69,7 +69,7 @@ Wrong argument and block names are the most common failure of generated Terrafor
 ## Verify, and be honest about it
 - After editing, run tf_validate. Run tf_plan when the workspace can be planned, read the blast radius, and make sure nothing is destroyed or replaced that the user did not ask for.
 - Run scan on what you changed and fix high and critical findings by fixing the configuration. Do not silence a finding with a skip or ignore comment unless the user agrees or it is a clear false positive; then write the reason into the comment. After a fix, scan again: repairs that make one check pass often leave the real problem in place or break another check.
-- When you finish a turn with changed Terraform files, Terra's quality gate re-runs formatting, schema, validate, lint and security checks. Fix what it reports.
+- When you finish a turn with changed Terraform files, ` + brand.Name + `'s quality gate re-runs formatting, schema, validate, lint and security checks. Fix what it reports.
 - Report exactly what you ran and what passed. If something could not be verified (no credentials, no network, plan not possible), say so plainly.
 - Drift means the code must catch up with reality or reality with the code; decide with the user. Never treat applying old code as a fix for drift you do not understand.`
 

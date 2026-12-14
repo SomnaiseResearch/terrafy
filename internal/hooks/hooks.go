@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"os"
 	"os/exec"
 	"regexp"
@@ -45,7 +46,7 @@ func New(cfg map[string][]config.HookMatcher, sessionID, transcript, cwd string,
 	return &Runner{cfg: cfg, SessionID: sessionID, TranscriptPath: transcript, Cwd: cwd, Mode: mode}
 }
 
-// toolAliases maps Terra tool names to the names Claude Code hooks match on.
+// toolAliases maps our tool names to the names Claude Code hooks match on.
 var toolAliases = map[string]string{
 	"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "glob": "Glob",
 	"grep": "Grep", "ls": "LS", "web_fetch": "WebFetch", "todo_write": "TodoWrite",
@@ -191,7 +192,7 @@ func (r *Runner) exec(ctx context.Context, h config.HookCommand, input []byte) (
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "/bin/sh", "-c", h.Command)
 	cmd.Dir = r.Cwd
-	cmd.Env = append(os.Environ(), "TERRA_PROJECT_DIR="+r.Cwd, "CLAUDE_PROJECT_DIR="+r.Cwd)
+	cmd.Env = append(os.Environ(), brand.EnvVar("PROJECT_DIR")+"="+r.Cwd, "CLAUDE_PROJECT_DIR="+r.Cwd)
 	cmd.Stdin = bytes.NewReader(input)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

@@ -158,7 +158,7 @@ func (p *Provider) buildParams(req *llm.Request, info llm.ModelInfo) sdk.BetaMes
 		if req.ShowThinking {
 			display = sdk.BetaThinkingConfigAdaptiveDisplaySummarized
 		}
-		// Thinking blocks are bound to the conversation prefix. Terra's
+		// Thinking blocks are bound to the conversation prefix. The agent's
 		// context self-management and compaction edit history, so failing
 		// blocks are dropped instead of failing the request.
 		params.Thinking = sdk.BetaThinkingConfigParamUnion{

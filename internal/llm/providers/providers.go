@@ -4,6 +4,7 @@ package providers
 import (
 	"errors"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"os"
 	"sort"
 	"strings"
@@ -107,7 +108,7 @@ func Build(cfg *config.Config, id string) (llm.Provider, error) {
 			ReplayReasoning: r.ReplayReasoning,
 		}), nil
 	case "mock":
-		if path := os.Getenv("TERRA_MOCK_SCRIPT"); path != "" {
+		if path := os.Getenv(brand.EnvVar("MOCK_SCRIPT")); path != "" {
 			return mock.FromFile(path)
 		}
 		return mock.New(), nil
@@ -196,5 +197,5 @@ func DefaultModel(cfg *config.Config) (string, error) {
 			return id + "/" + p.DefaultModel, nil
 		}
 	}
-	return "", errors.New("no model configured: set ANTHROPIC_API_KEY (or another provider key), or set `model` in ~/.terra/config.toml, e.g. model = \"ollama/qwen3-coder\"")
+	return "", errors.New("no model configured: set ANTHROPIC_API_KEY (or another provider key), or set `model` in ~/" + brand.HomeDirName + "/config.toml, e.g. model = \"deepseek/deepseek-flash\"")
 }

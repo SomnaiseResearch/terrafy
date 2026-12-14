@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,7 @@ func TestToolLoopReadsAndAnswers(t *testing.T) {
 	if res.Kind != llm.PartToolResult || !strings.Contains(res.Text, "aws_s3_bucket") {
 		t.Fatalf("unexpected tool result: %+v", res)
 	}
-	if last := h[2].Parts[len(h[2].Parts)-1]; !strings.HasPrefix(last.Text, "[terra] turn") {
+	if last := h[2].Parts[len(h[2].Parts)-1]; !strings.HasPrefix(last.Text, "["+brand.Binary+"] turn") {
 		t.Fatalf("missing context meter, got %q", last.Text)
 	}
 	if len(p.Requests) != 2 {

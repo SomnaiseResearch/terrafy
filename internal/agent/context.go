@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ const (
 // selfModePrompt is added to the system prompt in self mode. Like the
 // Freehand harness, it hands the context to the model without fixed rules.
 const selfModePrompt = `# Your context
-Your conversation context is yours to manage with the context tool. After every turn Terra appends a meter line: turn, context size, cumulative input (cached share) and output tokens, cost, elapsed time. Good context management reduces overhead and removes what is no longer relevant, for example large tool outputs you have already used (file dumps, plan output, scan reports) or finished subtasks and dead ends, which you can summarize. Keep what you still need: requirements, decisions, the current state of what you are editing, unresolved errors. Use outline to see your context with sizes. Edits take effect after the current turn. How and when you manage it is up to you.`
+Your conversation context is yours to manage with the context tool. After every turn ` + brand.Name + ` appends a meter line: turn, context size, cumulative input (cached share) and output tokens, cost, elapsed time. Good context management reduces overhead and removes what is no longer relevant, for example large tool outputs you have already used (file dumps, plan output, scan reports) or finished subtasks and dead ends, which you can summarize. Keep what you still need: requirements, decisions, the current state of what you are editing, unresolved errors. Use outline to see your context with sizes. Edits take effect after the current turn. How and when you manage it is up to you.`
 
 // ContextEdit is a change the model requested to its own history.
 type ContextEdit struct {
@@ -67,7 +68,7 @@ func (a *Agent) meterLine(extra []llm.Part) string {
 	if a.opts.Model.PriceKnown || a.opts.Model.InputPrice > 0 {
 		cost = fmt.Sprintf("$%.2f", a.cost)
 	}
-	return fmt.Sprintf("[terra] turn %d | context %s tokens%s | total in %s (cached %s) out %s | %s | %d min elapsed",
+	return fmt.Sprintf("["+brand.Binary+"] turn %d | context %s tokens%s | total in %s (cached %s) out %s | %s | %d min elapsed",
 		a.requests, compactNumber(ctxTokens), pct, compactNumber(in), compactNumber(a.total.CacheReadTokens),
 		compactNumber(a.total.OutputTokens), cost, int(time.Since(a.started).Minutes()))
 }
