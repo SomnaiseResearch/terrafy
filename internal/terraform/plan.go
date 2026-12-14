@@ -21,7 +21,9 @@ type PlanOptions struct {
 	Refresh  *bool
 	// RefreshOnly detects drift without proposing changes.
 	RefreshOnly bool
-	OnOutput    func(string)
+	// GenerateConfigOut writes configuration for import blocks without code.
+	GenerateConfigOut string
+	OnOutput          func(string)
 }
 
 // PlanResult is a plan with its analysis.
@@ -50,6 +52,9 @@ func (r *Runner) Plan(ctx context.Context, dir, outDir string, o PlanOptions) (*
 	}
 	for _, t := range o.Targets {
 		args = append(args, "-target="+t)
+	}
+	if o.GenerateConfigOut != "" {
+		args = append(args, "-generate-config-out="+o.GenerateConfigOut)
 	}
 	for _, f := range o.VarFiles {
 		args = append(args, "-var-file="+f)

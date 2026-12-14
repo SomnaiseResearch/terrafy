@@ -249,7 +249,8 @@ func (PlanTool) Schema() json.RawMessage {
 "targets":{"type":"array","items":{"type":"string"},"description":"-target addresses (use sparingly)"},
 "destroy":{"type":"boolean","description":"plan a full destroy (only to show what it would remove)"},
 "refresh_only":{"type":"boolean","description":"detect drift without proposing changes"},
-"refresh":{"type":"boolean","description":"false skips refreshing state (faster, offline-friendly)"}},
+"refresh":{"type":"boolean","description":"false skips refreshing state (faster, offline-friendly)"},
+"generate_config_out":{"type":"string","description":"With import blocks: file name (in the module dir) where Terraform writes generated configuration for the imported resources"}},
 "additionalProperties":false}`)
 }
 func (PlanTool) Kind() tools.Kind { return tools.KindExecute }
@@ -262,6 +263,7 @@ type planInput struct {
 	Destroy     bool              `json:"destroy"`
 	RefreshOnly bool              `json:"refresh_only"`
 	Refresh     *bool             `json:"refresh"`
+	GenConfig   string            `json:"generate_config_out"`
 }
 
 func (t PlanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
@@ -298,7 +300,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	}
 	outDir := filepath.Join(t.E.Home, "plans", sanitize(dir))
 	res, err := t.E.Runner.Plan(ctx, dir, outDir, terraform.PlanOptions{
-		Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh,
+		Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
 		OnOutput: progressFn(env),
 	})
 	if err != nil {

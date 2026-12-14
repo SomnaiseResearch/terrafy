@@ -1,0 +1,173 @@
+package tftools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+// CloudTool reads cloud context with the official CLIs. The model passes
+// structured parameters; Terrafy builds the command, so only read
+// operations can run.
+type CloudTool struct{ E *Engine }
+
+func (CloudTool) Name() string { return "cloud_context" }
+func (CloudTool) Description() string {
+	return "Read-only access to the user's cloud accounts through the aws, az and gcloud CLIs with their existing login. " +
+		"op=identity shows which account, subscription or project is active. op=inventory lists existing resources (optionally of " +
+		"one type and region) so you can reference or import them instead of creating duplicates. op=describe returns the full " +
+		"configuration of one resource, useful for writing import blocks and matching code. Nothing is ever changed."
+}
+func (CloudTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"cloud":{"type":"string","enum":["aws","azure","gcp"]},
+"op":{"type":"string","enum":["identity","inventory","describe"]},
+"type":{"type":"string","description":"aws: CloudFormation type such as AWS::EC2::VPC; azure: resource type such as Microsoft.Storage/storageAccounts; gcp: asset type such as storage.googleapis.com/Bucket"},
+"id":{"type":"string","description":"describe: aws identifier (for example vpc-123), azure resource id, gcp asset name"},
+"region":{"type":"string","description":"aws region"},
+"scope":{"type":"string","description":"azure resource group or gcp project id"}},
+"required":["cloud","op"],"additionalProperties":false}`)
+}
+func (CloudTool) Kind() tools.Kind   { return tools.KindNetwork }
+func (CloudTool) ParallelSafe() bool { return true }
+
+type cloudInput struct {
+	Cloud  string `json:"cloud"`
+	Op     string `json:"op"`
+	Type   string `json:"type"`
+	ID     string `json:"id"`
+	Region string `json:"region"`
+	Scope  string `json:"scope"`
+}
+
+var safeArg = regexp.MustCompile(`^[A-Za-z0-9:/._\-@=,]*$`)
+
+func (in cloudInput) validate() error {
+	for _, v := range []string{in.Type, in.ID, in.Region, in.Scope} {
+		if !safeArg.MatchString(v) {
+			return fmt.Errorf("invalid characters in %q", v)
+		}
+	}
+	return nil
+}
+
+func (t CloudTool) command(in cloudInput) ([]string, error) {
+	if err := in.validate(); err != nil {
+		return nil, err
+	}
+	switch in.Cloud {
+	case "aws":
+		region := []string{}
+		if in.Region != "" {
+			region = []string{"--region", in.Region}
+		}
+		switch in.Op {
+		case "identity":
+			return []string{"aws", "sts", "get-caller-identity", "--output", "json"}, nil
+		case "inventory":
+			if in.Type != "" {
+				return append([]string{"aws", "cloudcontrol", "list-resources", "--type-name", in.Type, "--output", "json"}, region...), nil
+			}
+			return append([]string{"aws", "resourcegroupstaggingapi", "get-resources", "--output", "json"}, region...), nil
+		case "describe":
+			if in.Type == "" || in.ID == "" {
+				return nil, fmt.Errorf("describe needs type and id")
+			}
+			return append([]string{"aws", "cloudcontrol", "get-resource", "--type-name", in.Type, "--identifier", in.ID, "--output", "json"}, region...), nil
+		}
+	case "azure":
+		switch in.Op {
+		case "identity":
+			return []string{"az", "account", "show", "-o", "json"}, nil
+		case "inventory":
+			cmd := []string{"az", "resource", "list", "-o", "json"}
+			if in.Scope != "" {
+				cmd = append(cmd, "--resource-group", in.Scope)
+			}
+			if in.Type != "" {
+				cmd = append(cmd, "--resource-type", in.Type)
+			}
+			return cmd, nil
+		case "describe":
+			if in.ID == "" {
+				return nil, fmt.Errorf("describe needs the resource id")
+			}
+			return []string{"az", "resource", "show", "--ids", in.ID, "-o", "json"}, nil
+		}
+	case "gcp":
+		switch in.Op {
+		case "identity":
+			return []string{"gcloud", "config", "list", "--format=json"}, nil
+		case "inventory", "describe":
+			if in.Scope == "" {
+				return nil, fmt.Errorf("gcp needs scope = project id")
+			}
+			cmd := []string{"gcloud", "asset", "search-all-resources", "--scope=projects/" + in.Scope, "--format=json"}
+			if in.Type != "" {
+				cmd = append(cmd, "--asset-types="+in.Type)
+			}
+			if in.Op == "describe" && in.ID != "" {
+				cmd = append(cmd, "--query=name:"+in.ID)
+			}
+			return cmd, nil
+		}
+	}
+	return nil, fmt.Errorf("unsupported cloud %q or op %q", in.Cloud, in.Op)
+}
+
+func (t CloudTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in cloudInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	cmd, err := t.command(in)
+	if err != nil {
+		return tools.Action{}, err
+	}
+	return tools.Action{Tool: "cloud_context", Kind: tools.KindNetwork, Risk: tools.RiskNormal,
+		Summary: in.Cloud + " " + in.Op, Target: in.Cloud, Preview: strings.Join(cmd, " "), RuleHint: "cloud_context",
+		Reasons: []string{"reads your cloud account with your credentials (read only)"}}, nil
+}
+
+func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in cloudInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	argv, err := t.command(in)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if _, err := exec.LookPath(argv[0]); err != nil {
+		return tools.Errorf("%s CLI is not installed; tell the user or work without cloud context", argv[0])
+	}
+	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
+	cmd.Env = tools.CommandEnv(nil)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return tools.Errorf("%s failed: %s", strings.Join(argv[:3], " "), msg)
+	}
+	text := out.String()
+	// Compact JSON to save context.
+	var v any
+	if json.Unmarshal(out.Bytes(), &v) == nil {
+		if data, err := json.Marshal(v); err == nil {
+			text = string(data)
+		}
+	}
+	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%d bytes)", in.Cloud, in.Op, len(text))}
+}

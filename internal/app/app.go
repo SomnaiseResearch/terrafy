@@ -258,6 +258,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	if contextMode(cfg) == agent.ContextSelf {
 		a.Tools.Add(a.Agent.ContextTool())
 	}
+	a.Tools.Add(TaskTool{App: a})
 	if a.resumed != nil {
 		a.Agent.SetHistory(a.resumed)
 	}

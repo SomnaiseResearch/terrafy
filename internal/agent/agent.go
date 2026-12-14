@@ -174,6 +174,23 @@ func (a *Agent) SetGate(g Gate) {
 	a.opts.Gate = g
 }
 
+// Approver returns the current approver.
+func (a *Agent) Approver() Approver {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts.Approver
+}
+
+// System returns the system prompt blocks.
+func (a *Agent) System() []llm.SystemBlock {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts.System
+}
+
+// Tools returns the tool registry.
+func (a *Agent) Tools() *tools.Registry { return a.opts.Tools }
+
 // SetApprover sets who answers permission prompts.
 func (a *Agent) SetApprover(ap Approver) {
 	a.mu.Lock()

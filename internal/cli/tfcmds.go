@@ -1,0 +1,507 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/spf13/cobra"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/buildinfo"
+	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/mcpclient"
+	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terra/internal/sandbox"
+	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terra/internal/skills"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/tftools"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terra/internal/ui"
+)
+
+func init() {
+	extraCommands = append(extraCommands, newScanCmd, newPolicyCmd, newCheckCmd, newPlanCmd, newSchemaCmd, newDocsCmd,
+		newMapCmd, newSandboxCmd, newSkillsCmd, newMCPCmd)
+}
+
+// engineFor loads configuration and builds the Terraform engine for dir.
+func engineFor(ctx context.Context, dir string) (*tftools.Engine, *tools.Env, error) {
+	if dir == "" {
+		dir = "."
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	loaded, err := config.Load(config.Options{Cwd: abs})
+	if err != nil {
+		return nil, nil, err
+	}
+	bin, _ := terraform.Detect(ctx, loaded.Config.Terraform.Binary)
+	e := tftools.NewEngine(loaded.ProjectRoot, loaded.HomeDir, loaded.Config, bin)
+	env := &tools.Env{Root: loaded.ProjectRoot, WorkDir: abs, Files: tools.NewFileTracker(), Checkpoints: tools.NewCheckpoints(), Todos: &tools.TodoList{}, OutputLimit: 1 << 20}
+	return e, env, nil
+}
+
+func newScanCmd() *cobra.Command {
+	var format, minSev, failOn, profile string
+	var only []string
+	cmd := &cobra.Command{
+		Use:   "scan [dir]",
+		Short: "Run the policy pack and installed security scanners on a module",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			e, env, err := engineFor(ctx, dir)
+			if err != nil {
+				return err
+			}
+			if profile != "" {
+				e.Cfg.Policy.Profile = profile
+			}
+			abs, _ := filepath.Abs(dir)
+			rep := scan.Run(ctx, abs, e.ScanOptions(only))
+			rep.Findings = scan.Filter(rep.Findings, minSev, nil)
+			rep.Counts = map[string]int{}
+			for _, f := range rep.Findings {
+				rep.Counts[f.Severity]++
+			}
+			switch format {
+			case "json":
+				data, _ := json.MarshalIndent(rep, "", "  ")
+				fmt.Println(string(data))
+			case "sarif":
+				data, _ := json.MarshalIndent(toSARIF(rep, env.Rel(abs)), "", "  ")
+				fmt.Println(string(data))
+			default:
+				printScan(rep)
+			}
+			if failOn != "" {
+				for _, f := range rep.Findings {
+					if scan.AtLeast(f.Severity, failOn) {
+						return exitError{code: 2}
+					}
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&format, "format", "text", "text, json or sarif")
+	cmd.Flags().StringVar(&minSev, "min-severity", "low", "hide findings below: critical, high, medium, low, info")
+	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit with code 2 when a finding has at least this severity")
+	cmd.Flags().StringVar(&profile, "profile", "", "policy profile: baseline, cis or off")
+	cmd.Flags().StringSliceVar(&only, "tools", nil, "only these tools: policy, trivy, checkov, tflint, kics, tfsec, terrascan")
+	return cmd
+}
+
+func printScan(rep *scan.Report) {
+	t := ui.Current()
+	lipgloss.Println(t.Title.Render("Scan") + t.Faint.Render(fmt.Sprintf("  %s  ·  %s", strings.Join(rep.Ran, ", "), rep.Duration.Round(1e8))))
+	for tool, e := range rep.Errors {
+		lipgloss.Println(t.Fg(t.Warning).Render("  ! "+tool+": ") + firstLineOf(e))
+	}
+	if len(rep.Findings) == 0 {
+		lipgloss.Println(t.Fg(t.Success).Render("  ✓ no findings"))
+		return
+	}
+	for _, f := range rep.Findings {
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
+		ids := f.Tool + " " + f.RuleID
+		if len(f.Also) > 0 {
+			ids += ", " + strings.Join(f.Also, ", ")
+		}
+		lipgloss.Println("  " + sev + " " + f.Title)
+		lipgloss.Println(t.Faint.Render("           " + loc + "  " + f.Resource + "  (" + ids + ")"))
+		if f.Resolution != "" {
+			lipgloss.Println(t.Faint.Render("           fix: " + firstLineOf(f.Resolution)))
+		}
+	}
+	lipgloss.Println(t.Faint.Render(fmt.Sprintf("\n  %d findings: %d critical, %d high, %d medium, %d low", len(rep.Findings), rep.Counts["critical"], rep.Counts["high"], rep.Counts["medium"], rep.Counts["low"])))
+}
+
+func firstLineOf(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// toSARIF converts a report to SARIF 2.1.0 for code scanning platforms.
+func toSARIF(rep *scan.Report, relDir string) map[string]any {
+	level := map[string]string{"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
+	rules := map[string]map[string]any{}
+	var results []map[string]any
+	for _, f := range rep.Findings {
+		id := f.Tool + "/" + f.RuleID
+		if _, ok := rules[id]; !ok {
+			r := map[string]any{"id": id, "shortDescription": map[string]string{"text": f.Title}}
+			if f.URL != "" {
+				r["helpUri"] = f.URL
+			}
+			rules[id] = r
+		}
+		uri := filepath.ToSlash(filepath.Join(relDir, f.File))
+		loc := map[string]any{"physicalLocation": map[string]any{"artifactLocation": map[string]string{"uri": uri}}}
+		if f.Line > 0 {
+			loc["physicalLocation"].(map[string]any)["region"] = map[string]int{"startLine": f.Line}
+		}
+		msg := f.Title
+		if f.Resource != "" {
+			msg += " (" + f.Resource + ")"
+		}
+		if f.Resolution != "" {
+			msg += ". Fix: " + f.Resolution
+		}
+		results = append(results, map[string]any{"ruleId": id, "level": level[f.Severity], "message": map[string]string{"text": msg}, "locations": []any{loc}})
+	}
+	ids := make([]string, 0, len(rules))
+	for id := range rules {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var ruleList []any
+	for _, id := range ids {
+		ruleList = append(ruleList, rules[id])
+	}
+	return map[string]any{
+		"version": "2.1.0",
+		"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+		"runs": []any{map[string]any{
+			"tool":    map[string]any{"driver": map[string]any{"name": brand.Name, "version": buildinfo.Version, "informationUri": brand.RepoURL, "rules": ruleList}},
+			"results": results,
+		}},
+	}
+}
+
+func newPolicyCmd() *cobra.Command {
+	var profile string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "policy [dir]",
+		Short: "Evaluate the Rego policy pack (inspired by the CIS benchmarks) on a module",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			in, err := policy.FromConfig(dir)
+			if err != nil {
+				return err
+			}
+			eng, err := policy.Default(cmd.Context())
+			if err != nil {
+				return err
+			}
+			fs, err := eng.Eval(cmd.Context(), in, profile)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				data, _ := json.MarshalIndent(fs, "", "  ")
+				fmt.Println(string(data))
+				return nil
+			}
+			t := ui.Current()
+			lipgloss.Println(t.Title.Render("Policy") + t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d resources", profile, len(in.Resources))))
+			for _, f := range fs {
+				sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
+				lipgloss.Println("  " + sev + " " + f.ID + "  " + f.Title)
+				lipgloss.Println(t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
+			}
+			if len(fs) == 0 {
+				lipgloss.Println(t.Fg(t.Success).Render("  ✓ no policy violations"))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&profile, "profile", "cis", "baseline or cis")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return cmd
+}
+
+func newCheckCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "check [dir]",
+		Short: "Run the full quality gate on a module (schema, validate, lint, policies, scanners)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			e, env, err := engineFor(cmd.Context(), dir)
+			if err != nil {
+				return err
+			}
+			abs, _ := filepath.Abs(dir)
+			g := &tftools.Gate{E: e, Env: env}
+			t := ui.Current()
+			text, ok := g.CheckModule(cmd.Context(), abs, nil, func(ev agent.Event) {
+				lipgloss.Println(t.Faint.Render("  · " + ev.Text))
+			})
+			fmt.Print(text)
+			if !ok {
+				return exitError{code: 2}
+			}
+			lipgloss.Println(t.Fg(t.Success).Render("  ✓ quality gate passed"))
+			return nil
+		},
+	}
+}
+
+func newPlanCmd() *cobra.Command {
+	var from string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "plan [dir]",
+		Short: "Plan a module and show its blast radius (or analyze an existing plan with --from)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var analysis *terraform.Analysis
+			if from != "" {
+				p, err := terraform.ReadPlanJSON(from)
+				if err != nil {
+					return err
+				}
+				analysis = terraform.Analyze(p)
+			} else {
+				dir := "."
+				if len(args) > 0 {
+					dir = args[0]
+				}
+				e, _, err := engineFor(cmd.Context(), dir)
+				if err != nil {
+					return err
+				}
+				if e.Runner.Bin == nil {
+					return terraform.ErrNotFound
+				}
+				abs, _ := filepath.Abs(dir)
+				res, err := e.Runner.Plan(cmd.Context(), abs, filepath.Join(e.Home, "plans", "cli"), terraform.PlanOptions{OnOutput: func(s string) { fmt.Fprint(os.Stderr, s) }})
+				if err != nil {
+					return err
+				}
+				analysis = res.Analysis
+			}
+			if asJSON {
+				data, _ := json.MarshalIndent(analysis, "", "  ")
+				fmt.Println(string(data))
+				return nil
+			}
+			fmt.Print(analysis.Summary())
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&from, "from", "", "analyze this plan JSON (terraform show -json tfplan) instead of planning")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the analysis as JSON")
+	return cmd
+}
+
+func runToolOnce(ctx context.Context, dir string, tool tools.Tool, input map[string]any) error {
+	_, env, err := engineFor(ctx, dir)
+	if err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(input)
+	res := tool.Run(ctx, env, raw)
+	fmt.Println(res.Content)
+	if res.IsError {
+		return exitError{code: 1}
+	}
+	return nil
+}
+
+func newSchemaCmd() *cobra.Command {
+	var kind, provider, version, dir string
+	var computed bool
+	cmd := &cobra.Command{
+		Use:   "schema <type>",
+		Short: "Show the exact schema of a resource, data source or provider for the locked provider version",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, _, err := engineFor(cmd.Context(), dir)
+			if err != nil {
+				return err
+			}
+			return runToolOnce(cmd.Context(), dir, tftools.SchemaTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "dir": dir, "computed": computed})
+		},
+	}
+	cmd.Flags().StringVar(&kind, "kind", "resource", "resource, data, ephemeral or provider")
+	cmd.Flags().StringVar(&provider, "provider", "", "provider source, e.g. hashicorp/aws")
+	cmd.Flags().StringVar(&version, "version", "", "provider version constraint")
+	cmd.Flags().StringVar(&dir, "dir", ".", "module whose locked version to use")
+	cmd.Flags().BoolVar(&computed, "computed", false, "include read-only attributes")
+	return cmd
+}
+
+func newDocsCmd() *cobra.Command {
+	var kind, provider, version, section string
+	cmd := &cobra.Command{
+		Use:   "docs <type>",
+		Short: "Show registry documentation for a resource, data source, function or guide",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, _, err := engineFor(cmd.Context(), ".")
+			if err != nil {
+				return err
+			}
+			return runToolOnce(cmd.Context(), ".", tftools.DocsTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "section": section})
+		},
+	}
+	cmd.Flags().StringVar(&kind, "kind", "resource", "resource, data, ephemeral, function or guide")
+	cmd.Flags().StringVar(&provider, "provider", "", "provider source")
+	cmd.Flags().StringVar(&version, "version", "", "exact provider version")
+	cmd.Flags().StringVar(&section, "section", "all", "all, example, arguments, attributes or import")
+	return cmd
+}
+
+func newMapCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "map [dir]",
+		Short: "Show the Terraform workspace: modules, providers, resources, variables, outputs",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			e, _, err := engineFor(cmd.Context(), dir)
+			if err != nil {
+				return err
+			}
+			fmt.Print(e.Workspace().Map(0))
+			return nil
+		},
+	}
+}
+
+func newSandboxCmd() *cobra.Command {
+	var engine string
+	cmd := &cobra.Command{
+		Use:   "sandbox [status|up|down]",
+		Short: "Manage the local AWS emulator used for sandbox applies",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			op := "status"
+			if len(args) > 0 {
+				op = args[0]
+			}
+			eng, err := sandbox.Resolve(engine)
+			if err != nil {
+				return err
+			}
+			t := ui.Current()
+			switch op {
+			case "up", "start":
+				inst, err := sandbox.Start(cmd.Context(), eng, func(s string) { lipgloss.Println(t.Faint.Render("  · " + s)) })
+				if err != nil {
+					return err
+				}
+				lipgloss.Println(t.Fg(t.Success).Render("  ✓ "+eng.Name+" running at "+inst.Endpoint) + t.Faint.Render("  account "+eng.Account))
+				fmt.Println("\n  To use it from a shell:")
+				for _, kv := range inst.Env() {
+					if strings.HasPrefix(kv, "AWS_") {
+						fmt.Println("  export " + kv)
+					}
+				}
+			case "down", "stop":
+				if err := sandbox.Stop(cmd.Context(), eng); err != nil {
+					return err
+				}
+				lipgloss.Println(t.Fg(t.Success).Render("  ✓ " + eng.Name + " stopped"))
+			default:
+				for _, n := range sandbox.EngineNames {
+					e := sandbox.Engines[n]
+					state := t.Faint.Render("stopped")
+					if inst, ok := sandbox.Status(cmd.Context(), e); ok {
+						state = t.Fg(t.Success).Render("running at " + inst.Endpoint)
+					}
+					lipgloss.Println(fmt.Sprintf("  %-13s %s", n, state) + t.Faint.Render("  "+e.Notes))
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&engine, "engine", "auto", "aws-emulator, floci, moto or localstack")
+	return cmd
+}
+
+func newSkillsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "skills [name]",
+		Short: "List skills or print one",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cwd, _ := os.Getwd()
+			root := config.ProjectRoot(cwd)
+			list, warnings := skills.Load(config.HomeDir(), root, config.IsTrusted(config.HomeDir(), root))
+			t := ui.Current()
+			if len(args) == 1 {
+				for _, s := range list {
+					if s.Name == args[0] {
+						fmt.Println(s.Body)
+						return nil
+					}
+				}
+				return fmt.Errorf("no skill %q", args[0])
+			}
+			for _, s := range list {
+				lipgloss.Println(t.Fg(t.Primary).Render(fmt.Sprintf("  %-26s", s.Name)) + t.Faint.Render(" "+s.Source+"  ") + s.Description)
+			}
+			for _, w := range warnings {
+				lipgloss.Println(t.Fg(t.Warning).Render("  ! " + w))
+			}
+			return nil
+		},
+	}
+}
+
+func newMCPCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "mcp",
+		Short: "Connect to the configured MCP servers and list their tools",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cwd, _ := os.Getwd()
+			loaded, err := config.Load(config.Options{Cwd: cwd})
+			if err != nil {
+				return err
+			}
+			t := ui.Current()
+			if len(loaded.Config.MCPServers) == 0 {
+				fmt.Println("No MCP servers configured. Add one to ~/" + brand.HomeDirName + "/config.toml, for example:\n\n[mcp_servers.terraform]\ncommand = \"docker\"\nargs = [\"run\", \"-i\", \"--rm\", \"hashicorp/terraform-mcp-server\"]")
+				return nil
+			}
+			m := mcpclient.Connect(cmd.Context(), loaded.Config.MCPServers)
+			defer m.Close()
+			for _, s := range m.Servers {
+				if s.Err != nil {
+					lipgloss.Println(t.Fg(t.Error).Render("  ✗ "+s.Name+": ") + s.Err.Error())
+					continue
+				}
+				lipgloss.Println(t.Fg(t.Success).Render("  ✓ "+s.Name) + t.Faint.Render(fmt.Sprintf("  %d tools", len(s.Tools))))
+				for _, tl := range s.Tools {
+					lipgloss.Println(t.Faint.Render("      " + mcpclient.ToolName(s.Name, tl.Name)))
+				}
+			}
+			return nil
+		},
+	}
+}
