@@ -1,0 +1,27 @@
+# Build output
+/dist/
+/bin/
+/terra
+*.test
+*.out
+coverage.*
+
+# Terraform working files in examples and fixtures
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+.terraform.tfstate.lock.info
+
+# Local configuration
+.terra/config.local.toml
+.terra/sandbox/
+.env
+.env.*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
