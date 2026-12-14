@@ -315,7 +315,8 @@ func runClean(ctx context.Context, r *terraform.Runner, dir string, env []string
 	full := append([]string{}, env...)
 	full = append(full, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1", "NO_COLOR=1")
 	if r.PluginCacheDir != "" {
-		full = append(full, "TF_PLUGIN_CACHE_DIR="+r.PluginCacheDir)
+		// Sandbox runs work in throwaway copies of the project.
+		full = append(full, "TF_PLUGIN_CACHE_DIR="+r.PluginCacheDir, terraform.ScratchCacheEnv)
 	}
 	cmd.Env = full
 	var stdout, stderr bytes.Buffer

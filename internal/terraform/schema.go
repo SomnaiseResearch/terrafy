@@ -304,7 +304,7 @@ func (s *SchemaStore) scratchInit(ctx context.Context, m *Module, want []string,
 	}
 	lock := filepath.Join(dir, ".terraform.lock.hcl")
 	if _, err := os.Stat(lock); err != nil {
-		out, err := s.Runner.Init(ctx, dir, false, false, onOutput)
+		out, err := s.Runner.InitScratch(ctx, dir, onOutput)
 		if err != nil {
 			return "", nil, err
 		}

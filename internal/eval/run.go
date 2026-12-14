@@ -57,6 +57,7 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 	if bin != nil {
 		runner = &terraform.Runner{Bin: bin, PluginCacheDir: filepath.Join(home, "cache", "plugins"), Timeout: 10 * time.Minute}
 	}
+	shareProviderCache()
 
 	if runner != nil {
 		prewarm(ctx, runner, o.WorkDir, o.Progress)
@@ -201,9 +202,19 @@ func copyTerraform(src, dst string) error {
 	})
 }
 
+// shareProviderCache lets every init of this process, including the
+// agents' own, link providers from the shared plugin cache. Evaluation
+// workspaces are throwaway, and without it concurrent runs rewrite cache
+// entries while others read them (see terraform.ScratchCacheEnv).
+func shareProviderCache() {
+	k, v, _ := strings.Cut(terraform.ScratchCacheEnv, "=")
+	_ = os.Setenv(k, v)
+}
+
 // Rescore checks the workspaces of earlier results again with the current
 // checks, without new model runs. Use it after fixing a check.
 func Rescore(ctx context.Context, results []Result, tasks []Task) []Result {
+	shareProviderCache()
 	byID := map[string]Task{}
 	for _, t := range tasks {
 		byID[t.ID] = t
@@ -282,6 +293,6 @@ func prewarm(ctx context.Context, runner *terraform.Runner, workDir string, prog
 		if progress != nil {
 			progress(fmt.Sprintf("prewarming provider cache (%d of %d)", i+1, len(prewarmSets)))
 		}
-		_, _ = runner.Init(ctx, dir, false, false, nil)
+		_, _ = runner.InitScratch(ctx, dir, nil)
 	}
 }

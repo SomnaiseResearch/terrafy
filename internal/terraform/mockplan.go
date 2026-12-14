@@ -55,7 +55,7 @@ func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *
 	if err := os.WriteFile(filepath.Join(dir, mockTestFile), []byte(test), 0o644); err != nil {
 		return MockPlanResult{Skipped: err.Error()}
 	}
-	if out, err := r.Init(ctx, dir, false, false, nil); err != nil || out.ExitCode != 0 {
+	if out, err := r.InitScratch(ctx, dir, nil); err != nil || out.ExitCode != 0 {
 		msg := "init failed"
 		if out != nil {
 			msg += ": " + firstErrorLine(out.Combined())

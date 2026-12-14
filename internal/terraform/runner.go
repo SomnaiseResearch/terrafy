@@ -165,6 +165,21 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// ScratchCacheEnv lets init link a provider from the plugin cache into a
+// directory without lock file entries. Without it Terraform downloads the
+// provider again and rewrites the shared cache entry in place, so another
+// init that links the same entry at that moment sees a half-written
+// binary (checksum mismatch, "Unrecognized remote plugin message"). Use it
+// only for throwaway directories: their lock files record just the local
+// platform's checksum.
+const ScratchCacheEnv = "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=1"
+
+// InitScratch initializes a throwaway directory (schema loading, mocked
+// plans, copies) without a backend, linking providers from the cache.
+func (r *Runner) InitScratch(ctx context.Context, dir string, onOutput func(string)) (*Output, error) {
+	return r.Run(ctx, dir, []string{"init", "-input=false", "-no-color", "-backend=false"}, RunOptions{OnOutput: onOutput, Env: []string{ScratchCacheEnv}})
+}
+
 // Init runs init. backend=false keeps remote backends out of it.
 func (r *Runner) Init(ctx context.Context, dir string, backend, upgrade bool, onOutput func(string)) (*Output, error) {
 	args := []string{"init", "-input=false", "-no-color"}
