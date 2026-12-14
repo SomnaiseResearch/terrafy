@@ -133,6 +133,7 @@ var knownIssues = []struct {
 	{regexp.MustCompile(`(?i)000000000000\.127\.0\.0\.1|s3-control|S3 Control`), "AWS Emulator issue 56: aws_s3_bucket fails with hashicorp/aws >= 6.23.0 (S3 Control tag API). Floci supports it (moto does not implement S3 Control tags)."},
 	{regexp.MustCompile(`(?i)RevokeSecurityGroupEgress`), "AWS Emulator issue 46: aws_security_group fails on the default egress rule. Try another engine: floci or moto."},
 	{regexp.MustCompile(`(?i)not implemented|NotImplemented|InvalidAction|Unknown(Operation|Action)`), "The emulator does not implement an API this configuration uses; this is an emulator gap, not necessarily a bug in the code."},
+	{regexp.MustCompile(`(?i)request cancell?ed|context deadline exceeded`), "The emulator did not finish in time; this says nothing about the configuration."},
 }
 
 // Apply copies the project, applies the module against the emulator,

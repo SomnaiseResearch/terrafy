@@ -297,9 +297,16 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 		if !ok || r.Workspace == "" {
 			continue
 		}
+		// Check a fresh copy, as after a run: an old check copy may hold a
+		// stale .terraform directory.
 		dir := r.Workspace + "-check"
-		if _, err := os.Stat(dir); err != nil {
-			dir = r.Workspace
+		if _, err := os.Stat(r.Workspace); err == nil {
+			_ = os.RemoveAll(dir)
+			if err := copyTerraform(r.Workspace, dir); err != nil {
+				dir = r.Workspace
+			}
+		} else if _, err := os.Stat(dir); err != nil {
+			continue // nothing left to check
 		}
 		out[i].Checks = Check(ctx, t, dir, runner)
 		if t.State {

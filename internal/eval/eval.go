@@ -326,19 +326,35 @@ func validateFresh(ctx context.Context, runner *terraform.Runner, dir string) (*
 	return runner.Validate(ctx, dir, true, nil)
 }
 
+// cacheSigns are messages of a broken provider installation, not of a
+// broken configuration: a stale or half-linked .terraform directory, or a
+// cache entry another init was rewriting.
+var cacheSigns = []string{
+	"does not match any of the checksums recorded in the dependency lock file",
+	"there is no package for",
+	"Unrecognized remote plugin message",
+}
+
 func cacheRace(res *terraform.ValidateResult, err error) bool {
-	const sign = "does not match any of the checksums recorded in the dependency lock file"
+	has := func(s string) bool {
+		for _, sign := range cacheSigns {
+			if strings.Contains(s, sign) {
+				return true
+			}
+		}
+		return false
+	}
 	if err != nil {
-		return strings.Contains(err.Error(), sign)
+		return has(err.Error())
 	}
 	if res == nil || res.Valid {
 		return false
 	}
-	if strings.Contains(res.InitOutput, sign) {
+	if has(res.InitOutput) {
 		return true
 	}
 	for _, d := range res.Diagnostics {
-		if strings.Contains(d.Summary+" "+d.Detail, sign) {
+		if has(d.Summary + " " + d.Detail) {
 			return true
 		}
 	}
