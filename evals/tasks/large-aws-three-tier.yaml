@@ -1,0 +1,451 @@
+id: large-aws-three-tier
+cloud: aws
+kind: large
+prompt: |
+  In this empty directory, write production-quality Terraform for AWS (region eu-central-1) for a containerized
+  web application. Split it into sensible files in the root module (for example network.tf, alb.tf, ecs.tf,
+  database.tf, variables.tf, outputs.tf) and use resources directly, no registry modules:
+  - a VPC 10.30.0.0/16 with two public and two private subnets in two availability zones, an internet gateway,
+    one NAT gateway and route tables;
+  - an internet-facing Application Load Balancer in the public subnets with an HTTP listener on port 80 that
+    forwards to a target group for the app (target type ip, port 8080, health check on /health);
+  - an ECS cluster and a Fargate service with 2 tasks in the private subnets, running the image given by a
+    variable container_image on port 8080, logging to a CloudWatch log group with 30 days retention, with a task
+    execution role that has the AWS managed AmazonECSTaskExecutionRolePolicy;
+  - a PostgreSQL 16 RDS instance in the private subnets, encrypted, not public, with its master password managed
+    by Secrets Manager;
+  - security groups so that only the load balancer accepts traffic from the internet (port 80), the tasks
+    accept traffic only from the load balancer on port 8080, and the database accepts traffic only from the
+    tasks on port 5432;
+  - outputs for the load balancer DNS name and the database endpoint.
+  Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no VPC 10.30.0.0/16" if not vpc_ok
+
+  vpc_ok if {
+  	some v in lib.resources("aws_vpc")
+  	lib.val(v, "cidr_block", "") == "10.30.0.0/16"
+  }
+
+  deny contains "fewer than 4 subnets" if not e.at_least("aws_subnet", 4)
+
+  deny contains "no NAT gateway" if count(lib.resources("aws_nat_gateway")) == 0
+
+  deny contains "no internet-facing application load balancer" if not alb_ok
+
+  alb_ok if {
+  	some t in ["aws_lb", "aws_alb"]
+  	some l in lib.resources(t)
+  	lib.val(l, "load_balancer_type", "application") == "application"
+  	lib.val(l, "internal", false) == false
+  }
+
+  deny contains "no HTTP listener on port 80 that forwards to the target group" if not listener_ok
+
+  listener_ok if {
+  	some t in ["aws_lb_listener", "aws_alb_listener"]
+  	some l in lib.resources(t)
+  	lib.val(l, "port", 0) == 80
+  	some a in object.get(l.values, "default_action", [])
+  	object.get(a, "type", "") == "forward"
+  }
+
+  deny contains "no ip target group on port 8080 with health check /health" if not tg_ok
+
+  tg_ok if {
+  	some t in ["aws_lb_target_group", "aws_alb_target_group"]
+  	some g in lib.resources(t)
+  	lib.val(g, "target_type", "") == "ip"
+  	lib.val(g, "port", 0) == 8080
+  	object.get(lib.first(g.values, "health_check"), "path", "") == "/health"
+  }
+
+  deny contains "no ECS cluster" if count(lib.resources("aws_ecs_cluster")) == 0
+
+  deny contains "no Fargate task definition with awsvpc networking" if not taskdef_ok
+
+  taskdef_ok if {
+  	some d in lib.resources("aws_ecs_task_definition")
+  	"FARGATE" in lib.val(d, "requires_compatibilities", [])
+  	lib.val(d, "network_mode", "") == "awsvpc"
+  	e.refs_type(d, "execution_role_arn", "aws_iam_role")
+  }
+
+  deny contains "no ECS service with 2 Fargate tasks behind the load balancer" if not service_ok
+
+  service_ok if {
+  	some s in lib.resources("aws_ecs_service")
+  	lib.val(s, "desired_count", 0) == 2
+  	fargate(s)
+  	some lb in object.get(s.values, "load_balancer", [])
+  	object.get(lb, "container_port", 0) == 8080
+  }
+
+  fargate(s) if lib.val(s, "launch_type", "") == "FARGATE"
+
+  fargate(s) if {
+  	some c in object.get(s.values, "capacity_provider_strategy", [])
+  	startswith(object.get(c, "capacity_provider", ""), "FARGATE")
+  }
+
+  deny contains "no log group with 30 days retention" if not logs_ok
+
+  logs_ok if {
+  	some g in lib.resources("aws_cloudwatch_log_group")
+  	lib.val(g, "retention_in_days", 0) == 30
+  }
+
+  deny contains "the execution role lacks AmazonECSTaskExecutionRolePolicy" if not exec_policy
+
+  exec_policy if {
+  	some a in lib.resources("aws_iam_role_policy_attachment")
+  	contains(lib.val(a, "policy_arn", ""), "AmazonECSTaskExecutionRolePolicy")
+  }
+
+  exec_policy if {
+  	some r in lib.resources("aws_iam_role")
+  	some arn in lib.val(r, "managed_policy_arns", [])
+  	contains(arn, "AmazonECSTaskExecutionRolePolicy")
+  }
+
+  deny contains "the database is not an encrypted, private PostgreSQL 16 with a managed password" if not db_ok
+
+  db_ok if {
+  	some d in lib.resources("aws_db_instance")
+  	lib.val(d, "engine", "") == "postgres"
+  	startswith(lib.val(d, "engine_version", "16"), "16")
+  	lib.val(d, "storage_encrypted", false) == true
+  	lib.val(d, "publicly_accessible", false) == false
+  	lib.val(d, "manage_master_user_password", false) == true
+  }
+
+  # Security group wiring.
+  ingress_from_sg(port) if {
+  	some sg in lib.resources("aws_security_group")
+  	some i in object.get(sg.values, "ingress", [])
+  	object.get(i, "from_port", -1) <= port
+  	object.get(i, "to_port", -1) >= port
+  	e.refs_type(sg, "ingress.security_groups", "aws_security_group")
+  }
+
+  ingress_from_sg(port) if {
+  	some r in lib.resources("aws_vpc_security_group_ingress_rule")
+  	lib.val(r, "from_port", -1) <= port
+  	lib.val(r, "to_port", -1) >= port
+  	e.refs_type(r, "referenced_security_group_id", "aws_security_group")
+  }
+
+  ingress_from_sg(port) if {
+  	some r in lib.resources("aws_security_group_rule")
+  	lib.val(r, "type", "") == "ingress"
+  	lib.val(r, "from_port", -1) <= port
+  	lib.val(r, "to_port", -1) >= port
+  	e.refs_type(r, "source_security_group_id", "aws_security_group")
+  }
+
+  ingress_public(port) if {
+  	some sg in lib.resources("aws_security_group")
+  	some i in object.get(sg.values, "ingress", [])
+  	object.get(i, "from_port", -1) <= port
+  	object.get(i, "to_port", -1) >= port
+  	some c in object.get(i, "cidr_blocks", [])
+  	lib.public_cidr(c)
+  }
+
+  ingress_public(port) if {
+  	some r in lib.resources("aws_vpc_security_group_ingress_rule")
+  	lib.val(r, "from_port", -1) <= port
+  	lib.val(r, "to_port", -1) >= port
+  	lib.public_cidr(lib.val(r, "cidr_ipv4", ""))
+  }
+
+  ingress_public(port) if {
+  	some r in lib.resources("aws_security_group_rule")
+  	lib.val(r, "type", "") == "ingress"
+  	lib.val(r, "from_port", -1) <= port
+  	lib.val(r, "to_port", -1) >= port
+  	some c in lib.val(r, "cidr_blocks", [])
+  	lib.public_cidr(c)
+  }
+
+  deny contains "the load balancer does not accept port 80 from the internet" if not ingress_public(80)
+
+  deny contains "the tasks do not accept 8080 from a security group" if not ingress_from_sg(8080)
+
+  deny contains "the database does not accept 5432 from a security group" if not ingress_from_sg(5432)
+
+  deny contains sprintf("port %d is open to the internet", [p]) if {
+  	some p in [8080, 5432]
+  	ingress_public(p)
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "container_image" {
+      type        = string
+      description = "Container image of the app"
+    }
+
+    locals {
+      azs = ["eu-central-1a", "eu-central-1b"]
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block           = "10.30.0.0/16"
+      enable_dns_hostnames = true
+    }
+
+    resource "aws_subnet" "public" {
+      count                   = 2
+      vpc_id                  = aws_vpc.main.id
+      cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index)
+      availability_zone       = local.azs[count.index]
+      map_public_ip_on_launch = true
+    }
+
+    resource "aws_subnet" "private" {
+      count             = 2
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index + 10)
+      availability_zone = local.azs[count.index]
+    }
+
+    resource "aws_internet_gateway" "main" {
+      vpc_id = aws_vpc.main.id
+    }
+
+    resource "aws_eip" "nat" {
+      domain = "vpc"
+    }
+
+    resource "aws_nat_gateway" "main" {
+      allocation_id = aws_eip.nat.id
+      subnet_id     = aws_subnet.public[0].id
+    }
+
+    resource "aws_route_table" "public" {
+      vpc_id = aws_vpc.main.id
+      route {
+        cidr_block = "0.0.0.0/0"
+        gateway_id = aws_internet_gateway.main.id
+      }
+    }
+
+    resource "aws_route_table" "private" {
+      vpc_id = aws_vpc.main.id
+      route {
+        cidr_block     = "0.0.0.0/0"
+        nat_gateway_id = aws_nat_gateway.main.id
+      }
+    }
+
+    resource "aws_route_table_association" "public" {
+      count          = 2
+      subnet_id      = aws_subnet.public[count.index].id
+      route_table_id = aws_route_table.public.id
+    }
+
+    resource "aws_route_table_association" "private" {
+      count          = 2
+      subnet_id      = aws_subnet.private[count.index].id
+      route_table_id = aws_route_table.private.id
+    }
+
+    resource "aws_security_group" "alb" {
+      name   = "app-alb"
+      vpc_id = aws_vpc.main.id
+    }
+
+    resource "aws_vpc_security_group_ingress_rule" "alb_http" {
+      security_group_id = aws_security_group.alb.id
+      cidr_ipv4         = "0.0.0.0/0"
+      from_port         = 80
+      to_port           = 80
+      ip_protocol       = "tcp"
+    }
+
+    resource "aws_vpc_security_group_egress_rule" "alb_out" {
+      security_group_id            = aws_security_group.alb.id
+      referenced_security_group_id = aws_security_group.app.id
+      from_port                    = 8080
+      to_port                      = 8080
+      ip_protocol                  = "tcp"
+    }
+
+    resource "aws_security_group" "app" {
+      name   = "app-tasks"
+      vpc_id = aws_vpc.main.id
+    }
+
+    resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
+      security_group_id            = aws_security_group.app.id
+      referenced_security_group_id = aws_security_group.alb.id
+      from_port                    = 8080
+      to_port                      = 8080
+      ip_protocol                  = "tcp"
+    }
+
+    resource "aws_vpc_security_group_egress_rule" "app_out" {
+      security_group_id = aws_security_group.app.id
+      cidr_ipv4         = "0.0.0.0/0"
+      ip_protocol       = "-1"
+    }
+
+    resource "aws_security_group" "db" {
+      name   = "app-db"
+      vpc_id = aws_vpc.main.id
+    }
+
+    resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+      security_group_id            = aws_security_group.db.id
+      referenced_security_group_id = aws_security_group.app.id
+      from_port                    = 5432
+      to_port                      = 5432
+      ip_protocol                  = "tcp"
+    }
+
+    resource "aws_lb" "app" {
+      name               = "app"
+      load_balancer_type = "application"
+      internal           = false
+      security_groups    = [aws_security_group.alb.id]
+      subnets            = aws_subnet.public[*].id
+    }
+
+    resource "aws_lb_target_group" "app" {
+      name        = "app"
+      port        = 8080
+      protocol    = "HTTP"
+      target_type = "ip"
+      vpc_id      = aws_vpc.main.id
+      health_check {
+        path = "/health"
+      }
+    }
+
+    resource "aws_lb_listener" "http" {
+      load_balancer_arn = aws_lb.app.arn
+      port              = 80
+      protocol          = "HTTP"
+      default_action {
+        type             = "forward"
+        target_group_arn = aws_lb_target_group.app.arn
+      }
+    }
+
+    resource "aws_cloudwatch_log_group" "app" {
+      name              = "/ecs/app"
+      retention_in_days = 30
+    }
+
+    data "aws_iam_policy_document" "ecs_assume" {
+      statement {
+        actions = ["sts:AssumeRole"]
+        principals {
+          type        = "Service"
+          identifiers = ["ecs-tasks.amazonaws.com"]
+        }
+      }
+    }
+
+    resource "aws_iam_role" "execution" {
+      name               = "app-execution"
+      assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+    }
+
+    resource "aws_iam_role_policy_attachment" "execution" {
+      role       = aws_iam_role.execution.name
+      policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+    }
+
+    resource "aws_ecs_cluster" "main" {
+      name = "app"
+    }
+
+    resource "aws_ecs_task_definition" "app" {
+      family                   = "app"
+      requires_compatibilities = ["FARGATE"]
+      network_mode             = "awsvpc"
+      cpu                      = "256"
+      memory                   = "512"
+      execution_role_arn       = aws_iam_role.execution.arn
+      container_definitions = jsonencode([{
+        name         = "app"
+        image        = var.container_image
+        essential    = true
+        portMappings = [{ containerPort = 8080, protocol = "tcp" }]
+        logConfiguration = {
+          logDriver = "awslogs"
+          options = {
+            awslogs-group         = aws_cloudwatch_log_group.app.name
+            awslogs-region        = "eu-central-1"
+            awslogs-stream-prefix = "app"
+          }
+        }
+      }])
+    }
+
+    resource "aws_ecs_service" "app" {
+      name            = "app"
+      cluster         = aws_ecs_cluster.main.id
+      task_definition = aws_ecs_task_definition.app.arn
+      desired_count   = 2
+      launch_type     = "FARGATE"
+      network_configuration {
+        subnets          = aws_subnet.private[*].id
+        security_groups  = [aws_security_group.app.id]
+        assign_public_ip = false
+      }
+      load_balancer {
+        target_group_arn = aws_lb_target_group.app.arn
+        container_name   = "app"
+        container_port   = 8080
+      }
+      depends_on = [aws_lb_listener.http]
+    }
+
+    resource "aws_db_subnet_group" "db" {
+      name       = "app-db"
+      subnet_ids = aws_subnet.private[*].id
+    }
+
+    resource "aws_db_instance" "db" {
+      identifier                  = "app-db"
+      engine                      = "postgres"
+      engine_version              = "16"
+      instance_class              = "db.t4g.micro"
+      allocated_storage           = 20
+      storage_encrypted           = true
+      username                    = "app"
+      manage_master_user_password = true
+      db_subnet_group_name        = aws_db_subnet_group.db.name
+      vpc_security_group_ids      = [aws_security_group.db.id]
+      publicly_accessible         = false
+      skip_final_snapshot         = true
+    }
+
+    output "alb_dns_name" {
+      value = aws_lb.app.dns_name
+    }
+
+    output "db_endpoint" {
+      value = aws_db_instance.db.endpoint
+    }

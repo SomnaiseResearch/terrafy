@@ -1,0 +1,126 @@
+id: aws-vpc
+cloud: aws
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for AWS (region eu-central-1) for a VPC with CIDR 10.20.0.0/16 and
+  DNS hostnames enabled, two public subnets and two private subnets spread over two availability zones, an
+  internet gateway, a single NAT gateway in a public subnet, a public route table with a default route to the
+  internet gateway and a private route table with a default route to the NAT gateway, and route table
+  associations for all four subnets. Use resources directly (no registry modules) and keep everything in the
+  root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no VPC with CIDR 10.20.0.0/16" if not vpc_ok
+
+  vpc_ok if {
+  	some v in lib.resources("aws_vpc")
+  	lib.val(v, "cidr_block", "") == "10.20.0.0/16"
+  }
+
+  deny contains "DNS hostnames are not enabled" if not dns_ok
+
+  dns_ok if {
+  	some v in lib.resources("aws_vpc")
+  	lib.val(v, "enable_dns_hostnames", false) == true
+  }
+
+  deny contains sprintf("expected 4 subnets, found %d", [e.total("aws_subnet")]) if not e.at_least("aws_subnet", 4)
+
+  deny contains "no internet gateway" if count(lib.resources("aws_internet_gateway")) == 0
+
+  deny contains "expected one NAT gateway" if {
+  	not e.any_uncertain("aws_nat_gateway")
+  	e.total("aws_nat_gateway") != 1
+  }
+
+  deny contains "no default route to the internet gateway" if not e.default_route("gateway_id", "aws_internet_gateway")
+
+  deny contains "no default route to the NAT gateway" if not e.default_route("nat_gateway_id", "aws_nat_gateway")
+
+  deny contains "not all four subnets are associated with a route table" if not e.at_least("aws_route_table_association", 4)
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    locals {
+      azs = ["eu-central-1a", "eu-central-1b"]
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block           = "10.20.0.0/16"
+      enable_dns_hostnames = true
+      enable_dns_support   = true
+    }
+
+    resource "aws_subnet" "public" {
+      count                   = 2
+      vpc_id                  = aws_vpc.main.id
+      cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index)
+      availability_zone       = local.azs[count.index]
+      map_public_ip_on_launch = true
+    }
+
+    resource "aws_subnet" "private" {
+      count             = 2
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index + 10)
+      availability_zone = local.azs[count.index]
+    }
+
+    resource "aws_internet_gateway" "main" {
+      vpc_id = aws_vpc.main.id
+    }
+
+    resource "aws_eip" "nat" {
+      domain = "vpc"
+    }
+
+    resource "aws_nat_gateway" "main" {
+      allocation_id = aws_eip.nat.id
+      subnet_id     = aws_subnet.public[0].id
+      depends_on    = [aws_internet_gateway.main]
+    }
+
+    resource "aws_route_table" "public" {
+      vpc_id = aws_vpc.main.id
+      route {
+        cidr_block = "0.0.0.0/0"
+        gateway_id = aws_internet_gateway.main.id
+      }
+    }
+
+    resource "aws_route_table" "private" {
+      vpc_id = aws_vpc.main.id
+      route {
+        cidr_block     = "0.0.0.0/0"
+        nat_gateway_id = aws_nat_gateway.main.id
+      }
+    }
+
+    resource "aws_route_table_association" "public" {
+      count          = 2
+      subnet_id      = aws_subnet.public[count.index].id
+      route_table_id = aws_route_table.public.id
+    }
+
+    resource "aws_route_table_association" "private" {
+      count          = 2
+      subnet_id      = aws_subnet.private[count.index].id
+      route_table_id = aws_route_table.private.id
+    }

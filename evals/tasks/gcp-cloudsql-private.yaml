@@ -1,0 +1,140 @@
+id: gcp-cloudsql-private
+cloud: gcp
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for Google Cloud (project from a variable project_id, region
+  europe-west3): a Cloud SQL for PostgreSQL 15 instance (tier db-custom-1-3840) with a private IP only, on an
+  existing VPC network given by a variable network_id, automated backups with point-in-time recovery, deletion
+  protection, and SSL required for all connections. Also create the private services access range and the
+  service networking connection that private IP needs. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  instances := lib.resources("google_sql_database_instance")
+
+  settings(x) := lib.first(x.values, "settings")
+
+  ipcfg(x) := lib.first(settings(x), "ip_configuration")
+
+  deny contains "no Cloud SQL instance" if count(instances) == 0
+
+  deny contains "not PostgreSQL 15" if {
+  	some x in instances
+  	lib.val(x, "database_version", "") != "POSTGRES_15"
+  }
+
+  deny contains "the tier is not db-custom-1-3840" if {
+  	some x in instances
+  	object.get(settings(x), "tier", "") != "db-custom-1-3840"
+  }
+
+  deny contains "the instance has a public IP" if {
+  	some x in instances
+  	object.get(ipcfg(x), "ipv4_enabled", true) != false
+  }
+
+  deny contains "no private network" if {
+  	some x in instances
+  	not lib.unknown(x, "settings.ip_configuration.private_network")
+  	object.get(ipcfg(x), "private_network", "") == ""
+  }
+
+  deny contains "SSL is not required" if {
+  	some x in instances
+  	not ssl_required(ipcfg(x))
+  }
+
+  ssl_required(ip) if object.get(ip, "ssl_mode", "") in {"ENCRYPTED_ONLY", "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"}
+
+  ssl_required(ip) if object.get(ip, "require_ssl", false) == true
+
+  deny contains "backups with point-in-time recovery are off" if {
+  	some x in instances
+  	bc := lib.first(settings(x), "backup_configuration")
+  	not pitr(bc)
+  }
+
+  pitr(bc) if {
+  	object.get(bc, "enabled", false) == true
+  	object.get(bc, "point_in_time_recovery_enabled", false) == true
+  }
+
+  deny contains "deletion protection is off" if {
+  	some x in instances
+  	lib.known_false(x, "deletion_protection")
+  }
+
+  deny contains "no private services access range" if not psa_range
+
+  psa_range if {
+  	some a in lib.resources("google_compute_global_address")
+  	lib.val(a, "purpose", "") == "VPC_PEERING"
+  	lib.val(a, "address_type", "") == "INTERNAL"
+  }
+
+  deny contains "no service networking connection" if count(lib.resources("google_service_networking_connection")) == 0
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type        = string
+      description = "Google Cloud project"
+    }
+
+    variable "network_id" {
+      type        = string
+      description = "Self link or id of the existing VPC network"
+    }
+
+    provider "google" {
+      project = var.project_id
+      region  = "europe-west3"
+    }
+
+    resource "google_compute_global_address" "psa" {
+      name          = "sql-private-range"
+      purpose       = "VPC_PEERING"
+      address_type  = "INTERNAL"
+      prefix_length = 16
+      network       = var.network_id
+    }
+
+    resource "google_service_networking_connection" "psa" {
+      network                 = var.network_id
+      service                 = "servicenetworking.googleapis.com"
+      reserved_peering_ranges = [google_compute_global_address.psa.name]
+    }
+
+    resource "google_sql_database_instance" "db" {
+      name                = "app-db"
+      database_version    = "POSTGRES_15"
+      region              = "europe-west3"
+      deletion_protection = true
+      depends_on          = [google_service_networking_connection.psa]
+
+      settings {
+        tier = "db-custom-1-3840"
+
+        ip_configuration {
+          ipv4_enabled    = false
+          private_network = var.network_id
+          ssl_mode        = "ENCRYPTED_ONLY"
+        }
+
+        backup_configuration {
+          enabled                        = true
+          point_in_time_recovery_enabled = true
+        }
+      }
+    }

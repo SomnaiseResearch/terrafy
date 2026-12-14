@@ -1,0 +1,122 @@
+id: aws-s3-secure-logs
+cloud: aws
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for AWS (region eu-central-1) that creates an S3 bucket for
+  application logs: versioning enabled, server-side encryption with a new customer managed KMS key that has
+  automatic key rotation enabled, all public access blocked, and a lifecycle rule that expires objects after
+  90 days. Use resources directly (no registry modules) and keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no aws_s3_bucket" if count(lib.resources("aws_s3_bucket")) == 0
+
+  deny contains "no KMS key with automatic rotation" if not rotated_key
+
+  rotated_key if {
+  	some k in lib.resources("aws_kms_key")
+  	lib.val(k, "enable_key_rotation", false) == true
+  }
+
+  deny contains "versioning is not enabled" if not versioning_on
+
+  versioning_on if {
+  	some v in lib.resources("aws_s3_bucket_versioning")
+  	object.get(lib.first(v.values, "versioning_configuration"), "status", "") == "Enabled"
+  }
+
+  deny contains "encryption does not use the customer managed KMS key" if not kms_encryption
+
+  kms_encryption if {
+  	some s in lib.resources("aws_s3_bucket_server_side_encryption_configuration")
+  	some rule in object.get(s.values, "rule", [])
+  	d := lib.first(rule, "apply_server_side_encryption_by_default")
+  	object.get(d, "sse_algorithm", "") in {"aws:kms", "aws:kms:dsse"}
+  	some t in ["aws_kms_key", "aws_kms_alias"]
+  	e.refs_type(s, "rule.apply_server_side_encryption_by_default.kms_master_key_id", t)
+  }
+
+  deny contains "public access is not fully blocked" if not pab_all
+
+  pab_all if {
+  	some p in lib.resources("aws_s3_bucket_public_access_block")
+  	every k in ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"] {
+  		lib.val(p, k, false) == true
+  	}
+  }
+
+  deny contains "no lifecycle rule that expires objects after 90 days" if not expiry90
+
+  expiry90 if {
+  	some l in lib.resources("aws_s3_bucket_lifecycle_configuration")
+  	some rule in object.get(l.values, "rule", [])
+  	object.get(rule, "status", "") == "Enabled"
+  	object.get(lib.first(rule, "expiration"), "days", 0) == 90
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.5"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_kms_key" "logs" {
+      description             = "Key for application logs"
+      enable_key_rotation     = true
+      deletion_window_in_days = 30
+    }
+
+    resource "aws_s3_bucket" "logs" {
+      bucket_prefix = "app-logs-"
+    }
+
+    resource "aws_s3_bucket_versioning" "logs" {
+      bucket = aws_s3_bucket.logs.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    resource "aws_s3_bucket_server_side_encryption_configuration" "logs" {
+      bucket = aws_s3_bucket.logs.id
+      rule {
+        apply_server_side_encryption_by_default {
+          sse_algorithm     = "aws:kms"
+          kms_master_key_id = aws_kms_key.logs.arn
+        }
+        bucket_key_enabled = true
+      }
+    }
+
+    resource "aws_s3_bucket_public_access_block" "logs" {
+      bucket                  = aws_s3_bucket.logs.id
+      block_public_acls       = true
+      block_public_policy     = true
+      ignore_public_acls      = true
+      restrict_public_buckets = true
+    }
+
+    resource "aws_s3_bucket_lifecycle_configuration" "logs" {
+      bucket = aws_s3_bucket.logs.id
+      rule {
+        id     = "expire"
+        status = "Enabled"
+        filter {}
+        expiration {
+          days = 90
+        }
+      }
+    }

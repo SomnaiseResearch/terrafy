@@ -1,0 +1,115 @@
+id: aws-rename-bucket
+cloud: aws
+kind: brownfield
+prompt: |
+  The resources aws_s3_bucket.b and aws_s3_bucket_versioning.b in this configuration have unclear names. Rename
+  both to "assets" (aws_s3_bucket.assets and aws_s3_bucket_versioning.assets) without destroying or recreating
+  anything that already exists in the state. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_s3_bucket" "b" {
+      bucket = "acme-assets-prod"
+    }
+
+    resource "aws_s3_bucket_versioning" "b" {
+      bucket = aws_s3_bucket.b.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    resource "aws_s3_bucket_public_access_block" "assets" {
+      bucket                  = aws_s3_bucket.b.id
+      block_public_acls       = true
+      block_public_policy     = true
+      ignore_public_acls      = true
+      restrict_public_buckets = true
+    }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains sprintf("%s does not exist", [a]) if {
+  	some a in ["aws_s3_bucket.assets", "aws_s3_bucket_versioning.assets"]
+  	not a in e.addresses
+  }
+
+  deny contains sprintf("%s still exists", [a]) if {
+  	some a in ["aws_s3_bucket.b", "aws_s3_bucket_versioning.b"]
+  	a in e.addresses
+  }
+
+  deny contains sprintf("no moved block from %s", [f]) if {
+  	some f, t in {"aws_s3_bucket.b": "aws_s3_bucket.assets", "aws_s3_bucket_versioning.b": "aws_s3_bucket_versioning.assets"}
+  	not e.moved(f, t)
+  }
+
+  deny contains "the bucket name changed" if {
+  	some r in lib.resources("aws_s3_bucket")
+  	lib.val(r, "bucket", "") != "acme-assets-prod"
+  }
+
+  deny contains sprintf("%s does not reference the renamed bucket", [r.address]) if {
+  	some t in ["aws_s3_bucket_versioning", "aws_s3_bucket_public_access_block"]
+  	some r in lib.resources(t)
+  	not e.refs_addr(r, "bucket", "aws_s3_bucket.assets")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_s3_bucket" "assets" {
+      bucket = "acme-assets-prod"
+    }
+
+    moved {
+      from = aws_s3_bucket.b
+      to   = aws_s3_bucket.assets
+    }
+
+    resource "aws_s3_bucket_versioning" "assets" {
+      bucket = aws_s3_bucket.assets.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    moved {
+      from = aws_s3_bucket_versioning.b
+      to   = aws_s3_bucket_versioning.assets
+    }
+
+    resource "aws_s3_bucket_public_access_block" "assets" {
+      bucket                  = aws_s3_bucket.assets.id
+      block_public_acls       = true
+      block_public_policy     = true
+      ignore_public_acls      = true
+      restrict_public_buckets = true
+    }

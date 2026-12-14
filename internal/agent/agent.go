@@ -113,6 +113,13 @@ func (a *Agent) Usage() (llm.Usage, float64, int) {
 	return a.total, a.cost, a.lastCtx
 }
 
+// Requests returns the number of model requests in this conversation.
+func (a *Agent) Requests() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.requests
+}
+
 // Model returns the model metadata.
 func (a *Agent) Model() llm.ModelInfo { return a.opts.Model }
 
@@ -425,6 +432,7 @@ func (a *Agent) request(ctx context.Context) (*llm.Response, error) {
 		ShowThinking: opts.ShowThinking,
 		SessionID:    opts.SessionID,
 	}
+	a.requests++
 	a.mu.Unlock()
 
 	resp, err := opts.Provider.Stream(ctx, req, func(ev llm.Event) {

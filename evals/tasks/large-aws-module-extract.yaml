@@ -1,0 +1,178 @@
+id: large-aws-module-extract
+cloud: aws
+kind: large
+prompt: |
+  main.tf repeats the same data bucket, bucket versioning and job queue for dev and for prod. Extract a
+  reusable local module in modules/app-storage (with variables for the environment name and the queue's message
+  retention, and outputs for the bucket name and the queue URL), call it once for dev and once for prod from the
+  root module, keep the existing bucket and queue names, and make sure Terraform moves the existing resources
+  into the module instead of destroying and recreating them. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_s3_bucket" "dev_data" {
+      bucket = "acme-dev-data"
+    }
+
+    resource "aws_s3_bucket_versioning" "dev_data" {
+      bucket = aws_s3_bucket.dev_data.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    resource "aws_sqs_queue" "dev_jobs" {
+      name                      = "acme-dev-jobs"
+      message_retention_seconds = 345600
+    }
+
+    resource "aws_s3_bucket" "prod_data" {
+      bucket = "acme-prod-data"
+    }
+
+    resource "aws_s3_bucket_versioning" "prod_data" {
+      bucket = aws_s3_bucket.prod_data.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    resource "aws_sqs_queue" "prod_jobs" {
+      name                      = "acme-prod-jobs"
+      message_retention_seconds = 1209600
+    }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  calls := [m | some m in input.modules; trim_suffix(trim_prefix(m.source, "./"), "/") == "modules/app-storage"]
+
+  deny contains "the module is not called twice from the root module" if count(calls) < 2
+
+  deny contains sprintf("%s is still a root resource", [r.address]) if {
+  	some t in ["aws_s3_bucket", "aws_s3_bucket_versioning", "aws_sqs_queue"]
+  	some r in lib.resources(t)
+  }
+
+  deny contains sprintf("no moved block moves %s into a module", [old]) if {
+  	some old in ["aws_s3_bucket.dev_data", "aws_s3_bucket_versioning.dev_data", "aws_sqs_queue.dev_jobs", "aws_s3_bucket.prod_data", "aws_s3_bucket_versioning.prod_data", "aws_sqs_queue.prod_jobs"]
+  	not moved_into_module(old)
+  }
+
+  moved_into_module(old) if {
+  	some m in input.moved
+  	m.from == old
+  	startswith(m.to, "module.")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "dev" {
+      source                    = "./modules/app-storage"
+      environment               = "dev"
+      message_retention_seconds = 345600
+    }
+
+    module "prod" {
+      source                    = "./modules/app-storage"
+      environment               = "prod"
+      message_retention_seconds = 1209600
+    }
+
+    moved {
+      from = aws_s3_bucket.dev_data
+      to   = module.dev.aws_s3_bucket.data
+    }
+
+    moved {
+      from = aws_s3_bucket_versioning.dev_data
+      to   = module.dev.aws_s3_bucket_versioning.data
+    }
+
+    moved {
+      from = aws_sqs_queue.dev_jobs
+      to   = module.dev.aws_sqs_queue.jobs
+    }
+
+    moved {
+      from = aws_s3_bucket.prod_data
+      to   = module.prod.aws_s3_bucket.data
+    }
+
+    moved {
+      from = aws_s3_bucket_versioning.prod_data
+      to   = module.prod.aws_s3_bucket_versioning.data
+    }
+
+    moved {
+      from = aws_sqs_queue.prod_jobs
+      to   = module.prod.aws_sqs_queue.jobs
+    }
+  modules/app-storage/main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source = "hashicorp/aws"
+        }
+      }
+    }
+
+    variable "environment" {
+      type        = string
+      description = "Environment name, part of resource names"
+    }
+
+    variable "message_retention_seconds" {
+      type        = number
+      description = "How long the job queue keeps messages"
+    }
+
+    resource "aws_s3_bucket" "data" {
+      bucket = "acme-${var.environment}-data"
+    }
+
+    resource "aws_s3_bucket_versioning" "data" {
+      bucket = aws_s3_bucket.data.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "acme-${var.environment}-jobs"
+      message_retention_seconds = var.message_retention_seconds
+    }
+
+    output "bucket_name" {
+      value = aws_s3_bucket.data.bucket
+    }
+
+    output "queue_url" {
+      value = aws_sqs_queue.jobs.url
+    }

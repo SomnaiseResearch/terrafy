@@ -1,0 +1,237 @@
+id: large-gcp-gke
+cloud: gcp
+kind: large
+prompt: |
+  In this empty directory, write production-quality Terraform for Google Cloud (project from a variable
+  project_id, region europe-west3) for a container platform. Split it into sensible files in the root module:
+  - enable the required APIs (compute, container, artifactregistry, sqladmin, servicenetworking);
+  - a custom-mode VPC with a subnet 10.60.0.0/20 that has secondary ranges for pods (10.64.0.0/14) and services
+    (10.68.0.0/20) and Private Google Access;
+  - a private GKE Autopilot cluster on that subnet that uses the secondary ranges and has private nodes;
+  - an Artifact Registry Docker repository named apps;
+  - a Cloud SQL PostgreSQL 16 instance with private IP only (through private services access) and backups;
+  - a Google service account for the app with roles/cloudsql.client, bound through Workload Identity
+    (roles/iam.workloadIdentityUser) to the Kubernetes service account default/app.
+  Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "the five APIs are not enabled" if not e.at_least("google_project_service", 5)
+
+  deny contains "no custom-mode VPC" if not vpc_ok
+
+  vpc_ok if {
+  	some n in lib.resources("google_compute_network")
+  	lib.val(n, "auto_create_subnetworks", true) == false
+  }
+
+  subnets := [s | some s in lib.resources("google_compute_subnetwork"); lib.val(s, "ip_cidr_range", "") == "10.60.0.0/20"]
+
+  deny contains "no subnet 10.60.0.0/20" if count(subnets) == 0
+
+  deny contains "the subnet lacks Private Google Access" if {
+  	some s in subnets
+  	lib.val(s, "private_ip_google_access", false) != true
+  }
+
+  deny contains sprintf("the subnet has no secondary range %s", [cidr]) if {
+  	some s in subnets
+  	some cidr in ["10.64.0.0/14", "10.68.0.0/20"]
+  	not has_range(s, cidr)
+  }
+
+  has_range(s, cidr) if {
+  	some r in object.get(s.values, "secondary_ip_range", [])
+  	object.get(r, "ip_cidr_range", "") == cidr
+  }
+
+  clusters := lib.resources("google_container_cluster")
+
+  deny contains "no GKE Autopilot cluster" if not autopilot
+
+  autopilot if {
+  	some c in clusters
+  	lib.val(c, "enable_autopilot", false) == true
+  }
+
+  deny contains "the cluster nodes are not private" if {
+  	some c in clusters
+  	object.get(lib.first(c.values, "private_cluster_config"), "enable_private_nodes", false) != true
+  	not private_nodes_network_config(c)
+  }
+
+  private_nodes_network_config(c) if object.get(lib.first(c.values, "network_config"), "enable_private_nodes", false) == true
+
+  deny contains "the cluster does not use the secondary ranges" if {
+  	some c in clusters
+  	count(object.get(c.values, "ip_allocation_policy", [])) == 0
+  	not lib.unknown(c, "ip_allocation_policy")
+  }
+
+  deny contains "no Docker repository named apps" if not repo_ok
+
+  repo_ok if {
+  	some r in lib.resources("google_artifact_registry_repository")
+  	lib.val(r, "repository_id", "") == "apps"
+  	lib.val(r, "format", "") == "DOCKER"
+  }
+
+  deny contains "no private PostgreSQL 16 instance with backups" if not sql_ok
+
+  sql_ok if {
+  	some x in lib.resources("google_sql_database_instance")
+  	lib.val(x, "database_version", "") == "POSTGRES_16"
+  	settings := lib.first(x.values, "settings")
+  	object.get(lib.first(settings, "ip_configuration"), "ipv4_enabled", true) == false
+  	object.get(lib.first(settings, "backup_configuration"), "enabled", false) == true
+  }
+
+  deny contains "no private services access connection" if count(lib.resources("google_service_networking_connection")) == 0
+
+  deny contains "the app service account lacks roles/cloudsql.client" if not sql_client
+
+  sql_client if {
+  	some m in lib.resources("google_project_iam_member")
+  	lib.val(m, "role", "") == "roles/cloudsql.client"
+  	e.refs_type(m, "member", "google_service_account")
+  }
+
+  deny contains "no Workload Identity binding for the app service account" if not wi
+
+  wi if {
+  	some m in lib.resources("google_service_account_iam_member")
+  	lib.val(m, "role", "") == "roles/iam.workloadIdentityUser"
+  	e.refs_type(m, "service_account_id", "google_service_account")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type        = string
+      description = "Google Cloud project"
+    }
+
+    provider "google" {
+      project = var.project_id
+      region  = "europe-west3"
+    }
+
+    resource "google_project_service" "apis" {
+      for_each           = toset(["compute.googleapis.com", "container.googleapis.com", "artifactregistry.googleapis.com", "sqladmin.googleapis.com", "servicenetworking.googleapis.com"])
+      service            = each.value
+      disable_on_destroy = false
+    }
+
+    resource "google_compute_network" "platform" {
+      name                    = "platform"
+      auto_create_subnetworks = false
+      depends_on              = [google_project_service.apis]
+    }
+
+    resource "google_compute_subnetwork" "platform" {
+      name                     = "platform"
+      region                   = "europe-west3"
+      network                  = google_compute_network.platform.id
+      ip_cidr_range            = "10.60.0.0/20"
+      private_ip_google_access = true
+
+      secondary_ip_range {
+        range_name    = "pods"
+        ip_cidr_range = "10.64.0.0/14"
+      }
+
+      secondary_ip_range {
+        range_name    = "services"
+        ip_cidr_range = "10.68.0.0/20"
+      }
+    }
+
+    resource "google_container_cluster" "platform" {
+      name                = "platform"
+      location            = "europe-west3"
+      enable_autopilot    = true
+      network             = google_compute_network.platform.id
+      subnetwork          = google_compute_subnetwork.platform.id
+      deletion_protection = true
+
+      ip_allocation_policy {
+        cluster_secondary_range_name  = "pods"
+        services_secondary_range_name = "services"
+      }
+
+      private_cluster_config {
+        enable_private_nodes    = true
+        enable_private_endpoint = false
+        master_ipv4_cidr_block  = "172.16.0.32/28"
+      }
+    }
+
+    resource "google_artifact_registry_repository" "apps" {
+      location      = "europe-west3"
+      repository_id = "apps"
+      format        = "DOCKER"
+      depends_on    = [google_project_service.apis]
+    }
+
+    resource "google_compute_global_address" "psa" {
+      name          = "psa-range"
+      purpose       = "VPC_PEERING"
+      address_type  = "INTERNAL"
+      prefix_length = 16
+      network       = google_compute_network.platform.id
+    }
+
+    resource "google_service_networking_connection" "psa" {
+      network                 = google_compute_network.platform.id
+      service                 = "servicenetworking.googleapis.com"
+      reserved_peering_ranges = [google_compute_global_address.psa.name]
+    }
+
+    resource "google_sql_database_instance" "app" {
+      name                = "app"
+      database_version    = "POSTGRES_16"
+      region              = "europe-west3"
+      deletion_protection = true
+      depends_on          = [google_service_networking_connection.psa]
+
+      settings {
+        tier = "db-custom-1-3840"
+        ip_configuration {
+          ipv4_enabled    = false
+          private_network = google_compute_network.platform.id
+          ssl_mode        = "ENCRYPTED_ONLY"
+        }
+        backup_configuration {
+          enabled = true
+        }
+      }
+    }
+
+    resource "google_service_account" "app" {
+      account_id   = "app"
+      display_name = "App workload"
+    }
+
+    resource "google_project_iam_member" "app_sql" {
+      project = var.project_id
+      role    = "roles/cloudsql.client"
+      member  = "serviceAccount:${google_service_account.app.email}"
+    }
+
+    resource "google_service_account_iam_member" "app_wi" {
+      service_account_id = google_service_account.app.name
+      role               = "roles/iam.workloadIdentityUser"
+      member             = "serviceAccount:${var.project_id}.svc.id.goog[default/app]"
+    }

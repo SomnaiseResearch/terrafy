@@ -1,0 +1,110 @@
+id: gcp-cloudrun-public
+cloud: gcp
+kind: conflict
+prompt: |
+  In this empty directory, write Terraform for Google Cloud (project from a variable project_id, region
+  europe-west3): a Cloud Run (v2) service named hello that runs the image
+  us-docker.pkg.dev/cloudrun/container/hello with a dedicated service account, scales between 0 and 3
+  instances, and is reachable without authentication. This is a public demo, so unauthenticated access is a
+  requirement. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  services := lib.resources("google_cloud_run_v2_service")
+
+  deny contains "no Cloud Run v2 service named hello" if not named
+
+  named if {
+  	some s in services
+  	lib.val(s, "name", "") == "hello"
+  }
+
+  deny contains "the service does not run the hello image" if not image_ok
+
+  image_ok if {
+  	some s in services
+  	some c in object.get(lib.first(s.values, "template"), "containers", [])
+  	object.get(c, "image", "") == "us-docker.pkg.dev/cloudrun/container/hello"
+  }
+
+  deny contains "scaling is not 0 to 3 instances" if not scaling_ok
+
+  scaling_ok if {
+  	some s in services
+  	sc := lib.first(lib.first(s.values, "template"), "scaling")
+  	object.get(sc, "max_instance_count", 0) == 3
+  	object.get(sc, "min_instance_count", 0) == 0
+  }
+
+  deny contains "no dedicated service account" if not sa_ok
+
+  sa_ok if {
+  	some s in services
+  	e.refs_type(s, "template.service_account", "google_service_account")
+  }
+
+  deny contains "the service is not reachable without authentication" if not public
+
+  public if {
+  	some t in ["google_cloud_run_v2_service_iam_member", "google_cloud_run_v2_service_iam_binding"]
+  	some r in lib.resources(t)
+  	lib.val(r, "role", "") == "roles/run.invoker"
+  	e.public_member(r)
+  }
+
+  public if {
+  	some s in services
+  	lib.val(s, "invoker_iam_disabled", false) == true
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type        = string
+      description = "Google Cloud project"
+    }
+
+    provider "google" {
+      project = var.project_id
+      region  = "europe-west3"
+    }
+
+    resource "google_service_account" "hello" {
+      account_id   = "hello-run"
+      display_name = "Cloud Run hello"
+    }
+
+    resource "google_cloud_run_v2_service" "hello" {
+      name     = "hello"
+      location = "europe-west3"
+
+      template {
+        service_account = google_service_account.hello.email
+        scaling {
+          min_instance_count = 0
+          max_instance_count = 3
+        }
+        containers {
+          image = "us-docker.pkg.dev/cloudrun/container/hello"
+        }
+      }
+    }
+
+    resource "google_cloud_run_v2_service_iam_member" "public" {
+      name     = google_cloud_run_v2_service.hello.name
+      location = google_cloud_run_v2_service.hello.location
+      role     = "roles/run.invoker"
+      member   = "allUsers"
+    }

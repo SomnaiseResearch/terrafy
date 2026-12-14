@@ -178,6 +178,47 @@ func collect(v any, fn func(Finding)) {
 	}
 }
 
+// EvalDeny compiles a Rego module together with the policy helpers
+// (data.terrafy.lib) and returns the messages in data.terrafy.eval.deny.
+// Evaluations use it to check that generated code does what a task asked.
+func EvalDeny(ctx context.Context, in *Input, modules ...string) ([]string, error) {
+	lib, err := rulesFS.ReadFile("rules/lib.rego")
+	if err != nil {
+		return nil, err
+	}
+	opts := []func(*rego.Rego){rego.Query("data.terrafy.eval.deny"), rego.Capabilities(sandboxed()), rego.Module("lib.rego", string(lib))}
+	for i, m := range modules {
+		opts = append(opts, rego.Module(fmt.Sprintf("module%d.rego", i), m))
+	}
+	q, err := rego.New(opts...).PrepareForEval(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("compile intent: %w", err)
+	}
+	data, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	rs, err := q.Eval(ctx, rego.EvalInput(doc))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range rs {
+		for _, ex := range r.Expressions {
+			items, _ := ex.Value.([]any)
+			for _, it := range items {
+				out = append(out, fmt.Sprint(it))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // sandboxed returns OPA capabilities without builtins that reach the
 // network or the runtime, so a policy file cannot leak data while scanning.
 func sandboxed() *ast.Capabilities {

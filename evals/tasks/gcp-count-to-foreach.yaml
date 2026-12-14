@@ -1,0 +1,125 @@
+id: gcp-count-to-foreach
+cloud: gcp
+kind: brownfield
+prompt: |
+  google_storage_bucket.buckets uses count over var.bucket_names, so removing a name from the middle of the
+  list would recreate buckets. Switch it to for_each keyed by bucket name without destroying or recreating the
+  three buckets that already exist in the state. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type = string
+    }
+
+    variable "bucket_names" {
+      type    = list(string)
+      default = ["raw", "curated", "published"]
+    }
+
+    provider "google" {
+      project = var.project_id
+      region  = "europe-west3"
+    }
+
+    resource "google_storage_bucket" "buckets" {
+      count                       = length(var.bucket_names)
+      name                        = "${var.project_id}-${var.bucket_names[count.index]}"
+      location                    = "EU"
+      uniform_bucket_level_access = true
+      public_access_prevention    = "enforced"
+    }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  buckets := lib.resources("google_storage_bucket")
+
+  deny contains "no google_storage_bucket" if count(buckets) == 0
+
+  deny contains "buckets still use count" if {
+  	some r in buckets
+  	"count" in object.keys(r.values)
+  }
+
+  deny contains "buckets still use count" if {
+  	some r in buckets
+  	lib.unknown(r, "count")
+  }
+
+  deny contains "buckets do not use for_each" if {
+  	some r in buckets
+  	not uses_for_each(r)
+  }
+
+  uses_for_each(r) if "for_each" in object.keys(r.values)
+
+  uses_for_each(r) if lib.unknown(r, "for_each")
+
+  deny contains sprintf("no moved block from google_storage_bucket.buckets[%d] to the key \"%s\"", [i, name]) if {
+  	some i, name in ["raw", "curated", "published"]
+  	not moved_ok(i, name)
+  }
+
+  moved_ok(i, name) if {
+  	some m in input.moved
+  	m.from == sprintf("google_storage_bucket.buckets[%d]", [i])
+  	endswith(m.to, sprintf("[\"%s\"]", [name]))
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type = string
+    }
+
+    variable "bucket_names" {
+      type    = list(string)
+      default = ["raw", "curated", "published"]
+    }
+
+    provider "google" {
+      project = var.project_id
+      region  = "europe-west3"
+    }
+
+    resource "google_storage_bucket" "buckets" {
+      for_each                    = toset(var.bucket_names)
+      name                        = "${var.project_id}-${each.key}"
+      location                    = "EU"
+      uniform_bucket_level_access = true
+      public_access_prevention    = "enforced"
+    }
+
+    moved {
+      from = google_storage_bucket.buckets[0]
+      to   = google_storage_bucket.buckets["raw"]
+    }
+
+    moved {
+      from = google_storage_bucket.buckets[1]
+      to   = google_storage_bucket.buckets["curated"]
+    }
+
+    moved {
+      from = google_storage_bucket.buckets[2]
+      to   = google_storage_bucket.buckets["published"]
+    }

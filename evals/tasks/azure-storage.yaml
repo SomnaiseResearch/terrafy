@@ -1,0 +1,116 @@
+id: azure-storage
+cloud: azure
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for Azure (azurerm provider): a resource group named rg-reports in
+  westeurope, a StorageV2 storage account with Standard LRS replication that accepts HTTPS only, requires TLS 1.2
+  at minimum and does not allow public blob access, a private blob container named reports, and blob soft delete
+  with 7 days retention. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no resource group rg-reports in westeurope" if not rg_ok
+
+  rg_ok if {
+  	some g in lib.resources("azurerm_resource_group")
+  	lib.val(g, "name", "") == "rg-reports"
+  	e.norm(lib.val(g, "location", "")) == "westeurope"
+  }
+
+  accounts := lib.resources("azurerm_storage_account")
+
+  deny contains "no storage account" if count(accounts) == 0
+
+  deny contains "the account is not Standard LRS" if {
+  	some s in accounts
+  	not standard_lrs(s)
+  }
+
+  standard_lrs(s) if {
+  	lib.val(s, "account_tier", "") == "Standard"
+  	lib.val(s, "account_replication_type", "") == "LRS"
+  }
+
+  deny contains "the account kind is not StorageV2" if {
+  	some s in accounts
+  	lib.val(s, "account_kind", "StorageV2") != "StorageV2"
+  }
+
+  deny contains "HTTP is allowed" if {
+  	some s in accounts
+  	some k in ["https_traffic_only_enabled", "enable_https_traffic_only"]
+  	lib.known_false(s, k)
+  }
+
+  deny contains "TLS below 1.2 is allowed" if {
+  	some s in accounts
+  	lib.val(s, "min_tls_version", "TLS1_2") != "TLS1_2"
+  }
+
+  deny contains "public blob access is not turned off explicitly" if {
+  	some s in accounts
+  	lib.val(s, "allow_nested_items_to_be_public", true) != false
+  }
+
+  deny contains "blob soft delete is not 7 days" if not soft_delete
+
+  soft_delete if {
+  	some s in accounts
+  	bp := lib.first(s.values, "blob_properties")
+  	object.get(lib.first(bp, "delete_retention_policy"), "days", 0) == 7
+  }
+
+  deny contains "no private container named reports" if not container_ok
+
+  container_ok if {
+  	some c in lib.resources("azurerm_storage_container")
+  	lib.val(c, "name", "") == "reports"
+  	lib.val(c, "container_access_type", "private") == "private"
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        azurerm = {
+          source  = "hashicorp/azurerm"
+          version = "~> 4.0"
+        }
+      }
+    }
+
+    provider "azurerm" {
+      features {}
+    }
+
+    resource "azurerm_resource_group" "reports" {
+      name     = "rg-reports"
+      location = "westeurope"
+    }
+
+    resource "azurerm_storage_account" "reports" {
+      name                            = "streportsacme01"
+      resource_group_name             = azurerm_resource_group.reports.name
+      location                        = azurerm_resource_group.reports.location
+      account_kind                    = "StorageV2"
+      account_tier                    = "Standard"
+      account_replication_type        = "LRS"
+      https_traffic_only_enabled      = true
+      min_tls_version                 = "TLS1_2"
+      allow_nested_items_to_be_public = false
+
+      blob_properties {
+        delete_retention_policy {
+          days = 7
+        }
+      }
+    }
+
+    resource "azurerm_storage_container" "reports" {
+      name                  = "reports"
+      storage_account_id    = azurerm_storage_account.reports.id
+      container_access_type = "private"
+    }

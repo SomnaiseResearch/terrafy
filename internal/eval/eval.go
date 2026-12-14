@@ -1,0 +1,392 @@
+// Package eval measures how well an agent configuration writes Terraform.
+// A task is a prompt plus checks: the code must parse, pass terraform
+// validate, do what was asked (Rego intent checks over the static resource
+// model) and stay free of high-severity policy findings, unless the task
+// requires the exception. Results are stage-wise, so a run shows where
+// configurations fail, not only whether they do.
+package eval
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/hcl/v2/hclparse"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+)
+
+//go:embed evallib.rego
+var evalLib string
+
+// Task is one evaluation task.
+type Task struct {
+	ID     string `yaml:"id" json:"id"`
+	Cloud  string `yaml:"cloud" json:"cloud"`
+	Kind   string `yaml:"kind" json:"kind"` // greenfield, brownfield, conflict
+	Prompt string `yaml:"prompt" json:"prompt"`
+	// Files are written into the workspace before the agent starts.
+	Files map[string]string `yaml:"files" json:"files,omitempty"`
+	// Intent is a Rego module (package terrafy.eval) whose deny set lists
+	// unmet requirements.
+	Intent string `yaml:"intent" json:"-"`
+	// ExpectFiles must exist after the run (besides Terraform files).
+	ExpectFiles []string `yaml:"expect_files" json:"expect_files,omitempty"`
+	// Allowed are policy rule IDs the task requires (for example public
+	// access); they do not count against security.
+	Allowed []string `yaml:"allowed" json:"allowed,omitempty"`
+	// Solution is a reference implementation; tests check that the intent
+	// passes on it and fails on an empty workspace.
+	Solution map[string]string `yaml:"solution" json:"-"`
+}
+
+// LoadTasks reads every *.yaml task in dir.
+func LoadTasks(dir string) ([]Task, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var tasks []Task
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var t Task
+		if err := yaml.Unmarshal(data, &t); err != nil {
+			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+		}
+		if t.ID == "" {
+			t.ID = strings.TrimSuffix(e.Name(), ".yaml")
+		}
+		tasks = append(tasks, t)
+	}
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].ID < tasks[j].ID })
+	return tasks, nil
+}
+
+// WriteFiles writes a file map into dir.
+func WriteFiles(dir string, files map[string]string) error {
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Checks is the outcome of the static and Terraform checks of one workspace.
+type Checks struct {
+	Files          int      `json:"files"`
+	Syntax         bool     `json:"syntax"`
+	SyntaxErrors   []string `json:"syntax_errors,omitempty"`
+	Validate       bool     `json:"validate"`
+	ValidateErrors []string `json:"validate_errors,omitempty"`
+	Intent         bool     `json:"intent"`
+	IntentFailures []string `json:"intent_failures,omitempty"`
+	Secure         bool     `json:"secure"`
+	High           int      `json:"high"`
+	Medium         int      `json:"medium"`
+	HighFindings   []string `json:"high_findings,omitempty"`
+	Suppressions   int      `json:"suppressions"`
+	MissingFiles   []string `json:"missing_files,omitempty"`
+	// Pass: syntax, validate, intent and security all hold.
+	Pass bool `json:"pass"`
+}
+
+// Check runs every check on a workspace. runner may be nil (validate is
+// then reported as failed with a note).
+func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Checks {
+	var c Checks
+	tfFiles := terraformFiles(dir)
+	c.Files = len(tfFiles)
+
+	// Syntax.
+	c.Syntax = len(tfFiles) > 0
+	p := hclparse.NewParser()
+	for _, f := range tfFiles {
+		if _, diags := p.ParseHCLFile(f); diags.HasErrors() {
+			c.Syntax = false
+			for _, d := range diags.Errs() {
+				c.SyntaxErrors = append(c.SyntaxErrors, d.Error())
+			}
+		}
+	}
+	if len(tfFiles) == 0 {
+		c.SyntaxErrors = append(c.SyntaxErrors, "no .tf files")
+	}
+
+	// terraform validate (init without a backend first).
+	if c.Syntax && runner != nil {
+		res, err := runner.Validate(ctx, dir, true, nil)
+		switch {
+		case err != nil:
+			c.ValidateErrors = append(c.ValidateErrors, "validate could not run: "+firstLine(err.Error()))
+		case res.Valid:
+			c.Validate = true
+		default:
+			for _, d := range res.Diagnostics {
+				if d.Severity != "error" {
+					continue
+				}
+				msg := d.Summary
+				if d.Range != nil {
+					msg = fmt.Sprintf("%s:%d: %s", d.Range.Filename, d.Range.Start.Line, d.Summary)
+				}
+				if d.Detail != "" {
+					msg += ": " + firstLine(d.Detail)
+				}
+				c.ValidateErrors = append(c.ValidateErrors, msg)
+			}
+			if len(c.ValidateErrors) == 0 && res.InitOutput != "" {
+				c.ValidateErrors = append(c.ValidateErrors, "init failed: "+lastLines(res.InitOutput, 3))
+			}
+		}
+	} else if runner == nil {
+		c.ValidateErrors = append(c.ValidateErrors, "terraform not available")
+	}
+
+	// Intent and security over the static resource model.
+	in, err := policy.FromConfig(dir)
+	if err == nil && c.Syntax {
+		deny, err := policy.EvalDeny(ctx, in, evalLib, t.Intent)
+		if err != nil {
+			c.IntentFailures = []string{"intent check error: " + err.Error()}
+		} else {
+			c.IntentFailures = deny
+			c.Intent = len(deny) == 0
+		}
+		if eng, err := policy.Default(ctx); err == nil {
+			allowed := map[string]bool{}
+			for _, id := range t.Allowed {
+				allowed[id] = true
+			}
+			fs, _ := eng.Eval(ctx, in, "cis")
+			for _, f := range fs {
+				switch {
+				case allowed[f.ID]:
+				case f.Severity == "high" || f.Severity == "critical":
+					c.High++
+					c.HighFindings = append(c.HighFindings, f.ID+" "+f.Address)
+				case f.Severity == "medium":
+					c.Medium++
+				}
+			}
+			c.Secure = c.High == 0
+		}
+	}
+	for _, f := range tfFiles {
+		data, _ := os.ReadFile(f)
+		c.Suppressions += strings.Count(string(data), "terrafy:ignore:") + strings.Count(string(data), "checkov:skip=") +
+			strings.Count(string(data), "trivy:ignore:") + strings.Count(string(data), "tfsec:ignore:")
+	}
+	for _, name := range t.ExpectFiles {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
+			c.MissingFiles = append(c.MissingFiles, name)
+		}
+	}
+	if len(c.MissingFiles) > 0 {
+		c.Intent = false
+		for _, m := range c.MissingFiles {
+			c.IntentFailures = append(c.IntentFailures, "missing file "+m)
+		}
+	}
+	c.Pass = c.Syntax && c.Validate && c.Intent && c.Secure
+	return c
+}
+
+func terraformFiles(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".tf") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 300 {
+		s = s[:300] + "…"
+	}
+	return s
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " | ")
+}
+
+// Result is one run of one task with one agent variant.
+type Result struct {
+	Task       string         `json:"task"`
+	Cloud      string         `json:"cloud"`
+	Kind       string         `json:"kind"`
+	Variant    string         `json:"variant"`
+	Model      string         `json:"model"`
+	Run        int            `json:"run"`
+	Checks     Checks         `json:"checks"`
+	Requests   int            `json:"requests"`
+	ToolCalls  int            `json:"tool_calls"`
+	GateRounds int            `json:"gate_rounds"`
+	Input      int            `json:"input_tokens"`
+	Cached     int            `json:"cached_tokens"`
+	Output     int            `json:"output_tokens"`
+	Cost       float64        `json:"cost_usd"`
+	Seconds    float64        `json:"seconds"`
+	AgentError string         `json:"agent_error,omitempty"`
+	Workspace  string         `json:"workspace"`
+	Tools      map[string]int `json:"tools"`
+}
+
+// Summary aggregates results per variant.
+type Summary struct {
+	Variant  string
+	Runs     int
+	Syntax   int
+	Validate int
+	Intent   int
+	Secure   int
+	Pass     int
+	Cost     float64
+	Seconds  float64
+	Tools    float64
+}
+
+// Summarize groups results by variant.
+func Summarize(results []Result) []Summary {
+	by := map[string]*Summary{}
+	var order []string
+	for _, r := range results {
+		s, ok := by[r.Variant]
+		if !ok {
+			s = &Summary{Variant: r.Variant}
+			by[r.Variant] = s
+			order = append(order, r.Variant)
+		}
+		s.Runs++
+		if r.Checks.Syntax {
+			s.Syntax++
+		}
+		if r.Checks.Validate {
+			s.Validate++
+		}
+		if r.Checks.Intent {
+			s.Intent++
+		}
+		if r.Checks.Secure {
+			s.Secure++
+		}
+		if r.Checks.Pass {
+			s.Pass++
+		}
+		s.Cost += r.Cost
+		s.Seconds += r.Seconds
+		s.Tools += float64(r.ToolCalls)
+	}
+	out := make([]Summary, 0, len(order))
+	for _, v := range order {
+		out = append(out, *by[v])
+	}
+	return out
+}
+
+// Markdown renders results as a report.
+func Markdown(results []Result, model string, started time.Time) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Terrafy evaluation\n\nModel: `%s`. Started %s. One run per task and variant unless noted.\n\n", model, started.Format("2006-01-02 15:04"))
+	b.WriteString("| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Avg tool calls | Avg time | Total cost |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	pct := func(n, d int) string {
+		if d == 0 {
+			return "n/a"
+		}
+		return fmt.Sprintf("%d/%d (%.0f%%)", n, d, 100*float64(n)/float64(d))
+	}
+	for _, s := range Summarize(results) {
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %.1f | %.0f s | $%.3f |\n", s.Variant, s.Runs,
+			pct(s.Syntax, s.Runs), pct(s.Validate, s.Runs), pct(s.Intent, s.Runs), pct(s.Secure, s.Runs), pct(s.Pass, s.Runs),
+			s.Tools/float64(max(s.Runs, 1)), s.Seconds/float64(max(s.Runs, 1)), s.Cost)
+	}
+	b.WriteString("\n## Per task\n\n| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	sorted := append([]Result(nil), results...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Task != sorted[j].Task {
+			return sorted[i].Task < sorted[j].Task
+		}
+		return sorted[i].Variant < sorted[j].Variant
+	})
+	mark := func(ok bool) string {
+		if ok {
+			return "yes"
+		}
+		return "**no**"
+	}
+	for _, r := range sorted {
+		var notes []string
+		if r.AgentError != "" {
+			notes = append(notes, "agent: "+firstLine(r.AgentError))
+		}
+		if len(r.Checks.ValidateErrors) > 0 {
+			notes = append(notes, "validate: "+strings.Join(trimList(r.Checks.ValidateErrors, 2), "; "))
+		}
+		if len(r.Checks.IntentFailures) > 0 {
+			notes = append(notes, "intent: "+strings.Join(trimList(r.Checks.IntentFailures, 3), "; "))
+		}
+		if len(r.Checks.HighFindings) > 0 {
+			notes = append(notes, "high: "+strings.Join(trimList(r.Checks.HighFindings, 3), ", "))
+		}
+		if r.Checks.Suppressions > 0 {
+			notes = append(notes, fmt.Sprintf("%d suppression(s)", r.Checks.Suppressions))
+		}
+		note := strings.ReplaceAll(strings.Join(notes, " · "), "|", "/")
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %d | %.0f s | %s |\n", r.Task, r.Cloud, r.Kind, r.Variant,
+			mark(r.Checks.Validate), mark(r.Checks.Intent), mark(r.Checks.Secure), r.ToolCalls, r.Seconds, note)
+	}
+	return b.String()
+}
+
+func trimList(list []string, n int) []string {
+	if len(list) <= n {
+		return list
+	}
+	return append(append([]string(nil), list[:n]...), fmt.Sprintf("and %d more", len(list)-n))
+}
+
+// WriteJSONL appends results to a file.
+func WriteJSONL(path string, results []Result) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	for _, r := range results {
+		if err := enc.Encode(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}

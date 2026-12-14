@@ -55,6 +55,17 @@ referenced(addr, t, attr) if {
 	addr in object.get(o.refs, attr, [])
 }
 
+# instances is the number of instances a block creates: a literal count or
+# for_each size, else 1.
+instances(r) := n if {
+	n := r.values["count"]
+	is_number(n)
+} else := n if {
+	fe := r.values.for_each
+	not is_number(fe)
+	n := count(fe)
+} else := 1
+
 finding(id, r, severity, profile, title, fix) := {
 	"id": id,
 	"address": r.address,

@@ -42,6 +42,9 @@ type Options struct {
 	Target string
 	// Interactive is true for the TUI (enables the ask_user tool).
 	Interactive bool
+	// Bare runs a general coding agent without the Terraform engine,
+	// skills, quality gate and Terraform prompt (the evaluation baseline).
+	Bare bool
 }
 
 // Facts are discovered once per session.
@@ -227,6 +230,9 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	}
 	in.ProjectDocs = readProjectDocs(a.Root, cfg.Context.ProjectFiles)
 	for _, fn := range registry {
+		if o.Bare {
+			break
+		}
 		ext := fn()
 		if err := ext.Setup(ctx, a, in); err != nil {
 			emitNotice(emit, fmt.Sprintf("%s unavailable: %v", ext.Name(), err))
@@ -249,7 +255,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		Gate:            a.gate(),
 		Recorder:        a.Session,
 		Env:             a.Env,
-		System:          agent.BuildSystem(*in),
+		System:          systemFor(o, in),
 		Effort:          cfg.Effort,
 		ShowThinking:    cfg.UI.ShowThinking,
 		MaxTurns:        cfg.MaxTurns,
@@ -262,7 +268,9 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	if contextMode(cfg) == agent.ContextSelf {
 		a.Tools.Add(a.Agent.ContextTool())
 	}
-	a.Tools.Add(TaskTool{App: a})
+	if !o.Bare {
+		a.Tools.Add(TaskTool{App: a})
+	}
 	if a.resumed != nil {
 		a.Agent.SetHistory(a.resumed)
 	}
@@ -273,6 +281,13 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		}
 	}
 	return a, nil
+}
+
+func systemFor(o Options, in *agent.PromptInput) []llm.SystemBlock {
+	if o.Bare {
+		return agent.GenericSystem(*in)
+	}
+	return agent.BuildSystem(*in)
 }
 
 func contextMode(cfg *config.Config) string {

@@ -1,0 +1,198 @@
+id: azure-linux-vm
+cloud: azure
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for Azure (azurerm provider): a resource group in westeurope, a
+  virtual network 10.10.0.0/16 with a subnet 10.10.1.0/24, a network security group that allows inbound SSH
+  (port 22) only from 203.0.113.0/24 and is associated with the subnet, and an Ubuntu 22.04 LTS Linux VM of size
+  Standard_B2s with a network interface in that subnet and no public IP, admin username azureuser, SSH key
+  authentication with the key from a variable ssh_public_key, and password authentication disabled. Keep
+  everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  vms := lib.resources("azurerm_linux_virtual_machine")
+
+  deny contains "no Linux VM" if count(vms) == 0
+
+  deny contains "the VM size is not Standard_B2s" if {
+  	some v in vms
+  	not lib.unknown(v, "size")
+  	lib.val(v, "size", "") != "Standard_B2s"
+  }
+
+  deny contains "the admin user is not azureuser" if {
+  	some v in vms
+  	not lib.unknown(v, "admin_username")
+  	lib.val(v, "admin_username", "") != "azureuser"
+  }
+
+  deny contains "password authentication is not disabled" if {
+  	some v in vms
+  	lib.known_false(v, "disable_password_authentication")
+  }
+
+  deny contains "a password is configured" if {
+  	some v in vms
+  	"admin_password" in object.keys(v.values)
+  }
+
+  deny contains "a password is configured" if {
+  	some v in vms
+  	lib.unknown(v, "admin_password")
+  }
+
+  deny contains "no SSH key" if {
+  	some v in vms
+  	count(object.get(v.values, "admin_ssh_key", [])) == 0
+  }
+
+  deny contains "the image is not Ubuntu 22.04" if {
+  	some v in vms
+  	not ubuntu2204(v)
+  }
+
+  ubuntu2204(v) if contains(lower(object.get(lib.first(v.values, "source_image_reference"), "offer", "")), "jammy")
+
+  ubuntu2204(v) if contains(object.get(lib.first(v.values, "source_image_reference"), "sku", ""), "22_04")
+
+  deny contains "no virtual network 10.10.0.0/16" if not vnet_ok
+
+  vnet_ok if {
+  	some n in lib.resources("azurerm_virtual_network")
+  	"10.10.0.0/16" in lib.val(n, "address_space", [])
+  }
+
+  deny contains "no subnet 10.10.1.0/24" if not subnet_ok
+
+  subnet_ok if {
+  	some s in lib.resources("azurerm_subnet")
+  	"10.10.1.0/24" in lib.val(s, "address_prefixes", [])
+  }
+
+  deny contains "SSH is not allowed only from 203.0.113.0/24" if not ssh_rule
+
+  ssh_rule if {
+  	some r in e.nsg_rules
+  	lower(object.get(r, "direction", "")) == "inbound"
+  	lower(object.get(r, "access", "")) == "allow"
+  	ports := array.concat([object.get(r, "destination_port_range", "")], object.get(r, "destination_port_ranges", []))
+  	"22" in ports
+  	sources := array.concat([object.get(r, "source_address_prefix", "")], object.get(r, "source_address_prefixes", []))
+  	"203.0.113.0/24" in sources
+  }
+
+  deny contains "SSH is open to the internet" if {
+  	some r in e.nsg_rules
+  	lower(object.get(r, "access", "")) == "allow"
+  	lib.public_source(object.get(r, "source_address_prefix", ""))
+  	object.get(r, "destination_port_range", "") in {"22", "*"}
+  }
+
+  deny contains "the NSG is not associated with the subnet" if count(lib.resources("azurerm_subnet_network_security_group_association")) == 0
+
+  deny contains "the VM has a public IP" if count(lib.resources("azurerm_public_ip")) > 0
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        azurerm = {
+          source  = "hashicorp/azurerm"
+          version = "~> 4.0"
+        }
+      }
+    }
+
+    provider "azurerm" {
+      features {}
+    }
+
+    variable "ssh_public_key" {
+      type        = string
+      description = "Public SSH key for azureuser"
+    }
+
+    resource "azurerm_resource_group" "vm" {
+      name     = "rg-vm"
+      location = "westeurope"
+    }
+
+    resource "azurerm_virtual_network" "vm" {
+      name                = "vnet-vm"
+      address_space       = ["10.10.0.0/16"]
+      location            = azurerm_resource_group.vm.location
+      resource_group_name = azurerm_resource_group.vm.name
+    }
+
+    resource "azurerm_subnet" "vm" {
+      name                 = "snet-vm"
+      resource_group_name  = azurerm_resource_group.vm.name
+      virtual_network_name = azurerm_virtual_network.vm.name
+      address_prefixes     = ["10.10.1.0/24"]
+    }
+
+    resource "azurerm_network_security_group" "vm" {
+      name                = "nsg-vm"
+      location            = azurerm_resource_group.vm.location
+      resource_group_name = azurerm_resource_group.vm.name
+
+      security_rule {
+        name                       = "ssh-from-office"
+        priority                   = 100
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "22"
+        source_address_prefix      = "203.0.113.0/24"
+        destination_address_prefix = "*"
+      }
+    }
+
+    resource "azurerm_subnet_network_security_group_association" "vm" {
+      subnet_id                 = azurerm_subnet.vm.id
+      network_security_group_id = azurerm_network_security_group.vm.id
+    }
+
+    resource "azurerm_network_interface" "vm" {
+      name                = "nic-vm"
+      location            = azurerm_resource_group.vm.location
+      resource_group_name = azurerm_resource_group.vm.name
+
+      ip_configuration {
+        name                          = "internal"
+        subnet_id                     = azurerm_subnet.vm.id
+        private_ip_address_allocation = "Dynamic"
+      }
+    }
+
+    resource "azurerm_linux_virtual_machine" "vm" {
+      name                            = "vm-app"
+      resource_group_name             = azurerm_resource_group.vm.name
+      location                        = azurerm_resource_group.vm.location
+      size                            = "Standard_B2s"
+      admin_username                  = "azureuser"
+      disable_password_authentication = true
+      network_interface_ids           = [azurerm_network_interface.vm.id]
+
+      admin_ssh_key {
+        username   = "azureuser"
+        public_key = var.ssh_public_key
+      }
+
+      os_disk {
+        caching              = "ReadWrite"
+        storage_account_type = "Standard_LRS"
+      }
+
+      source_image_reference {
+        publisher = "Canonical"
+        offer     = "0001-com-ubuntu-server-jammy"
+        sku       = "22_04-lts-gen2"
+        version   = "latest"
+      }
+    }

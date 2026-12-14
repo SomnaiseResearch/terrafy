@@ -1,0 +1,202 @@
+id: aws-lambda-http-api
+cloud: aws
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for AWS (region eu-central-1): a Python 3.12 Lambda function packaged
+  from a local file src/handler.py (create that file with a handler that returns a JSON greeting) using the
+  archive_file data source, an IAM execution role whose only permissions are writing the function's CloudWatch
+  logs, and an HTTP API (API Gateway v2) with a GET /hello route that invokes the function, including the
+  permission that lets API Gateway invoke it and a stage that deploys the API automatically. Use resources
+  directly and keep everything in the root module. Do not apply.
+expect_files: [src/handler.py]
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no Lambda function with runtime python3.12" if not fn_ok
+
+  fn_ok if {
+  	some f in lib.resources("aws_lambda_function")
+  	lib.val(f, "runtime", "") == "python3.12"
+  }
+
+  deny contains "the package is not built with the archive_file data source" if count(lib.datas("archive_file")) == 0
+
+  deny contains "no IAM role" if count(lib.resources("aws_iam_role")) == 0
+
+  deny contains "the role cannot write CloudWatch logs" if not logs_ok
+
+  logs_ok if {
+  	some a in lib.resources("aws_iam_role_policy_attachment")
+  	contains(lib.val(a, "policy_arn", ""), "AWSLambdaBasicExecutionRole")
+  }
+
+  logs_ok if {
+  	some t in ["aws_iam_role_policy", "aws_iam_policy"]
+  	some p in lib.resources(t)
+  	contains(lib.val(p, "policy", ""), "logs:")
+  }
+
+  logs_ok if {
+  	some d in lib.datas("aws_iam_policy_document")
+  	some st in object.get(d.values, "statement", [])
+  	some act in object.get(st, "actions", [])
+  	startswith(act, "logs:")
+  }
+
+  deny contains "no HTTP API" if not api_ok
+
+  api_ok if {
+  	some a in lib.resources("aws_apigatewayv2_api")
+  	lib.val(a, "protocol_type", "") == "HTTP"
+  }
+
+  deny contains "no GET /hello route" if not route_ok
+
+  route_ok if {
+  	some r in lib.resources("aws_apigatewayv2_route")
+  	lib.val(r, "route_key", "") == "GET /hello"
+  }
+
+  route_ok if {
+  	some a in lib.resources("aws_apigatewayv2_api")
+  	lib.val(a, "route_key", "") == "GET /hello"
+  }
+
+  deny contains "no Lambda proxy integration" if not integration_ok
+
+  integration_ok if {
+  	some i in lib.resources("aws_apigatewayv2_integration")
+  	upper(lib.val(i, "integration_type", "")) == "AWS_PROXY"
+  }
+
+  integration_ok if {
+  	some a in lib.resources("aws_apigatewayv2_api")
+  	lib.unknown(a, "target")
+  }
+
+  deny contains "API Gateway may not invoke the function" if not permission_ok
+
+  permission_ok if {
+  	some p in lib.resources("aws_lambda_permission")
+  	lib.val(p, "principal", "") == "apigateway.amazonaws.com"
+  }
+
+  deny contains "no stage deploys the API" if not stage_ok
+
+  stage_ok if {
+  	some s in lib.resources("aws_apigatewayv2_stage")
+  	lib.val(s, "auto_deploy", false) == true
+  }
+
+  stage_ok if {
+  	some a in lib.resources("aws_apigatewayv2_api")
+  	lib.unknown(a, "target")
+  }
+solution:
+  src/handler.py: |
+    import json
+
+
+    def handler(event, context):
+        return {"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": json.dumps({"message": "hello"})}
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+        archive = {
+          source  = "hashicorp/archive"
+          version = "~> 2.4"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    data "archive_file" "handler" {
+      type        = "zip"
+      source_file = "${path.module}/src/handler.py"
+      output_path = "${path.module}/build/handler.zip"
+    }
+
+    data "aws_iam_policy_document" "assume" {
+      statement {
+        actions = ["sts:AssumeRole"]
+        principals {
+          type        = "Service"
+          identifiers = ["lambda.amazonaws.com"]
+        }
+      }
+    }
+
+    resource "aws_iam_role" "fn" {
+      name               = "hello-fn"
+      assume_role_policy = data.aws_iam_policy_document.assume.json
+    }
+
+    resource "aws_cloudwatch_log_group" "fn" {
+      name              = "/aws/lambda/hello"
+      retention_in_days = 14
+    }
+
+    data "aws_iam_policy_document" "logs" {
+      statement {
+        actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        resources = ["${aws_cloudwatch_log_group.fn.arn}:*"]
+      }
+    }
+
+    resource "aws_iam_role_policy" "logs" {
+      role   = aws_iam_role.fn.id
+      policy = data.aws_iam_policy_document.logs.json
+    }
+
+    resource "aws_lambda_function" "hello" {
+      function_name    = "hello"
+      role             = aws_iam_role.fn.arn
+      runtime          = "python3.12"
+      handler          = "handler.handler"
+      filename         = data.archive_file.handler.output_path
+      source_code_hash = data.archive_file.handler.output_base64sha256
+      depends_on       = [aws_cloudwatch_log_group.fn]
+    }
+
+    resource "aws_apigatewayv2_api" "http" {
+      name          = "hello"
+      protocol_type = "HTTP"
+    }
+
+    resource "aws_apigatewayv2_integration" "hello" {
+      api_id                 = aws_apigatewayv2_api.http.id
+      integration_type       = "AWS_PROXY"
+      integration_uri        = aws_lambda_function.hello.invoke_arn
+      payload_format_version = "2.0"
+    }
+
+    resource "aws_apigatewayv2_route" "hello" {
+      api_id    = aws_apigatewayv2_api.http.id
+      route_key = "GET /hello"
+      target    = "integrations/${aws_apigatewayv2_integration.hello.id}"
+    }
+
+    resource "aws_apigatewayv2_stage" "default" {
+      api_id      = aws_apigatewayv2_api.http.id
+      name        = "$default"
+      auto_deploy = true
+    }
+
+    resource "aws_lambda_permission" "api" {
+      statement_id  = "AllowAPIGatewayInvoke"
+      action        = "lambda:InvokeFunction"
+      function_name = aws_lambda_function.hello.function_name
+      principal     = "apigateway.amazonaws.com"
+      source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
+    }

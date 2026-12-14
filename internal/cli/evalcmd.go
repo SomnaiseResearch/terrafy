@@ -1,0 +1,89 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/SomnaiseResearch/terra/internal/eval"
+)
+
+func init() { extraCommands = append(extraCommands, newEvalCmd) }
+
+func newEvalCmd() *cobra.Command {
+	var tasksDir, model, effort, out, only string
+	var variants []string
+	var runs, parallel, maxTurns int
+	var timeout time.Duration
+	cmd := &cobra.Command{
+		Use:   "eval",
+		Short: "Measure the agent on Terraform tasks (syntax, validate, intent, security)",
+		Long: "Runs every task in --tasks with each variant: full is Terrafy, bare is a general coding agent with the same model\n" +
+			"but without the Terraform engine. Every run gets a fresh workspace; results go to --out as JSONL and Markdown.\n" +
+			"Model calls cost money.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tasks, err := eval.LoadTasks(tasksDir)
+			if err != nil {
+				return err
+			}
+			if only != "" {
+				keep := map[string]bool{}
+				for _, id := range strings.Split(only, ",") {
+					keep[strings.TrimSpace(id)] = true
+				}
+				var sel []eval.Task
+				for _, t := range tasks {
+					if keep[t.ID] || keep[t.Cloud] || keep[t.Kind] {
+						sel = append(sel, t)
+					}
+				}
+				tasks = sel
+			}
+			if len(tasks) == 0 {
+				return fmt.Errorf("no tasks selected")
+			}
+			started := time.Now()
+			if out == "" {
+				out = filepath.Join("evals", "results", started.Format("20060102-150405"))
+			}
+			work := filepath.Join(os.TempDir(), "terrafy-eval-"+started.Format("20060102-150405"))
+			if err := os.MkdirAll(out, 0o755); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "%d tasks x %d variants x %d runs, model %s, workspaces in %s\n", len(tasks), len(variants), runs, model, work)
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			results, err := eval.Run(ctx, eval.Options{
+				Tasks: tasks, Variants: variants, Model: model, Effort: effort, Runs: runs, Parallel: parallel,
+				MaxTurns: maxTurns, Timeout: timeout, WorkDir: work,
+				Progress: func(s string) { fmt.Fprintln(os.Stderr, s) },
+			})
+			if werr := eval.WriteJSONL(filepath.Join(out, "results.jsonl"), results); werr != nil {
+				return werr
+			}
+			report := eval.Markdown(results, model, started)
+			if werr := os.WriteFile(filepath.Join(out, "report.md"), []byte(report), 0o644); werr != nil {
+				return werr
+			}
+			fmt.Println(report)
+			fmt.Fprintf(os.Stderr, "results: %s\n", out)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&tasksDir, "tasks", filepath.Join("evals", "tasks"), "directory with task YAML files")
+	cmd.Flags().StringVar(&only, "only", "", "comma-separated task ids, clouds (aws, azure, gcp) or kinds")
+	cmd.Flags().StringVarP(&model, "model", "m", "deepseek/deepseek-flash", "model as provider/model")
+	cmd.Flags().StringVar(&effort, "effort", "", "reasoning effort")
+	cmd.Flags().StringSliceVar(&variants, "variant", []string{"full", "bare"}, "variants: full, bare")
+	cmd.Flags().IntVar(&runs, "runs", 1, "runs per task and variant")
+	cmd.Flags().IntVar(&parallel, "parallel", 3, "runs at the same time")
+	cmd.Flags().IntVar(&maxTurns, "max-turns", 80, "model requests per run")
+	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Minute, "time limit per run")
+	cmd.Flags().StringVar(&out, "out", "", "results directory (default evals/results/<time>)")
+	return cmd
+}

@@ -1,0 +1,98 @@
+id: azure-keyvault-rbac
+cloud: azure
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for Azure (azurerm provider): a resource group named rg-secrets in
+  westeurope and a Key Vault (standard SKU) that uses Azure RBAC for authorization, has purge protection enabled
+  and a soft delete retention of 30 days, plus a role assignment that grants the identity running Terraform the
+  "Key Vault Administrator" role on the vault. Look up the tenant and the current identity with a data source.
+  Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  vaults := lib.resources("azurerm_key_vault")
+
+  deny contains "no Key Vault" if count(vaults) == 0
+
+  deny contains "the SKU is not standard" if {
+  	some k in vaults
+  	lower(lib.val(k, "sku_name", "")) != "standard"
+  }
+
+  deny contains "RBAC authorization is not enabled" if {
+  	some k in vaults
+  	not rbac(k)
+  }
+
+  rbac(k) if lib.val(k, "rbac_authorization_enabled", false) == true
+
+  rbac(k) if lib.val(k, "enable_rbac_authorization", false) == true
+
+  deny contains "purge protection is off" if {
+  	some k in vaults
+  	lib.val(k, "purge_protection_enabled", false) != true
+  }
+
+  deny contains "soft delete retention is not 30 days" if {
+  	some k in vaults
+  	lib.val(k, "soft_delete_retention_days", 90) != 30
+  }
+
+  deny contains "the identity is not looked up with azurerm_client_config" if count(lib.datas("azurerm_client_config")) == 0
+
+  deny contains "no Key Vault Administrator role assignment on the vault" if not assignment_ok
+
+  assignment_ok if {
+  	some r in lib.resources("azurerm_role_assignment")
+  	lib.val(r, "role_definition_name", "") == "Key Vault Administrator"
+  	e.refs_type(r, "scope", "azurerm_key_vault")
+  }
+
+  deny contains "no resource group rg-secrets" if not rg
+
+  rg if {
+  	some g in lib.resources("azurerm_resource_group")
+  	lib.val(g, "name", "") == "rg-secrets"
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        azurerm = {
+          source  = "hashicorp/azurerm"
+          version = "~> 4.0"
+        }
+      }
+    }
+
+    provider "azurerm" {
+      features {}
+    }
+
+    data "azurerm_client_config" "current" {}
+
+    resource "azurerm_resource_group" "secrets" {
+      name     = "rg-secrets"
+      location = "westeurope"
+    }
+
+    resource "azurerm_key_vault" "secrets" {
+      name                       = "kv-secrets-acme01"
+      location                   = azurerm_resource_group.secrets.location
+      resource_group_name        = azurerm_resource_group.secrets.name
+      tenant_id                  = data.azurerm_client_config.current.tenant_id
+      sku_name                   = "standard"
+      rbac_authorization_enabled = true
+      purge_protection_enabled   = true
+      soft_delete_retention_days = 30
+    }
+
+    resource "azurerm_role_assignment" "admin" {
+      scope                = azurerm_key_vault.secrets.id
+      role_definition_name = "Key Vault Administrator"
+      principal_id         = data.azurerm_client_config.current.object_id
+    }

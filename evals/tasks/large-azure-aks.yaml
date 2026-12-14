@@ -1,0 +1,208 @@
+id: large-azure-aks
+cloud: azure
+kind: large
+prompt: |
+  In this empty directory, write production-quality Terraform for Azure (azurerm provider) for a small
+  Kubernetes platform in westeurope. Split it into sensible files in the root module:
+  - a resource group and a virtual network 10.50.0.0/16 with a subnet 10.50.0.0/22 for the cluster nodes;
+  - a Log Analytics workspace with 30 days retention;
+  - an AKS cluster with a system-assigned managed identity, Azure CNI in overlay mode, a default node pool of
+    Standard_D4s_v5 nodes in that subnet with autoscaling between 2 and 5 nodes, Azure RBAC for Kubernetes
+    authorization with local accounts disabled, and Container Insights (OMS agent) sending to the workspace;
+  - an Azure Container Registry (Standard SKU, admin user disabled) and a role assignment that lets the
+    cluster's kubelet identity pull images (AcrPull);
+  - outputs for the cluster name and the registry login server.
+  Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no virtual network 10.50.0.0/16" if not vnet_ok
+
+  vnet_ok if {
+  	some n in lib.resources("azurerm_virtual_network")
+  	"10.50.0.0/16" in lib.val(n, "address_space", [])
+  }
+
+  deny contains "no node subnet 10.50.0.0/22" if not subnet_ok
+
+  subnet_ok if {
+  	some s in lib.resources("azurerm_subnet")
+  	"10.50.0.0/22" in lib.val(s, "address_prefixes", [])
+  }
+
+  deny contains "no Log Analytics workspace with 30 days retention" if not law_ok
+
+  law_ok if {
+  	some w in lib.resources("azurerm_log_analytics_workspace")
+  	lib.val(w, "retention_in_days", 0) == 30
+  }
+
+  clusters := lib.resources("azurerm_kubernetes_cluster")
+
+  deny contains "no AKS cluster" if count(clusters) == 0
+
+  deny contains "the cluster has no system-assigned identity" if {
+  	some c in clusters
+  	object.get(lib.first(c.values, "identity"), "type", "") != "SystemAssigned"
+  }
+
+  deny contains "the cluster does not use Azure CNI overlay" if {
+  	some c in clusters
+  	np := lib.first(c.values, "network_profile")
+  	not overlay(np)
+  }
+
+  overlay(np) if {
+  	object.get(np, "network_plugin", "") == "azure"
+  	object.get(np, "network_plugin_mode", "") == "overlay"
+  }
+
+  deny contains "the default node pool is not Standard_D4s_v5 autoscaling 2 to 5 in the subnet" if {
+  	some c in clusters
+  	not pool_ok(lib.first(c.values, "default_node_pool"), c)
+  }
+
+  pool_ok(p, c) if {
+  	object.get(p, "vm_size", "") == "Standard_D4s_v5"
+  	autoscaling(p)
+  	object.get(p, "min_count", 0) == 2
+  	object.get(p, "max_count", 0) == 5
+  	e.refs_type(c, "default_node_pool.vnet_subnet_id", "azurerm_subnet")
+  }
+
+  autoscaling(p) if object.get(p, "auto_scaling_enabled", false) == true
+
+  autoscaling(p) if object.get(p, "enable_auto_scaling", false) == true
+
+  deny contains "Azure RBAC for Kubernetes is not enabled" if {
+  	some c in clusters
+  	object.get(lib.first(c.values, "azure_active_directory_role_based_access_control"), "azure_rbac_enabled", false) != true
+  }
+
+  deny contains "local accounts are not disabled" if {
+  	some c in clusters
+  	lib.val(c, "local_account_disabled", false) != true
+  }
+
+  deny contains "Container Insights does not send to the workspace" if {
+  	some c in clusters
+  	not e.refs_type(c, "oms_agent.log_analytics_workspace_id", "azurerm_log_analytics_workspace")
+  }
+
+  deny contains "no Standard container registry with the admin user disabled" if not acr_ok
+
+  acr_ok if {
+  	some r in lib.resources("azurerm_container_registry")
+  	lib.val(r, "sku", "") == "Standard"
+  	lib.val(r, "admin_enabled", false) == false
+  }
+
+  deny contains "the kubelet identity cannot pull from the registry" if not acrpull
+
+  acrpull if {
+  	some r in lib.resources("azurerm_role_assignment")
+  	lib.val(r, "role_definition_name", "") == "AcrPull"
+  	e.refs_type(r, "scope", "azurerm_container_registry")
+  	e.refs_type(r, "principal_id", "azurerm_kubernetes_cluster")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        azurerm = {
+          source  = "hashicorp/azurerm"
+          version = "~> 4.0"
+        }
+      }
+    }
+
+    provider "azurerm" {
+      features {}
+    }
+
+    resource "azurerm_resource_group" "platform" {
+      name     = "rg-platform"
+      location = "westeurope"
+    }
+
+    resource "azurerm_virtual_network" "platform" {
+      name                = "vnet-platform"
+      address_space       = ["10.50.0.0/16"]
+      location            = azurerm_resource_group.platform.location
+      resource_group_name = azurerm_resource_group.platform.name
+    }
+
+    resource "azurerm_subnet" "nodes" {
+      name                 = "snet-nodes"
+      resource_group_name  = azurerm_resource_group.platform.name
+      virtual_network_name = azurerm_virtual_network.platform.name
+      address_prefixes     = ["10.50.0.0/22"]
+    }
+
+    resource "azurerm_log_analytics_workspace" "platform" {
+      name                = "log-platform"
+      location            = azurerm_resource_group.platform.location
+      resource_group_name = azurerm_resource_group.platform.name
+      sku                 = "PerGB2018"
+      retention_in_days   = 30
+    }
+
+    resource "azurerm_kubernetes_cluster" "platform" {
+      name                   = "aks-platform"
+      location               = azurerm_resource_group.platform.location
+      resource_group_name    = azurerm_resource_group.platform.name
+      dns_prefix             = "aks-platform"
+      local_account_disabled = true
+
+      default_node_pool {
+        name                 = "system"
+        vm_size              = "Standard_D4s_v5"
+        vnet_subnet_id       = azurerm_subnet.nodes.id
+        auto_scaling_enabled = true
+        min_count            = 2
+        max_count            = 5
+      }
+
+      identity {
+        type = "SystemAssigned"
+      }
+
+      network_profile {
+        network_plugin      = "azure"
+        network_plugin_mode = "overlay"
+      }
+
+      azure_active_directory_role_based_access_control {
+        azure_rbac_enabled = true
+      }
+
+      oms_agent {
+        log_analytics_workspace_id = azurerm_log_analytics_workspace.platform.id
+      }
+    }
+
+    resource "azurerm_container_registry" "platform" {
+      name                = "acrplatformacme01"
+      resource_group_name = azurerm_resource_group.platform.name
+      location            = azurerm_resource_group.platform.location
+      sku                 = "Standard"
+      admin_enabled       = false
+    }
+
+    resource "azurerm_role_assignment" "acr_pull" {
+      scope                = azurerm_container_registry.platform.id
+      role_definition_name = "AcrPull"
+      principal_id         = azurerm_kubernetes_cluster.platform.kubelet_identity[0].object_id
+    }
+
+    output "cluster_name" {
+      value = azurerm_kubernetes_cluster.platform.name
+    }
+
+    output "registry_login_server" {
+      value = azurerm_container_registry.platform.login_server
+    }

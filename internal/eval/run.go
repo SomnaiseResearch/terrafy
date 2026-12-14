@@ -1,0 +1,198 @@
+package eval
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/app"
+	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+)
+
+// Options configures an evaluation run.
+type Options struct {
+	Tasks    []Task
+	Variants []string // full (Terrafy) and bare (general coding agent)
+	Model    string
+	Effort   string
+	Runs     int
+	Parallel int
+	MaxTurns int
+	Timeout  time.Duration
+	// WorkDir holds one workspace per run.
+	WorkDir string
+	// Progress receives one line per finished run.
+	Progress func(string)
+}
+
+// Run executes every task with every variant and checks the results.
+func Run(ctx context.Context, o Options) ([]Result, error) {
+	if o.Runs < 1 {
+		o.Runs = 1
+	}
+	if o.Parallel < 1 {
+		o.Parallel = 1
+	}
+	if o.MaxTurns == 0 {
+		o.MaxTurns = 80
+	}
+	if o.Timeout == 0 {
+		o.Timeout = 20 * time.Minute
+	}
+	cfg := config.Defaults()
+	bin, _ := terraform.Detect(ctx, cfg.Terraform.Binary)
+	home := os.Getenv("TERRAFY_HOME")
+	if home == "" {
+		h, _ := os.UserHomeDir()
+		home = filepath.Join(h, ".terrafy")
+	}
+	var runner *terraform.Runner
+	if bin != nil {
+		runner = &terraform.Runner{Bin: bin, PluginCacheDir: filepath.Join(home, "cache", "plugins"), Timeout: 10 * time.Minute}
+	}
+
+	type job struct {
+		task    Task
+		variant string
+		run     int
+	}
+	var jobs []job
+	for run := 1; run <= o.Runs; run++ {
+		for _, t := range o.Tasks {
+			for _, v := range o.Variants {
+				jobs = append(jobs, job{t, v, run})
+			}
+		}
+	}
+	results := make([]Result, len(jobs))
+	sem := make(chan struct{}, o.Parallel)
+	var wg sync.WaitGroup
+	for i, j := range jobs {
+		wg.Add(1)
+		go func(i int, j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
+			results[i] = runOne(ctx, o, j.task, j.variant, j.run, runner)
+			if o.Progress != nil {
+				r := results[i]
+				o.Progress(fmt.Sprintf("%-26s %-5s run %d  validate=%-5v intent=%-5v secure=%-5v  %3d tools  %4.0fs  $%.4f%s",
+					r.Task, r.Variant, r.Run, r.Checks.Validate, r.Checks.Intent, r.Checks.Secure, r.ToolCalls, r.Seconds, r.Cost, errNote(r)))
+			}
+		}(i, j)
+	}
+	wg.Wait()
+	return results, ctx.Err()
+}
+
+func errNote(r Result) string {
+	if r.AgentError != "" {
+		return "  (" + firstLine(r.AgentError) + ")"
+	}
+	return ""
+}
+
+func runOne(ctx context.Context, o Options, t Task, variant string, run int, runner *terraform.Runner) Result {
+	res := Result{Task: t.ID, Cloud: t.Cloud, Kind: t.Kind, Variant: variant, Model: o.Model, Run: run, Tools: map[string]int{}}
+	ws := filepath.Join(o.WorkDir, fmt.Sprintf("%s-%s-%d", t.ID, variant, run))
+	res.Workspace = ws
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		res.AgentError = err.Error()
+		return res
+	}
+	// A project marker keeps the workspace its own project root.
+	_ = os.MkdirAll(filepath.Join(ws, ".terrafy"), 0o755)
+	if err := WriteFiles(ws, t.Files); err != nil {
+		res.AgentError = err.Error()
+		return res
+	}
+
+	var mu sync.Mutex
+	emit := func(ev agent.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch ev.Kind {
+		case agent.EvToolStart:
+			res.ToolCalls++
+			res.Tools[ev.ToolName]++
+		case agent.EvNotice:
+			if strings.HasPrefix(ev.Text, "Quality gate") && strings.Contains(ev.Text, "found") {
+				res.GateRounds++
+			}
+		}
+	}
+	start := time.Now()
+	a, err := app.New(ctx, app.Options{
+		Cwd:      ws,
+		Model:    o.Model,
+		Effort:   o.Effort,
+		Mode:     "auto",
+		Target:   "none",
+		Trust:    true,
+		MaxTurns: o.MaxTurns,
+		Bare:     variant == "bare",
+	}, emit)
+	if err != nil {
+		res.AgentError = err.Error()
+		return res
+	}
+	runCtx, cancel := context.WithTimeout(ctx, o.Timeout)
+	err = a.Agent.Run(runCtx, t.Prompt)
+	cancel()
+	if err != nil {
+		res.AgentError = err.Error()
+	}
+	usage, cost, _ := a.Agent.Usage()
+	requests := a.Agent.Requests()
+	a.Close()
+	res.Seconds = time.Since(start).Seconds()
+	res.Input = usage.InputTokens
+	res.Cached = usage.CacheReadTokens
+	res.Output = usage.OutputTokens
+	res.Cost = cost
+	res.Requests = requests
+
+	// Check a copy, so the agent's .terraform directory and lock file do
+	// not hide problems a fresh init would show.
+	checkDir := ws + "-check"
+	_ = os.RemoveAll(checkDir)
+	if err := copyTerraform(ws, checkDir); err == nil {
+		res.Checks = Check(ctx, t, checkDir, runner)
+	} else {
+		res.Checks = Check(ctx, t, ws, runner)
+	}
+	return res
+}
+
+// copyTerraform copies the workspace without .terraform and state.
+func copyTerraform(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, path)
+		if d.IsDir() {
+			if d.Name() == ".terraform" || d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		if strings.Contains(d.Name(), ".tfstate") || strings.HasSuffix(d.Name(), ".tfplan") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+}

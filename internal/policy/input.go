@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/tryfunc"
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	tfjson "github.com/hashicorp/terraform-json"
@@ -44,6 +45,22 @@ type Resource struct {
 type Input struct {
 	Source    string     `json:"source"` // config or plan
 	Resources []Resource `json:"resources"`
+	// Moved lists moved blocks (configuration only).
+	Moved []Move `json:"moved"`
+	// Modules lists module calls with their source (configuration only).
+	Modules []ModuleCall `json:"modules"`
+}
+
+// Move is one moved block.
+type Move struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// ModuleCall is one module block.
+type ModuleCall struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
 }
 
 var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+)`)
@@ -105,6 +122,20 @@ func FromConfig(dir string) (*Input, error) {
 	in := &Input{Source: "config"}
 	for _, f := range files {
 		for _, b := range f.body.Blocks {
+			switch {
+			case b.Type == "moved":
+				in.Moved = append(in.Moved, Move{From: traversalText(b.Body.Attributes["from"]), To: traversalText(b.Body.Attributes["to"])})
+				continue
+			case b.Type == "module" && len(b.Labels) == 1:
+				src := ""
+				if a, ok := b.Body.Attributes["source"]; ok {
+					if v, d := a.Expr.Value(nil); !d.HasErrors() && v.Type() == cty.String && v.IsKnown() && !v.IsNull() {
+						src = v.AsString()
+					}
+				}
+				in.Modules = append(in.Modules, ModuleCall{Name: b.Labels[0], Source: src})
+				continue
+			}
 			if (b.Type != "resource" && b.Type != "data") || len(b.Labels) != 2 {
 				continue
 			}
@@ -133,6 +164,34 @@ func FromConfig(dir string) (*Input, error) {
 	}
 	sort.Slice(in.Resources, func(i, j int) bool { return in.Resources[i].Address < in.Resources[j].Address })
 	return in, nil
+}
+
+// traversalText renders a moved block address such as aws_s3_bucket.b or
+// module.x.aws_s3_bucket.b.
+func traversalText(a *hclsyntax.Attribute) string {
+	if a == nil {
+		return ""
+	}
+	tr, diags := hcl.AbsTraversalForExpr(a.Expr)
+	if diags.HasErrors() {
+		return ""
+	}
+	var parts []string
+	for _, step := range tr {
+		switch t := step.(type) {
+		case hcl.TraverseRoot:
+			parts = append(parts, t.Name)
+		case hcl.TraverseAttr:
+			parts = append(parts, t.Name)
+		case hcl.TraverseIndex:
+			if t.Key.Type() == cty.String {
+				parts[len(parts)-1] += "[\"" + t.Key.AsString() + "\"]"
+			} else if t.Key.Type() == cty.Number {
+				parts[len(parts)-1] += "[" + t.Key.AsBigFloat().Text('f', 0) + "]"
+			}
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 // leadingComments moves start back over the comment lines directly above a
@@ -222,6 +281,23 @@ var pureFunctions = map[string]function.Function{
 	"trimspace":  stdlib.TrimSpaceFunc,
 	"min":        stdlib.MinFunc,
 	"max":        stdlib.MaxFunc,
+	"toset":      stdlib.MakeToFunc(cty.Set(cty.DynamicPseudoType)),
+	"tolist":     stdlib.MakeToFunc(cty.List(cty.DynamicPseudoType)),
+	"tomap":      stdlib.MakeToFunc(cty.Map(cty.DynamicPseudoType)),
+	"tostring":   stdlib.MakeToFunc(cty.String),
+	"tonumber":   stdlib.MakeToFunc(cty.Number),
+	"tobool":     stdlib.MakeToFunc(cty.Bool),
+	"element":    stdlib.ElementFunc,
+	"slice":      stdlib.SliceFunc,
+	"range":      stdlib.RangeFunc,
+	"zipmap":     stdlib.ZipmapFunc,
+	"compact":    stdlib.CompactFunc,
+	"setunion":   stdlib.SetUnionFunc,
+	"trim":       stdlib.TrimFunc,
+	"substr":     stdlib.SubstrFunc,
+	"title":      stdlib.TitleFunc,
+	"try":        tryfunc.TryFunc,
+	"can":        tryfunc.CanFunc,
 }
 
 func appendUnique(list []string, s string) []string {

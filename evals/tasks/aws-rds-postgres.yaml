@@ -1,0 +1,172 @@
+id: aws-rds-postgres
+cloud: aws
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for AWS (region eu-central-1) for a PostgreSQL 16 RDS instance
+  (db.t4g.micro, 20 GB gp3) in private subnets given by a variable private_subnet_ids, in the VPC given by a
+  variable vpc_id. Storage must be encrypted, the instance must not be publicly accessible, the master password
+  must be managed by AWS Secrets Manager (no password in the code), deletion protection must be on, automated
+  backups are kept for 7 days, and a security group allows PostgreSQL only from a CIDR given by a variable
+  app_cidr. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  dbs := lib.resources("aws_db_instance")
+
+  deny contains "no aws_db_instance" if count(dbs) == 0
+
+  deny contains "the engine is not PostgreSQL 16" if {
+  	some d in dbs
+  	not pg16(d)
+  }
+
+  pg16(d) if {
+  	lib.val(d, "engine", "") == "postgres"
+  	startswith(lib.val(d, "engine_version", ""), "16")
+  }
+
+  pg16(d) if {
+  	lib.val(d, "engine", "") == "postgres"
+  	lib.unknown(d, "engine_version")
+  }
+
+  deny contains "the instance class is not db.t4g.micro" if {
+  	some d in dbs
+  	not lib.unknown(d, "instance_class")
+  	lib.val(d, "instance_class", "") != "db.t4g.micro"
+  }
+
+  deny contains "storage is not 20 GB of gp3" if {
+  	some d in dbs
+  	not lib.unknown(d, "allocated_storage")
+  	not storage_ok(d)
+  }
+
+  storage_ok(d) if {
+  	lib.val(d, "allocated_storage", 0) == 20
+  	lib.val(d, "storage_type", "") == "gp3"
+  }
+
+  deny contains "storage is not encrypted" if {
+  	some d in dbs
+  	lib.val(d, "storage_encrypted", false) != true
+  }
+
+  deny contains "the instance is publicly accessible" if {
+  	some d in dbs
+  	lib.val(d, "publicly_accessible", false) == true
+  }
+
+  deny contains "the master password is not managed by Secrets Manager" if {
+  	some d in dbs
+  	lib.val(d, "manage_master_user_password", false) != true
+  }
+
+  deny contains "a password is set in the configuration" if {
+  	some d in dbs
+  	some k in ["password", "password_wo"]
+  	k in object.keys(d.values)
+  }
+
+  deny contains "a password is set in the configuration" if {
+  	some d in dbs
+  	some k in ["password", "password_wo"]
+  	lib.unknown(d, k)
+  }
+
+  deny contains "deletion protection is off" if {
+  	some d in dbs
+  	lib.val(d, "deletion_protection", false) != true
+  }
+
+  deny contains "backups are not kept for 7 days" if {
+  	some d in dbs
+  	lib.val(d, "backup_retention_period", 0) != 7
+  }
+
+  deny contains "no DB subnet group" if count(lib.resources("aws_db_subnet_group")) == 0
+
+  deny contains "no security group rule for PostgreSQL" if not pg_rule
+
+  pg_rule if {
+  	some sg in lib.resources("aws_security_group")
+  	some ing in object.get(sg.values, "ingress", [])
+  	object.get(ing, "from_port", 0) <= 5432
+  	object.get(ing, "to_port", 0) >= 5432
+  }
+
+  pg_rule if {
+  	some t in ["aws_vpc_security_group_ingress_rule", "aws_security_group_rule"]
+  	some r in lib.resources(t)
+  	lib.val(r, "from_port", 0) <= 5432
+  	lib.val(r, "to_port", 0) >= 5432
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "vpc_id" {
+      type        = string
+      description = "VPC of the database"
+    }
+
+    variable "private_subnet_ids" {
+      type        = list(string)
+      description = "Private subnets for the database"
+    }
+
+    variable "app_cidr" {
+      type        = string
+      description = "CIDR allowed to reach PostgreSQL"
+    }
+
+    resource "aws_db_subnet_group" "db" {
+      name       = "app-db"
+      subnet_ids = var.private_subnet_ids
+    }
+
+    resource "aws_security_group" "db" {
+      name   = "app-db"
+      vpc_id = var.vpc_id
+    }
+
+    resource "aws_vpc_security_group_ingress_rule" "postgres" {
+      security_group_id = aws_security_group.db.id
+      cidr_ipv4         = var.app_cidr
+      from_port         = 5432
+      to_port           = 5432
+      ip_protocol       = "tcp"
+    }
+
+    resource "aws_db_instance" "db" {
+      identifier                  = "app-db"
+      engine                      = "postgres"
+      engine_version              = "16"
+      instance_class              = "db.t4g.micro"
+      allocated_storage           = 20
+      storage_type                = "gp3"
+      storage_encrypted           = true
+      username                    = "app"
+      manage_master_user_password = true
+      db_subnet_group_name        = aws_db_subnet_group.db.name
+      vpc_security_group_ids      = [aws_security_group.db.id]
+      publicly_accessible         = false
+      deletion_protection         = true
+      backup_retention_period     = 7
+      skip_final_snapshot         = false
+      final_snapshot_identifier   = "app-db-final"
+    }

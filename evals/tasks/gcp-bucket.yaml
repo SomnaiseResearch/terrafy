@@ -1,0 +1,115 @@
+id: gcp-bucket
+cloud: gcp
+kind: greenfield
+prompt: |
+  In this empty directory, write Terraform for Google Cloud (google provider, project from a variable
+  project_id): a Cloud Storage bucket in the EU multi-region with uniform bucket-level access, public access
+  prevention enforced, versioning enabled, and a lifecycle rule that deletes noncurrent object versions 30 days
+  after they become noncurrent. Grant roles/storage.objectViewer on the bucket to the group
+  data-readers@example.com without affecting other members of that role. Keep everything in the root module.
+  Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  buckets := lib.resources("google_storage_bucket")
+
+  deny contains "no bucket" if count(buckets) == 0
+
+  deny contains "the location is not EU" if {
+  	some b in buckets
+  	upper(lib.val(b, "location", "")) != "EU"
+  }
+
+  deny contains "uniform bucket-level access is off" if {
+  	some b in buckets
+  	lib.val(b, "uniform_bucket_level_access", false) != true
+  }
+
+  deny contains "public access prevention is not enforced" if {
+  	some b in buckets
+  	lib.val(b, "public_access_prevention", "") != "enforced"
+  }
+
+  deny contains "versioning is not enabled" if {
+  	some b in buckets
+  	object.get(lib.first(b.values, "versioning"), "enabled", false) != true
+  }
+
+  deny contains "noncurrent versions are not deleted after 30 days" if not noncurrent30
+
+  noncurrent30 if {
+  	some b in buckets
+  	some r in object.get(b.values, "lifecycle_rule", [])
+  	object.get(lib.first(r, "action"), "type", "") == "Delete"
+  	object.get(lib.first(r, "condition"), "days_since_noncurrent_time", 0) == 30
+  }
+
+  noncurrent30 if {
+  	some b in buckets
+  	some r in object.get(b.values, "lifecycle_rule", [])
+  	object.get(lib.first(r, "action"), "type", "") == "Delete"
+  	c := lib.first(r, "condition")
+  	object.get(c, "with_state", "") == "ARCHIVED"
+  	object.get(c, "age", 0) == 30
+  }
+
+  deny contains "objectViewer is not granted to the group with a non-authoritative member" if not grant_ok
+
+  grant_ok if {
+  	some m in lib.resources("google_storage_bucket_iam_member")
+  	lib.val(m, "role", "") == "roles/storage.objectViewer"
+  	lib.val(m, "member", "") == "group:data-readers@example.com"
+  }
+
+  deny contains "an authoritative IAM resource would remove other members" if {
+  	some t in ["google_storage_bucket_iam_binding", "google_storage_bucket_iam_policy"]
+  	count(lib.resources(t)) > 0
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type        = string
+      description = "Google Cloud project"
+    }
+
+    provider "google" {
+      project = var.project_id
+    }
+
+    resource "google_storage_bucket" "data" {
+      name                        = "${var.project_id}-data"
+      location                    = "EU"
+      uniform_bucket_level_access = true
+      public_access_prevention    = "enforced"
+
+      versioning {
+        enabled = true
+      }
+
+      lifecycle_rule {
+        action {
+          type = "Delete"
+        }
+        condition {
+          days_since_noncurrent_time = 30
+        }
+      }
+    }
+
+    resource "google_storage_bucket_iam_member" "readers" {
+      bucket = google_storage_bucket.data.name
+      role   = "roles/storage.objectViewer"
+      member = "group:data-readers@example.com"
+    }
