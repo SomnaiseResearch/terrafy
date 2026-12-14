@@ -163,7 +163,7 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 	if c.Syntax && runner != nil && len(validateDirs) > 1 {
 		c.Validate = true
 		for _, vd := range validateDirs {
-			res, err := runner.Validate(ctx, vd, true, nil)
+			res, err := validateFresh(ctx, runner, vd)
 			rel, _ := filepath.Rel(dir, vd)
 			switch {
 			case err != nil:
@@ -179,7 +179,7 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 			}
 		}
 	} else if c.Syntax && runner != nil {
-		res, err := runner.Validate(ctx, validateDirs[0], true, nil)
+		res, err := validateFresh(ctx, runner, validateDirs[0])
 		switch {
 		case err != nil:
 			c.ValidateErrors = append(c.ValidateErrors, "validate could not run: "+firstLine(err.Error()))
@@ -292,6 +292,41 @@ func terraformFiles(dir string) []string {
 		}
 	}
 	return out
+}
+
+// validateFresh runs terraform validate with init. Concurrent runs share
+// one plugin cache, and an init that links a package while another run
+// writes it fails the lock file checksum check; such a failure is retried
+// once with a clean .terraform directory. A lock file with wrong hashes
+// fails again and is reported.
+func validateFresh(ctx context.Context, runner *terraform.Runner, dir string) (*terraform.ValidateResult, error) {
+	res, err := runner.Validate(ctx, dir, true, nil)
+	if !cacheRace(res, err) {
+		return res, err
+	}
+	if rmErr := os.RemoveAll(filepath.Join(dir, ".terraform")); rmErr != nil {
+		return res, err
+	}
+	return runner.Validate(ctx, dir, true, nil)
+}
+
+func cacheRace(res *terraform.ValidateResult, err error) bool {
+	const sign = "does not match any of the checksums recorded in the dependency lock file"
+	if err != nil {
+		return strings.Contains(err.Error(), sign)
+	}
+	if res == nil || res.Valid {
+		return false
+	}
+	if strings.Contains(res.InitOutput, sign) {
+		return true
+	}
+	for _, d := range res.Diagnostics {
+		if strings.Contains(d.Summary+" "+d.Detail, sign) {
+			return true
+		}
+	}
+	return false
 }
 
 // TaskInput builds the static model the intent checks of a task see.
