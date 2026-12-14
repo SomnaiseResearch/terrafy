@@ -244,6 +244,12 @@ func filterUntrusted(m map[string]any) []string {
 			dropped = append(dropped, "gate.max_rounds")
 			delete(g, "max_rounds")
 		}
+		for _, k := range []string{"scanners", "scan_timeout"} {
+			if _, ok := g[k]; ok {
+				dropped = append(dropped, "gate."+k)
+				delete(g, k)
+			}
+		}
 	}
 	if sc, ok := m["scanners"].(map[string]any); ok {
 		if _, ok := sc["disabled"]; ok {

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
@@ -302,9 +303,16 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 
 	// 4. Lint and security scanners, limited to the changed files.
 	if (cfg.Lint || cfg.Security) && ctx.Err() == nil {
+		inGate := map[string]bool{}
+		for _, n := range cfg.Scanners {
+			inGate[n] = true
+		}
 		var only []string
 		for _, s := range scan.All() {
-			if !s.DefaultOn() {
+			if len(cfg.Scanners) > 0 && !inGate[s.Name()] {
+				continue
+			}
+			if len(cfg.Scanners) == 0 && !s.DefaultOn() {
 				continue
 			}
 			if s.Name() == "tflint" && !cfg.Lint {
@@ -316,6 +324,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			only = append(only, s.Name())
 		}
 		opts := g.E.ScanOptions(only)
+		if d, err := time.ParseDuration(cfg.ScanTimeout); err == nil && d > 0 {
+			opts.Env.Timeout = d
+		}
 		run, _ := scan.Select(opts)
 		if len(run) == 0 {
 			stage("scan", "skip", "")

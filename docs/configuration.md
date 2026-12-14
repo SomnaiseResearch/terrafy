@@ -117,6 +117,8 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 | `lint` | `true` | Run TFLint when installed |
 | `security` | `true` | Run the policy pack and installed scanners |
 | `fail_on` | `high` | Lowest severity that blocks: `critical`, `high`, `medium` or `low` |
+| `scanners` | `policy`, `tflint`, `trivy` | Scanners that run in the gate. The gate runs after every turn that changed `.tf` files, so it uses fast ones; add `checkov` or `kics` for more coverage at the cost of time. `/scan` and `terrafy scan` always use every installed scanner. |
+| `scan_timeout` | `90s` | Limit for one scanner run inside the gate |
 
 ## `[scanners]`
 

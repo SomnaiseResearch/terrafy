@@ -131,6 +131,12 @@ type Gate struct {
 	Security bool `toml:"security" json:"security"`
 	// FailOn is the lowest finding severity that blocks: critical, high, medium, low.
 	FailOn string `toml:"fail_on" json:"fail_on"`
+	// Scanners run in the gate. The gate runs after every turn that
+	// changed .tf files, so it uses fast scanners; checkov and kics stay
+	// available for explicit scans.
+	Scanners []string `toml:"scanners" json:"scanners"`
+	// ScanTimeout bounds one scanner run inside the gate, e.g. "90s".
+	ScanTimeout string `toml:"scan_timeout" json:"scan_timeout"`
 }
 
 // Scanners configures the security scanners.
@@ -264,12 +270,14 @@ func Defaults() *Config {
 		},
 		Terraform: Terraform{AutoFormat: true, Timeout: "15m"},
 		Gate: Gate{
-			Enabled:   true,
-			MaxRounds: 3,
-			Validate:  true,
-			Lint:      true,
-			Security:  true,
-			FailOn:    "high",
+			Enabled:     true,
+			MaxRounds:   3,
+			Validate:    true,
+			Lint:        true,
+			Security:    true,
+			FailOn:      "high",
+			Scanners:    []string{"policy", "tflint", "trivy"},
+			ScanTimeout: "90s",
 		},
 		Scanners:   Scanners{MinSeverity: "low", Timeout: "5m"},
 		Hooks:      map[string][]HookMatcher{},
