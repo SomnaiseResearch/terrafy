@@ -132,8 +132,8 @@ func newModel(ctx context.Context, a *app.App, initial string) model {
 	ta.SetStyles(st)
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j", "alt+enter"))
 	ta.Focus()
-	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
-	sp.Style = t.Fg(t.Primary)
+	sp := spinner.New(spinner.WithSpinner(terraformingSpinner()))
+	sp.Style = lipgloss.NewStyle()
 	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100}
 }
 

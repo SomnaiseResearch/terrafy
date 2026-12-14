@@ -6,11 +6,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
 
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/ui"
 )
 
@@ -204,6 +207,31 @@ func highlight(lexer chroma.Lexer, line string, bg color.Color) string {
 		b.WriteString(st.Render(strings.TrimRight(tok.Value, "\n")))
 	}
 	return b.String()
+}
+
+// terraformingSpinner raises and lowers a small terrace in the brand
+// gradient, a nod to the ziggurat in the logo.
+func terraformingSpinner() spinner.Spinner {
+	heights := [][]int{
+		{0, 0, 0}, {1, 0, 0}, {2, 1, 0}, {3, 2, 1}, {4, 3, 2}, {5, 4, 3}, {6, 5, 4}, {7, 6, 5},
+		{6, 7, 6}, {5, 6, 7}, {4, 5, 6}, {3, 4, 5}, {2, 3, 4}, {1, 2, 3}, {0, 1, 2}, {0, 0, 1},
+	}
+	blocks := []rune("▁▂▃▄▅▆▇█")
+	t := ui.Current()
+	stops := brand.Gradient
+	if !t.Dark {
+		stops = brand.GradientLight
+	}
+	frames := make([]string, 0, len(heights))
+	for _, h := range heights {
+		var b strings.Builder
+		for i, v := range h {
+			col := lipgloss.Color(brand.GradientAt(stops, float64(i)/2))
+			b.WriteString(lipgloss.NewStyle().Foreground(col).Render(string(blocks[v])))
+		}
+		frames = append(frames, b.String())
+	}
+	return spinner.Spinner{Frames: frames, FPS: time.Second / 12}
 }
 
 // contextBar renders the context fill as a small meter.
