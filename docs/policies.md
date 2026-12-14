@@ -73,6 +73,7 @@ The rule IDs are stable. "Pinned version" is the CIS control the finding reports
 | TFY-AWS-018 | medium | cis | `aws_instance`<br>`aws_launch_template` | Instance metadata service v1 is allowed | AWS 5.0.0: 5.7 | AWS 7.1.0: 6.7 |
 | TFY-AWS-019 | medium | cis | `aws_efs_file_system` | EFS file system is not encrypted at rest | AWS 5.0.0: 2.3.1 | AWS 7.1.0: 3.3.1 |
 | TFY-AWS-020 | medium | cis | `aws_ebs_encryption_by_default` | EBS encryption by default is turned off | AWS 5.0.0: 5.1.1 | AWS 7.1.0: 6.1.1 |
+| TFY-AWS-021 | high | baseline | `aws_s3_bucket_acl`<br>`aws_s3_bucket` | S3 ACL on a bucket that does not accept ACLs (a correctness rule: S3 rejects the apply) | none | none |
 | TFY-AZ-001 | high | baseline | `azurerm_storage_account` | Storage account accepts unencrypted HTTP | Azure 2.0.0: 3.1 | Azure 6.0.0: 9.3.4 |
 | TFY-AZ-002 | high | baseline | `azurerm_storage_account` | Storage account allows TLS versions below 1.2 | Azure 2.0.0: 3.15 | Azure 6.0.0: 9.3.6 |
 | TFY-AZ-003 | high | baseline | `azurerm_storage_account` | Storage account allows public blob access | Azure 2.0.0: 3.7 | Azure 6.0.0: 9.3.8 |

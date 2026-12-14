@@ -241,3 +241,41 @@ findings contains f if {
 	lib.known_false(r, "encrypted")
 	f := lib.finding("TFY-AWS-019", r, "medium", "cis", "EFS file system is not encrypted at rest", "Set encrypted = true (optionally with kms_key_id).")
 }
+
+# S3 disables ACLs on new buckets (object ownership BucketOwnerEnforced, the
+# default since April 2023) and rejects ACL writes with
+# AccessControlListNotSupported, so the apply fails. Validate, plans and
+# security scanners do not see it. A bucket accepts ACLs only with ownership
+# controls that allow them.
+ownership_controls(bucket) := [oc |
+	some oc in lib.resources("aws_s3_bucket_ownership_controls")
+	bucket in object.get(oc.refs, "bucket", [])
+]
+
+acls_disabled(bucket) if count(ownership_controls(bucket)) == 0
+
+acls_disabled(bucket) if {
+	some oc in ownership_controls(bucket)
+	some rule in object.get(oc.values, "rule", [])
+	object.get(rule, "object_ownership", "") == "BucketOwnerEnforced"
+}
+
+title_acl_disabled := "S3 ACL on a bucket that does not accept ACLs"
+
+fix_acl_disabled := "New buckets disable ACLs (object ownership BucketOwnerEnforced, the default since April 2023), so S3 rejects this ACL with AccessControlListNotSupported and the apply fails. Remove the ACL (private is the default and bucket policies control access), or add aws_s3_bucket_ownership_controls with object_ownership = \"BucketOwnerPreferred\" and make the ACL depend on it."
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket_acl")
+	some bucket in object.get(r.refs, "bucket", [])
+	startswith(bucket, "aws_s3_bucket.")
+	acls_disabled(bucket)
+	f := lib.finding("TFY-AWS-021", r, "high", "baseline", title_acl_disabled, fix_acl_disabled)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket")
+	is_string(r.values.acl)
+	acls_disabled(r.address)
+	f := lib.finding("TFY-AWS-021", r, "high", "baseline", title_acl_disabled, fix_acl_disabled)
+}
+

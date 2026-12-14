@@ -224,3 +224,80 @@ resource "aws_iam_role" "deploy" {
 		t.Fatalf("policy not resolved: %q (unknown: %v)", pol, in.Resources[0].Unknown)
 	}
 }
+
+func TestS3ACLOnBucketWithoutACLs(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+resource "aws_s3_bucket" "data" {
+  bucket = "data"
+}
+
+resource "aws_s3_bucket_acl" "data" {
+  bucket = aws_s3_bucket.data.id
+  acl    = "private"
+}
+
+resource "aws_s3_bucket" "logs" {
+  bucket = "logs"
+}
+
+resource "aws_s3_bucket_ownership_controls" "logs" {
+  bucket = aws_s3_bucket.logs.id
+  rule {
+    object_ownership = "BucketOwnerPreferred"
+  }
+}
+
+resource "aws_s3_bucket_acl" "logs" {
+  depends_on = [aws_s3_bucket_ownership_controls.logs]
+  bucket     = aws_s3_bucket.logs.id
+  acl        = "log-delivery-write"
+}
+
+resource "aws_s3_bucket" "enforced" {
+  bucket = "enforced"
+}
+
+resource "aws_s3_bucket_ownership_controls" "enforced" {
+  bucket = aws_s3_bucket.enforced.id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_acl" "enforced" {
+  bucket = aws_s3_bucket.enforced.id
+  acl    = "private"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		if f.ID == "TFY-AWS-021" {
+			got[f.Address] = true
+		}
+	}
+	for addr, want := range map[string]bool{
+		"aws_s3_bucket_acl.data":     true,  // no ownership controls: ACLs are disabled
+		"aws_s3_bucket_acl.logs":     false, // BucketOwnerPreferred accepts ACLs
+		"aws_s3_bucket_acl.enforced": true,  // explicitly enforced
+	} {
+		if got[addr] != want {
+			t.Errorf("%s: finding = %v, want %v", addr, got[addr], want)
+		}
+	}
+}
