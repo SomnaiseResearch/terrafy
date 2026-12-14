@@ -40,6 +40,8 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(ScanTool{e})
 	a.Tools.Add(CheckTool{gate})
 	a.Tools.Add(ApplyTool{e})
+	a.Tools.Add(SandboxApplyTool{e})
+	a.Tools.Add(SandboxTool{e})
 	a.Env.PostWrite = e.PostWrite
 	a.SetGate(gate)
 	a.Facts.Scanners = scan.Installed()

@@ -163,7 +163,7 @@ type MCPServer struct {
 
 // Sandbox configures the local cloud emulator used for safe applies.
 type Sandbox struct {
-	// Engine is "auto", "localstack", "moto" or "custom".
+	// Engine is "auto", "aws-emulator", "floci", "moto" or "localstack".
 	Engine string `toml:"engine" json:"engine"`
 	// Image overrides the container image.
 	Image string `toml:"image" json:"image,omitempty"`
@@ -261,7 +261,7 @@ func Defaults() *Config {
 		Scanners:   Scanners{MinSeverity: "low", Timeout: "5m"},
 		Hooks:      map[string][]HookMatcher{},
 		MCPServers: map[string]MCPServer{},
-		Sandbox:    Sandbox{Engine: "auto", Port: 4566},
+		Sandbox:    Sandbox{Engine: "auto"},
 		UI:         UI{Theme: "auto", ShowThinking: true},
 		Web:        Web{Search: "auto"},
 		Context: Context{

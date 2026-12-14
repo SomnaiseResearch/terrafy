@@ -1,0 +1,361 @@
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+)
+
+// ApplyOptions configure one sandbox apply.
+type ApplyOptions struct {
+	Root      string // project root to copy
+	ModuleDir string // absolute module directory inside Root
+	Vars      map[string]string
+	VarFiles  []string
+	Keep      bool // keep resources (skip destroy)
+	Verify    []string
+	WorkDir   string // where the copy goes
+	Progress  func(string)
+}
+
+// Result reports what happened.
+type Result struct {
+	Engine      string
+	Account     string
+	Applied     bool
+	Destroyed   bool
+	Resources   []string
+	Outputs     string
+	ApplyLog    string
+	VerifyLog   string
+	Error       string
+	KnownIssues []string
+	Duration    time.Duration
+	CopyDir     string
+}
+
+var skipCopy = map[string]bool{".terraform": true, ".git": true, ".terrafy": true, "node_modules": true, ".terragrunt-cache": true}
+
+// copyTree copies the project into dst, skipping state, caches and VCS data.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, path)
+		if d.IsDir() {
+			if path != src && skipCopy[d.Name()] {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		name := d.Name()
+		if strings.Contains(name, ".tfstate") || strings.HasSuffix(name, ".tfplan") || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > 50<<20 {
+			return nil
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer in.Close()
+		out, err := os.Create(filepath.Join(dst, rel))
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+}
+
+// overrides writes provider and backend settings that pin the copy to the
+// emulator: allowed_account_ids makes the AWS provider refuse any other account.
+func overrides(dir string, m *terraform.Module, inst *Instance) error {
+	var providerBlock = func(alias string) string {
+		var b strings.Builder
+		b.WriteString("provider \"aws\" {\n")
+		if alias != "" {
+			fmt.Fprintf(&b, "  alias = %q\n", alias)
+		}
+		fmt.Fprintf(&b, "  allowed_account_ids = [%q]\n", inst.Engine.Account)
+		b.WriteString("  s3_use_path_style   = true\n")
+		if inst.Engine.Name != "aws-emulator" {
+			b.WriteString("  skip_credentials_validation = true\n  skip_requesting_account_id  = false\n")
+		}
+		b.WriteString("}\n")
+		return b.String()
+	}
+	var override, extra strings.Builder
+	override.WriteString("# Written by Terrafy for the local sandbox. Never applies to a real account.\n")
+	if m.Backend != "" {
+		override.WriteString("terraform {\n  backend \"local\" {\n    path = \"terrafy-sandbox.tfstate\"\n  }\n}\n")
+	}
+	hasDefault := false
+	for _, p := range m.ProviderConfigs {
+		if p == "aws" {
+			hasDefault = true
+			override.WriteString(providerBlock(""))
+		} else if strings.HasPrefix(p, "aws.") {
+			override.WriteString(providerBlock(strings.TrimPrefix(p, "aws.")))
+		}
+	}
+	if !hasDefault {
+		extra.WriteString("# Written by Terrafy for the local sandbox.\n" + providerBlock(""))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "zz_terrafy_sandbox_override.tf"), []byte(override.String()), 0o644); err != nil {
+		return err
+	}
+	if extra.Len() > 0 {
+		return os.WriteFile(filepath.Join(dir, "zz_terrafy_sandbox_provider.tf"), []byte(extra.String()), 0o644)
+	}
+	return nil
+}
+
+var knownIssues = []struct {
+	re   *regexp.Regexp
+	note string
+}{
+	{regexp.MustCompile(`(?i)000000000000\.127\.0\.0\.1|s3-control|S3 Control`), "AWS Emulator issue 56: aws_s3_bucket fails with hashicorp/aws >= 6.23.0 (S3 Control host prefix). Try another engine: sandbox engine floci or moto."},
+	{regexp.MustCompile(`(?i)RevokeSecurityGroupEgress`), "AWS Emulator issue 46: aws_security_group fails on the default egress rule. Try another engine: floci or moto."},
+	{regexp.MustCompile(`(?i)not implemented|NotImplemented|InvalidAction|Unknown(Operation|Action)`), "The emulator does not implement an API this configuration uses; this is an emulator gap, not necessarily a bug in the code."},
+}
+
+// Apply copies the project, applies the module against the emulator,
+// collects outputs and destroys everything again.
+func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOptions) *Result {
+	start := time.Now()
+	progress := o.Progress
+	if progress == nil {
+		progress = func(string) {}
+	}
+	res := &Result{Engine: inst.Engine.Name}
+	fail := func(stage string, err error, log string) *Result {
+		res.Error = stage + ": " + err.Error()
+		if log != "" {
+			res.ApplyLog = log
+		}
+		for _, k := range knownIssues {
+			if k.re.MatchString(log + err.Error()) {
+				res.KnownIssues = append(res.KnownIssues, k.note)
+			}
+		}
+		res.Duration = time.Since(start)
+		return res
+	}
+	account, err := inst.VerifyIdentity(ctx)
+	if err != nil {
+		return fail("identity", err, "")
+	}
+	res.Account = account
+	rel, err := filepath.Rel(o.Root, o.ModuleDir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return fail("copy", fmt.Errorf("module %s is outside the project", o.ModuleDir), "")
+	}
+	copyRoot := filepath.Join(o.WorkDir, fmt.Sprintf("run-%d", time.Now().UnixNano()))
+	res.CopyDir = copyRoot
+	progress("Copying the project into the sandbox workspace")
+	if err := copyTree(o.Root, copyRoot); err != nil {
+		return fail("copy", err, "")
+	}
+	dir := filepath.Join(copyRoot, rel)
+	m, err := terraform.ScanModule(dir)
+	if err != nil {
+		return fail("scan", err, "")
+	}
+	if err := overrides(dir, m, inst); err != nil {
+		return fail("override", err, "")
+	}
+	env := inst.Env()
+	progress("terraform init (sandbox)")
+	out, err := runClean(ctx, r, dir, env, progress, "init", "-input=false", "-no-color")
+	if err != nil || out.ExitCode != 0 {
+		return fail("init", errOr(err, out), outText(out))
+	}
+	args := []string{"apply", "-auto-approve", "-input=false", "-no-color"}
+	keys := make([]string, 0, len(o.Vars))
+	for k := range o.Vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		args = append(args, "-var="+k+"="+o.Vars[k])
+	}
+	for _, f := range o.VarFiles {
+		args = append(args, "-var-file="+f)
+	}
+	progress("terraform apply against " + inst.Engine.Name)
+	out, err = runClean(ctx, r, dir, env, progress, args...)
+	res.ApplyLog = tail(outText(out), 6000)
+	if err != nil || out.ExitCode != 0 {
+		_ = destroy(ctx, r, dir, env, o, progress)
+		return fail("apply", errOr(err, out), outText(out))
+	}
+	res.Applied = true
+	if out, err := runClean(ctx, r, dir, env, nil, "state", "list"); err == nil {
+		res.Resources = strings.Fields(out.Stdout)
+	}
+	if out, err := runClean(ctx, r, dir, env, nil, "output", "-no-color"); err == nil {
+		res.Outputs = strings.TrimSpace(out.Stdout)
+	}
+	for _, v := range o.Verify {
+		vout := shell(ctx, dir, env, v)
+		res.VerifyLog += "$ " + v + "\n" + vout + "\n"
+	}
+	if !o.Keep {
+		res.Destroyed = destroy(ctx, r, dir, env, o, progress) == nil
+	}
+	res.Duration = time.Since(start)
+	return res
+}
+
+func destroy(ctx context.Context, r *terraform.Runner, dir string, env []string, o ApplyOptions, progress func(string)) error {
+	progress("terraform destroy (sandbox)")
+	args := []string{"destroy", "-auto-approve", "-input=false", "-no-color"}
+	for k, v := range o.Vars {
+		args = append(args, "-var="+k+"="+v)
+	}
+	for _, f := range o.VarFiles {
+		args = append(args, "-var-file="+f)
+	}
+	out, err := runClean(ctx, r, dir, env, progress, args...)
+	if err != nil {
+		return err
+	}
+	if out.ExitCode != 0 {
+		return fmt.Errorf("destroy failed")
+	}
+	return nil
+}
+
+func errOr(err error, out *terraform.Output) error {
+	if err != nil {
+		return err
+	}
+	if out != nil {
+		return fmt.Errorf("exit code %d", out.ExitCode)
+	}
+	return fmt.Errorf("failed")
+}
+
+func outText(o *terraform.Output) string {
+	if o == nil {
+		return ""
+	}
+	return o.Combined()
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "..." + s[len(s)-n:]
+}
+
+// Summary renders the result for a model.
+func (r *Result) Summary() string {
+	var b strings.Builder
+	switch {
+	case r.Applied:
+		fmt.Fprintf(&b, "Sandbox apply succeeded on %s (account %s) in %s: %d resources created.\n", r.Engine, r.Account, r.Duration.Round(time.Second), len(r.Resources))
+	default:
+		fmt.Fprintf(&b, "Sandbox apply FAILED on %s: %s\n", r.Engine, r.Error)
+	}
+	if len(r.Resources) > 0 {
+		b.WriteString("Resources: " + strings.Join(r.Resources, ", ") + "\n")
+	}
+	if r.Outputs != "" {
+		b.WriteString("Outputs:\n" + r.Outputs + "\n")
+	}
+	if r.VerifyLog != "" {
+		b.WriteString("Verification:\n" + r.VerifyLog)
+	}
+	if !r.Applied && r.ApplyLog != "" {
+		b.WriteString("\nApply log (tail):\n" + tail(r.ApplyLog, 4000) + "\n")
+	}
+	for _, k := range r.KnownIssues {
+		b.WriteString("Known issue: " + k + "\n")
+	}
+	if r.Applied {
+		if r.Destroyed {
+			b.WriteString("All sandbox resources were destroyed again.\n")
+		} else {
+			b.WriteString("Resources were kept in the sandbox (keep=true or destroy failed).\n")
+		}
+	}
+	b.WriteString("Emulators differ from AWS in details; a sandbox apply proves the configuration is deployable in principle, not that AWS accepts every setting.")
+	return b.String()
+}
+
+// runClean runs terraform with exactly the given environment (plus the
+// automation variables), never the user's own: real AWS credentials must
+// not reach a sandbox run.
+func runClean(ctx context.Context, r *terraform.Runner, dir string, env []string, progress func(string), args ...string) (*terraform.Output, error) {
+	if r == nil || r.Bin == nil {
+		return nil, terraform.ErrNotFound
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, r.Bin.Path, args...)
+	cmd.Dir = dir
+	full := append([]string{}, env...)
+	full = append(full, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1", "NO_COLOR=1")
+	if r.PluginCacheDir != "" {
+		full = append(full, "TF_PLUGIN_CACHE_DIR="+r.PluginCacheDir)
+	}
+	cmd.Env = full
+	var stdout, stderr bytes.Buffer
+	if progress != nil {
+		cmd.Stdout = io.MultiWriter(&stdout, lineFunc(progress))
+		cmd.Stderr = io.MultiWriter(&stderr, lineFunc(progress))
+	} else {
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	}
+	start := time.Now()
+	err := cmd.Run()
+	out := &terraform.Output{Args: args, Stdout: stdout.String(), Stderr: stderr.String(), Duration: time.Since(start)}
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			out.ExitCode = ee.ExitCode()
+			return out, nil
+		}
+		return out, err
+	}
+	return out, nil
+}
+
+type lineFunc func(string)
+
+func (f lineFunc) Write(p []byte) (int, error) {
+	f(string(p))
+	return len(p), nil
+}
+
+// shell runs a verification command against the emulator.
+func shell(ctx context.Context, dir string, env []string, command string) string {
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "/bin/sh", "-c", command)
+	cmd.Dir = dir
+	cmd.Env = append(env, "AWS_PAGER=", "PAGER=cat")
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		text += "\n[" + err.Error() + "]"
+	}
+	return tail(text, 3000)
+}
