@@ -1,0 +1,12 @@
+/terrakiln
+/bin/
+coverage.out
+.DS_Store
+.terraform/
+*.tfstate*
+*.tfplan
+*.plan
+*.tfvars
+*.tfvars.json
+crash*.log
+.env*
