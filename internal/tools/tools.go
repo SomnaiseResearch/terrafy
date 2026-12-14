@@ -28,6 +28,7 @@ var Definitions = []Definition{
 	{"diff", "Show current proposal as a unified diff.", ""},
 	{"schema", "Query installed provider schema. provider=hashicorp/aws, kind=resource or data, name=aws_s3_bucket.", "provider kind name"},
 	{"docs", "Find versioned HashiCorp provider docs. Uses project lock or an explicit exact version when unlocked. Use full type name. Optional anchor selects a section.", "provider kind name version? anchor?"},
+	{"review", "Run one check against the proposed HCL. Choose tool=test for explicit plan-only Terraform tests, tflint for quality or trivy for security.", "tool"},
 	{"verify", "Run terraform fmt -check and validate -json in a temporary copy of the proposed root. May execute provider plugins.", ""},
 	{"web_search", "Search the public web with Brave. Use only public terms.", "query"},
 	{"cloud", "Inspect active CLI context. provider is aws, azure or gcp.", "provider"},
@@ -176,6 +177,11 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 		return k.Edit(name, a)
 	case "diff":
 		return k.SafeDiff(), nil
+	case "review":
+		if !k.ask("Review proposed files with "+a["tool"], "This can execute plugins, contact remote services or read cloud data.") {
+			return "", denied
+		}
+		return tf.Review(ctx, p, a["tool"])
 	case "verify":
 		k.Checked = k.Revision
 		if !k.ask("Verify proposed Terraform", "Run fmt and validate on a temporary copy. Installed plugins may execute.") {

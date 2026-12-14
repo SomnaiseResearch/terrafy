@@ -24,45 +24,10 @@ func Validate(ctx context.Context, p *project.Project) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	paths, err := p.Files(true)
-	if err != nil {
+	if err := snapshot(p, dir); err != nil {
 		return "", err
 	}
-	if len(paths) == 0 {
-		return "", errors.New("no native Terraform files to validate")
-	}
-	rootFiles := 0
-	for _, path := range paths {
-		if filepath.Dir(path) == "." && strings.HasSuffix(path, ".tf") {
-			rootFiles++
-		}
-		data, err := p.Read(path)
-		if err != nil {
-			return "", err
-		}
-		dest := filepath.Join(dir, path)
-		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-			return "", err
-		}
-		if err := os.WriteFile(dest, data, 0600); err != nil {
-			return "", err
-		}
-	}
-	if rootFiles == 0 {
-		return "", errors.New("no root .tf file, use -C to select a module")
-	}
-	if _, err := Locks(p); err != nil {
-		return "", err
-	}
-	const lock = ".terraform.lock.hcl"
-	if data, err := p.Root.ReadFile(lock); err == nil {
-		if err := os.WriteFile(filepath.Join(dir, lock), data, 0600); err != nil {
-			return "", err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	env := []string{"TF_DATA_DIR=" + filepath.Join(p.Root.Name(), ".terraform"), "TF_INPUT=0", "CHECKPOINT_DISABLE=1"}
+	env := terraformEnv(p)
 	if b, err := runner.Run(ctx, dir, env, 65536, "terraform", "fmt", "-check", "-recursive", "-no-color"); err != nil {
 		return "", fmt.Errorf("terraform fmt -check: %w %s", err, b)
 	}
@@ -194,4 +159,53 @@ func selectSchema(raw []byte, provider, kind, name, version string) (string, err
 	fmt.Fprintf(&sb, "%s @ %s · %s %s\n", id, version, kind, name)
 	item.Block.render(&sb, "")
 	return sb.String(), nil
+}
+
+func snapshot(p *project.Project, dir string) error {
+	paths, err := p.Files(true)
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return errors.New("no native Terraform files to validate")
+	}
+	rootFiles, total := 0, 0
+	for _, path := range paths {
+		if filepath.Dir(path) == "." && strings.HasSuffix(path, ".tf") {
+			rootFiles++
+		}
+		data, err := p.Read(path)
+		if err != nil {
+			return err
+		}
+		total += len(data)
+		if total > 24<<20 {
+			return errors.New("configuration exceeds 24 MiB")
+		}
+		dest := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dest, data, 0600); err != nil {
+			return err
+		}
+	}
+	if rootFiles == 0 {
+		return errors.New("no root .tf file, use -C to select a module")
+	}
+	if _, err := Locks(p); err != nil {
+		return err
+	}
+	const lock = ".terraform.lock.hcl"
+	if data, err := p.Root.ReadFile(lock); err == nil {
+		if err := os.WriteFile(filepath.Join(dir, lock), data, 0600); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+func terraformEnv(p *project.Project) []string {
+	return []string{"TF_DATA_DIR=" + filepath.Join(p.Root.Name(), ".terraform"), "TF_INPUT=0", "CHECKPOINT_DISABLE=1"}
 }

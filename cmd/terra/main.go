@@ -29,6 +29,7 @@ Usage
   terra [-C DIR] -p "TASK"              One read-only run with a proposed diff
   terra [-C DIR] inspect                Show HCL map and locked providers
   terra [-C DIR] [-json] check          Audit HCL without a model
+  terra [-C DIR] review test|tflint|trivy Check the proposal with external tools
   terra [-C DIR] verify                 Run Terraform fmt and validate
   terra [-C DIR] rename TYPE.OLD NEW    Preview a resource migration
   terra [-C DIR] schema PROVIDER TYPE   Inspect installed schema
@@ -252,6 +253,11 @@ func (a *app) command(ctx context.Context, args []string) error {
 			fmt.Fprintln(os.Stderr, "Preview only. No files written.")
 		}
 		a.Diff(p.Diff())
+	case "review":
+		if len(args) != 1 {
+			return errors.New("usage: review test|tflint|trivy")
+		}
+		return printResult(tf.Review(ctx, p, args[0]))
 	case "verify":
 		return printResult(k.Verify(ctx))
 	case "docs", "schema":

@@ -30,7 +30,7 @@ func RenameResource(p *project.Project, from, newName string) (string, error) {
 	staged.Pending = maps.Clone(p.Pending)
 	declarations, references := 0, 0
 	for _, path := range files {
-		if filepath.Dir(path) != "." {
+		if filepath.Dir(path) != "." && !(filepath.Dir(path) == "tests" && strings.HasSuffix(path, ".tftest.hcl")) {
 			continue
 		}
 		src, err := p.Read(path)
@@ -93,7 +93,7 @@ func RenameResource(p *project.Project, from, newName string) (string, error) {
 			result = result[:start] + updated + result[r.End.Byte:]
 		}
 		if addMove {
-			result += fmt.Sprintf("\n\nmoved {\n  from = %s\n  to = %s\n}\n", from, next)
+			result = strings.TrimRight(result, "\n") + fmt.Sprintf("\n\nmoved {\n  from = %s\n  to = %s\n}\n", from, next)
 		}
 		c, err := staged.Propose(path, string(src), result)
 		if err != nil {

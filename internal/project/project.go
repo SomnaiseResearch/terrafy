@@ -52,12 +52,12 @@ func Allowed(path string) bool {
 		return false
 	}
 	for _, part := range strings.Split(path, "/") {
-		if strings.HasPrefix(part, ".") || part == "vendor" || part == "node_modules" {
+		if strings.HasPrefix(part, ".") || part == "target" || part == "vendor" || part == "node_modules" {
 			return false
 		}
 	}
 	switch filepath.Ext(path) {
-	case ".md", ".go", ".py", ".sh", ".ts", ".js", ".tftpl", ".tpl", ".yaml", ".yml":
+	case ".md", ".go", ".rs", ".java", ".rb", ".sql", ".tsx", ".jsx", ".css", ".html", ".rego", ".toml", ".py", ".sh", ".ts", ".js", ".tftpl", ".tpl", ".yaml", ".yml":
 		return true
 	}
 	return Config(path)
@@ -127,6 +127,12 @@ func (p *Project) Files(configOnly bool) ([]string, error) {
 		}
 		if d.IsDir() && path != "." && !Allowed(path+"/main.tf") {
 			return fs.SkipDir
+		}
+		if configOnly && strings.HasSuffix(path, ".tf.json") {
+			return fmt.Errorf("%s: JSON configuration is unsupported, select a native HCL root", path)
+		}
+		if configOnly && Config(path) && !d.Type().IsRegular() {
+			return fmt.Errorf("%s: expected a regular configuration file", path)
 		}
 		if !d.Type().IsRegular() || !Allowed(path) || configOnly && !Config(path) {
 			return nil

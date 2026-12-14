@@ -24,7 +24,7 @@ const (
 	bold   = "1"
 )
 
-var Commands = []string{"help", "doctor", "inspect", "check", "verify", "schema", "docs", "plan", "web", "cloud", "rename", "diff", "save", "discard", "clear", "status", "exit"}
+var Commands = []string{"help", "doctor", "inspect", "check", "review", "verify", "schema", "docs", "plan", "web", "cloud", "rename", "diff", "save", "discard", "clear", "status", "exit"}
 
 type Console struct {
 	tty   *term.Terminal
@@ -171,6 +171,7 @@ func (c *Console) Help() {
 	for _, row := range [][2]string{
 		{"inspect", "Map modules, provider locks and references"},
 		{"check", "Review code quality and security locally"},
+		{"review test|tflint|trivy", "Check the proposed files with external tools"},
 		{"verify", "Run fmt and validate on a temporary copy"},
 		{"rename TYPE.OLD NEW", "Stage references and a moved block"},
 		{"schema PROVIDER TYPE", "Show installed arguments and nested blocks"},
