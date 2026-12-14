@@ -359,7 +359,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				// when two scanners agree, or when it is critical. A single
 				// scanner's high rating is often a matter of taste (for example
 				// customer managed keys everywhere) and stays a note.
-				consensus := f.Severity == "critical" || f.Tool == "policy" || len(f.Tools()) >= 2
+				// TFLint errors are correctness checks (invalid instance types,
+				// sizes, versions), not security opinions, so they block alone.
+				consensus := f.Severity == "critical" || f.Tool == "policy" || f.Tool == "tflint" || len(f.Tools()) >= 2
 				isBlocking := scan.AtLeast(f.Severity, min) && consensus
 				if isBlocking {
 					blocking++

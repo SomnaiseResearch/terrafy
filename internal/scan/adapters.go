@@ -209,7 +209,13 @@ func (TFLint) DefaultOn() bool { return true }
 func (TFLint) Scan(ctx context.Context, bin, dir string, env Env) ([]Finding, error) {
 	// tflint's plugin socket path must stay under 104 bytes on macOS, which
 	// long TMPDIR values exceed.
-	stdout, stderr, code, err := run(ctx, env, dir, []string{"TMPDIR=/tmp"}, bin, "--format", "json", "--force")
+	args := []string{"--format", "json", "--force"}
+	if !hasOwnTFLintConfig(dir) {
+		if cfg := managedTFLintConfig(ctx, bin, dir, env); cfg != "" {
+			args = append(args, "--config", cfg)
+		}
+	}
+	stdout, stderr, code, err := run(ctx, env, dir, []string{"TMPDIR=/tmp"}, bin, args...)
 	if err != nil {
 		return nil, err
 	}
