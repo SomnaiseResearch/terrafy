@@ -10,3 +10,5 @@ coverage.out
 *.tfvars.json
 crash*.log
 .env*
+
+/dist/

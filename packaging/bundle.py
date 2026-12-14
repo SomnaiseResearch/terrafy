@@ -68,6 +68,10 @@ def install_tools(dest, cache):
             run("tar", "-xzf", src, "-C", lib, name)
             with (notices / (name + "-LICENSE")).open("wb") as out:
                 run("tar", "-xOf", src, "LICENSE", stdout=out)
+    attribution = dest / "internal/policy/aws"
+    attribution.mkdir(parents=True)
+    for filename in ("LICENSE", "NOTICE.md"):
+        shutil.copy(ROOT / "internal/policy/aws" / filename, attribution)
     versions = {k: v[0] for k, v in {**HOMEBREW, **DOWNLOADS}.items()}
     versions.update({"checkov": "3.3.0", "python": "3.12.16"})
     (dest / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
@@ -118,9 +122,8 @@ def assemble(dest, cache):
     install_checkov(dest, cache)
     for name in ("examples", "docs"):
         shutil.copytree(ROOT / name, dest / name, ignore=shutil.ignore_patterns(".terraform", "*.tfstate*", "*.tfplan", "*.tfvars", ".DS_Store"))
-    for name in ("README.md", "SECURITY.md", "THIRD_PARTY.md"):
-        if (ROOT / name).is_file():
-            shutil.copy(ROOT / name, dest / name)
+    for name in ("README.md", "SECURITY.md", "THIRD_PARTY.md", "CONTRIBUTING.md"):
+        shutil.copy(ROOT / name, dest / name)
     manifest = dest / "manifest.json"
     files = {str(p.relative_to(dest)): sha(p) for p in sorted(dest.rglob("*")) if p.is_file() or p.is_symlink()}
     manifest.write_text(json.dumps(files, indent=1) + "\n")
