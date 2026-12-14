@@ -68,6 +68,28 @@ func (p *Project) Check(path string) error {
 	if !Allowed(path) {
 		return errors.New("use a project-relative source path (no hidden, state, plan, tfvars or credential files)")
 	}
+	return p.noLinks(path)
+}
+
+// OpenPlan is intentionally separate from source-file read access. Only the
+// policy evaluator can consume a plan after explicit approval.
+func (p *Project) OpenPlan(path string) (*os.File, error) {
+	if !strings.HasSuffix(path, ".json") || !Allowed(path+".tf") || strings.Contains(path, ".tfvars") || strings.Contains(path, ".tfstate") {
+		return nil, errors.New("use a project-relative .json plan")
+	}
+	if err := p.noLinks(path); err != nil {
+		return nil, err
+	}
+	info, err := p.Root.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("expected a regular plan file")
+	}
+	return p.Root.Open(path)
+}
+func (p *Project) noLinks(path string) error {
 	for cur := path; cur != "."; cur = filepath.Dir(cur) {
 		info, err := p.Root.Lstat(cur)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -162,9 +184,11 @@ func (p *Project) Propose(path, old, replacement string) (Change, error) {
 		}
 	}
 	if old == "" {
-		if c.Exists || ok {
+		if (c.Exists || ok) && len(c.After) > 0 {
 			return c, errors.New("existing file requires an exact, unique old string")
 		}
+	} else if !c.Exists && !ok {
+		return c, errors.New("missing file. Use old as an empty string to create it or use create_resource")
 	} else if strings.Count(string(c.After), old) != 1 {
 		return c, errors.New("expected exactly one match, read the current file and retry")
 	}

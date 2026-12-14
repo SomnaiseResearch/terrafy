@@ -49,3 +49,38 @@ func TestCloudProjection(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+func TestResourceBuilder(t *testing.T) {
+	p, err := project.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Root.Close()
+	kit := Kit{Project: p}
+	got := kit.Call(t.Context(), "create_resource", `{"path":"main.tf","type":"terraform_data","label":"marker","attributes":{"input":"hello"}}`)
+	if !strings.Contains(p.Diff(), `input = "hello"`) {
+		t.Fatal(got, p.Diff())
+	}
+	got = kit.Call(t.Context(), "create_resource", `{"path":"main.tf","type":"aws_db_instance","label":"prod","attributes":{"publicly_accessible":true}}`)
+	if !strings.Contains(got, "AWS04") || strings.Contains(p.Diff(), "aws_db") {
+		t.Fatal(got, p.Diff())
+	}
+}
+func TestLocalPolicyProjection(t *testing.T) {
+	p, err := project.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Root.Close()
+	raw := `{"format_version":"1.0","resource_changes":[{"type":"aws_db_instance","change":{"actions":["create"],"after":{"password":"privatevalue","publicly_accessible":true}}}]}`
+	if err := p.Root.WriteFile("proposed.json", []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	kit := Kit{Project: p, Approve: func(string, string) bool { return true }}
+	got := kit.Call(t.Context(), "plan_policy", `{"path":"proposed.json"}`)
+	if strings.Contains(got, "privatevalue") || !strings.Contains(got, "3.2.3") {
+		t.Fatal(got)
+	}
+	if _, err := p.Read("proposed.json"); err == nil {
+		t.Fatal("plan available via source reader")
+	}
+}

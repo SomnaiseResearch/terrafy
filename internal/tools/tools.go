@@ -26,8 +26,10 @@ var Definitions = []Definition{
 	{"list", "List visible source files.", ""},
 	{"read", "Read a source file from the proposal. Optionally start at a matching line (anchor).", "path anchor?"},
 	{"grep", "Find literal text in visible source files.", "query"},
+	{"create_resource", "Add a resource. Example arguments: path=main.tf, type=terraform_data, label=marker, attributes is a JSON object of literal inputs. Type always includes its provider prefix. Use stage for references.", "path type label attributes"},
 	{"stage", "Stage a unique exact text replacement. For a new file old must be empty. Use complete valid HCL. Changes wait for user review.", "path old new"},
 	{"rename_resource", "Rename a root managed resource and rewrite references. Adds a moved block. Supply from=type.name and new=bare_name.", "from new"},
+	{"plan_policy", "When the user supplies a saved plan JSON in the workspace, run embedded plan policies locally. Returns only criteria and verdicts.", "path"},
 	{"controls", "List AWS research policy criteria or Azure/GCP hardening checks for the resource type. Use before writing cloud code. This is guidance, not a plan verdict.", "name"},
 	{"impact", "Compare proposed address removals, moves and count or for_each transitions against the original project.", ""},
 	{"diff", "Show current proposal as a unified diff.", ""},
@@ -48,6 +50,9 @@ func (d Definition) Schema() any {
 	for _, field := range strings.Fields(d.Args) {
 		name := strings.TrimSuffix(field, "?")
 		props[name] = map[string]string{"type": "string"}
+		if name == "attributes" {
+			props[name] = map[string]any{"type": "object", "additionalProperties": true}
+		}
 		if field == name {
 			required = append(required, name)
 		}
@@ -117,7 +122,19 @@ func (k *Kit) Context() string {
 
 func (k *Kit) Call(ctx context.Context, name, raw string) string {
 	args := map[string]string{}
-	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+	if name == "create_resource" {
+		var parts map[string]json.RawMessage
+		if json.Unmarshal([]byte(raw), &parts) != nil {
+			return "Error: expected a JSON object"
+		}
+		for key, val := range parts {
+			var s string
+			if json.Unmarshal(val, &s) != nil {
+				s = string(val)
+			}
+			args[key] = s
+		}
+	} else if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		return "Error: supply a JSON object of string arguments."
 	}
 	for _, d := range Definitions {
@@ -130,7 +147,7 @@ func (k *Kit) Call(ctx context.Context, name, raw string) string {
 			}
 		}
 		if k.Log != nil {
-			k.Log(name, Clean(tf.Redact(Clip(args["path"]+args["provider"]+" "+args["name"], 100))))
+			k.Log(name, Clean(tf.Redact(Clip(args["path"]+args["provider"]+" "+args["name"]+args["type"]+" "+args["label"], 100))))
 		}
 		result, err := k.run(ctx, name, args)
 		if err != nil {
@@ -180,8 +197,22 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 			return "", err
 		}
 		return excerpt(src, a["anchor"])
-	case "stage", "rename_resource":
+	case "stage", "rename_resource", "create_resource":
 		return k.Edit(name, a)
+	case "plan_policy":
+		if !k.ask("Review a saved plan locally and share the verdicts", a["path"]) {
+			return "", denied
+		}
+		plan, err := p.OpenPlan(a["path"])
+		if err != nil {
+			return "", err
+		}
+		defer plan.Close()
+		reports, err := policy.Evaluate(ctx, plan)
+		if err != nil {
+			return "", err
+		}
+		return policy.Format(reports), nil
 	case "controls":
 		return policy.Guidance(a["name"])
 	case "impact":
@@ -306,7 +337,13 @@ func (k *Kit) Edit(name string, a map[string]string) (string, error) {
 			return "", err
 		}
 	} else {
-		c, err := next.Propose(a["path"], a["old"], a["new"])
+		var c project.Change
+		var err error
+		if name == "create_resource" {
+			c, err = tf.NewResource(&next, a["path"], a["type"], a["label"], a["attributes"])
+		} else {
+			c, err = next.Propose(a["path"], a["old"], a["new"])
+		}
 		if err != nil {
 			return "", err
 		}
