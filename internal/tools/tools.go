@@ -44,7 +44,7 @@ var Definitions = []Definition{
 	{"shell", "Execute a reviewed /bin/sh command on the real working tree, outside the proposal. Do not edit files or deploy with it.", "command"},
 }
 
-func (d Definition) Schema() any {
+func (d Definition) Parameters() any {
 	props := map[string]any{}
 	required := []string{}
 	for _, field := range strings.Fields(d.Args) {
@@ -57,8 +57,10 @@ func (d Definition) Schema() any {
 			required = append(required, name)
 		}
 	}
-	return map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description,
-		"parameters": map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}}
+	return map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+}
+func (d Definition) Schema() any {
+	return map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description, "parameters": d.Parameters()}}
 }
 
 type Kit struct {
@@ -231,14 +233,18 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 	case "verify_fresh":
 		k.Checked = k.Revision
 		if !k.ask("Initialize and verify a temporary copy", "Downloads modules and runs provider code. Review the dependency sources first.\n"+k.SafeDiff()) {
-			k.Verdict = "Verification declined"
+			if k.Verdict != "Root validated" && k.Verdict != "Verification failed" {
+				k.Verdict = "Verification declined"
+			}
 			return "", denied
 		}
 		return k.VerifyFresh(ctx)
 	case "verify":
 		k.Checked = k.Revision
 		if !k.ask("Verify proposed Terraform", "Run fmt and validate on a temporary copy. Installed plugins may execute.") {
-			k.Verdict = "Verification declined"
+			if k.Verdict != "Root validated" && k.Verdict != "Verification failed" {
+				k.Verdict = "Verification declined"
+			}
 			return "", denied
 		}
 		return k.Verify(ctx)

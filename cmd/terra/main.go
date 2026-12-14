@@ -76,6 +76,7 @@ func run() error {
 	task := flag.String("p", "", "run a single prompt")
 	asJSON := flag.Bool("json", false, "machine-readable check and scanner output")
 	showVersion := flag.Bool("version", false, "print version")
+	provider := flag.String("provider", "", "model backend: deepseek, openai, anthropic or compatible")
 	model := flag.String("model", "", "override the model name")
 	budget := flag.Int("steps", 24, "maximum model calls per request")
 	flag.Usage = func() { fmt.Fprintln(flag.CommandLine.Output(), usage); flag.PrintDefaults() }
@@ -111,6 +112,9 @@ func run() error {
 	}
 	defer p.Root.Close()
 	cfg := agent.FromEnv()
+	if *provider != "" {
+		cfg = agent.ForProvider(*provider)
+	}
 	if *model != "" {
 		cfg.Model = *model
 	}
@@ -120,6 +124,8 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if *task != "" {
+		s.Headless = true
+		s.AllowVerify = *verify
 		if *verify {
 			kit.Approve = func(action, detail string) bool { return action == "Verify proposed Terraform" }
 		}
@@ -238,6 +244,27 @@ func (a *app) command(ctx context.Context, args []string) error {
 		} else {
 			a.Line("Search    Brave configured")
 		}
+	case "model":
+		if len(args) == 0 {
+			a.Line(a.session.Config.Model)
+			return nil
+		}
+		if len(args) > 2 {
+			return errors.New("usage: model PROVIDER [MODEL]")
+		}
+		next := agent.ForProvider(args[0])
+		if len(args) == 2 {
+			next.Model = args[1]
+		}
+		if err := next.Ready(); err != nil {
+			return err
+		}
+		if len(p.Pending) > 0 && !a.Confirm("Switch model with a pending proposal?", "The new model can receive source and pending changes.") {
+			return nil
+		}
+		a.session.Clear()
+		a.session.Config = next
+		a.Notice("Switched to " + next.Model + ". Conversation history cleared.")
 	case "status":
 		a.Line(a.session.Status())
 	case "clear":

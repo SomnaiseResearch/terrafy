@@ -84,3 +84,14 @@ func TestLocalPolicyProjection(t *testing.T) {
 		t.Fatal("plan available via source reader")
 	}
 }
+func TestFreshDenialPreservesValidation(t *testing.T) {
+	p, err := project.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Root.Close()
+	kit := Kit{Project: p, Verdict: "Root validated", Revision: 1, Checked: 1}
+	if !strings.Contains(kit.Call(t.Context(), "verify_fresh", "{}"), "declined") || kit.Verdict != "Root validated" {
+		t.Fatal("declining a second check erased validation")
+	}
+}
