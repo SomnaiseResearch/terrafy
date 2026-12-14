@@ -334,6 +334,9 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 				input["dir"] = arg
 			}
 		}
+		if name == "scan" {
+			input["deep"] = true // the user asked: run every scanner
+		}
 		cmd := tea.Sequence(echo, m.runTool(toolName, input))
 		return m, cmd
 	}

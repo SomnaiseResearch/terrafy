@@ -529,14 +529,16 @@ type ScanTool struct{ E *Engine }
 
 func (ScanTool) Name() string { return "scan" }
 func (ScanTool) Description() string {
-	return "Scan a module with the installed security and lint scanners (trivy, checkov, tflint, KICS; tfsec and terrascan on request). " +
-		"Findings of different tools about the same issue are merged and ranked by severity. Fix the configuration rather than " +
-		"suppressing findings; scan again after fixing, since a fix can silence one check and break another."
+	return "Scan a module with the built-in policy pack and the installed scanners. By default the fast set runs (policy pack, TFLint, " +
+		"Trivy: the same as the quality gate); deep=true adds checkov and KICS, which take much longer. Findings of different tools " +
+		"about the same issue are merged and ranked by severity; high ratings from a single scanner are marked advisory. Fix the " +
+		"configuration rather than suppressing findings."
 }
 func (ScanTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "dir":{"type":"string"},
-"tools":{"type":"array","items":{"type":"string","enum":["trivy","checkov","tflint","kics","tfsec","terrascan"]}},
+"tools":{"type":"array","items":{"type":"string","enum":["policy","trivy","checkov","tflint","kics","tfsec","terrascan"]},"description":"Exactly these scanners"},
+"deep":{"type":"boolean","description":"Run every installed scanner, including the slow checkov and KICS"},
 "min_severity":{"type":"string","enum":["critical","high","medium","low","info"],"description":"default low"},
 "files":{"type":"array","items":{"type":"string"},"description":"Only report findings in these files (relative to dir)"}},
 "additionalProperties":false}`)
@@ -556,6 +558,7 @@ func (t ScanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	var in struct {
 		Dir         string   `json:"dir"`
 		Tools       []string `json:"tools"`
+		Deep        bool     `json:"deep"`
 		MinSeverity string   `json:"min_severity"`
 		Files       []string `json:"files"`
 	}
@@ -566,7 +569,11 @@ func (t ScanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
-	rep := scan.Run(ctx, dir, t.E.ScanOptions(in.Tools))
+	only := in.Tools
+	if len(only) == 0 && !in.Deep {
+		only = t.E.Cfg.Gate.Scanners
+	}
+	rep := scan.Run(ctx, dir, t.E.ScanOptions(only))
 	min := in.MinSeverity
 	if min == "" {
 		min = t.E.Cfg.Scanners.MinSeverity
