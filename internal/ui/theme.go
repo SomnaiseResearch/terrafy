@@ -150,43 +150,63 @@ func (t *Theme) GradientText(text string, width int) string {
 	return b.String()
 }
 
-// planetRows colors the planet mark from Glacier at the top to Magma at the bottom.
-func (t *Theme) planetRows() []string {
-	stops := t.stops()
-	rev := make([]string, len(stops))
-	for i, s := range stops {
-		rev[len(stops)-1-i] = s
-	}
-	out := make([]string, len(brand.Planet))
-	for i, row := range brand.Planet {
-		hex := brand.GradientAt(rev, float64(i)/float64(len(brand.Planet)-1))
-		out[i] = lipgloss.NewStyle().Foreground(lipgloss.Color(hex)).Render(row)
+// PixelRows renders a pixel grid with half blocks: each terminal cell shows
+// two vertical pixels, the upper as foreground and the lower as background.
+func PixelRows(g [][]string) []string {
+	var out []string
+	for y := 0; y < len(g); y += 2 {
+		var b strings.Builder
+		for x := range g[y] {
+			top := g[y][x]
+			bottom := ""
+			if y+1 < len(g) {
+				bottom = g[y+1][x]
+			}
+			switch {
+			case top != "" && bottom != "":
+				b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(top)).Background(lipgloss.Color(bottom)).Render("▀"))
+			case top != "":
+				b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(top)).Render("▀"))
+			case bottom != "":
+				b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(bottom)).Render("▄"))
+			default:
+				b.WriteByte(' ')
+			}
+		}
+		out = append(out, b.String())
 	}
 	return out
 }
 
-// Logo renders the planet mark with the large wordmark when the terminal is
-// wide enough, otherwise a compact version.
+// Mark returns the terminal mark rows.
+func (t *Theme) Mark() []string { return PixelRows(brand.MarkPixels(t.Dark)) }
+
+// Logo renders the mark with the large wordmark when the terminal is wide
+// enough, otherwise with the compact wordmark.
 func Logo(width int) string {
 	t := Current()
-	planet := t.planetRows()
+	mark := t.Mark()
+	markW := lipgloss.Width(mark[0])
 	tagline := t.Faint.Render(brand.Tagline + "  ·  " + versionLabel())
 	bannerWidth := lipgloss.Width(brand.Banner[0])
-	if width == 0 || width >= bannerWidth+len([]rune(brand.Planet[0]))+6 {
+	if width == 0 || width >= bannerWidth+markW+5 {
 		var lines []string
 		for i := range brand.Banner {
-			lines = append(lines, planet[i]+"   "+t.GradientText(brand.Banner[i], bannerWidth))
+			m := strings.Repeat(" ", markW)
+			if i < len(mark) {
+				m = mark[i]
+			}
+			lines = append(lines, m+"   "+t.GradientText(brand.Banner[i], bannerWidth))
 		}
-		pad := strings.Repeat(" ", len([]rune(brand.Planet[0]))+3)
-		lines = append(lines, pad+tagline)
+		lines = append(lines, strings.Repeat(" ", markW+3)+tagline)
 		return strings.Join(lines, "\n")
 	}
 	word := brand.Wordmark(brand.Name)
 	w := lipgloss.Width(word[0])
-	right := []string{"", t.GradientText(word[0], w), t.GradientText(word[1], w), "", tagline, ""}
+	right := []string{"", "", t.GradientText(word[0], w), t.GradientText(word[1], w), tagline, ""}
 	var lines []string
-	for i := range planet {
-		lines = append(lines, planet[i]+"  "+right[i])
+	for i := range mark {
+		lines = append(lines, mark[i]+"  "+right[min(i, len(right)-1)])
 	}
 	return strings.Join(lines, "\n")
 }

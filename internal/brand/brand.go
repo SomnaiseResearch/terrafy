@@ -29,35 +29,35 @@ const (
 	EnvPrefix = "TERRAFY_"
 )
 
-// Brand colors. The gradient runs from molten rock to a living world, the
-// idea behind terraforming: Magma, Ember, Sun, Lime, Terra, Glacier.
+// Brand colors: a violet family close to the Terraform world, with a cyan
+// spark for the agent. The mark is a terraced stack of infrastructure
+// layers (terra + form) with the spark on top.
 const (
-	Magma   = "#FF4D2E"
-	Ember   = "#FF8F1F"
-	Sun     = "#FFC83D"
-	Lime    = "#A3E635"
-	Terra   = "#2BD576"
-	Glacier = "#2EC5FF"
-	Space   = "#0A0E12"
-	Basalt  = "#121820"
-	Slate   = "#263241"
-	Mist    = "#8A97A6"
-	Fog     = "#E7ECEF"
+	Violet = "#7C3AED"
+	Purple = "#A855F7"
+	Orchid = "#D946EF"
+	Pink   = "#F472B6"
+	Spark  = "#22D3EE"
+	Void   = "#0C0716" // backgrounds
+	Nebula = "#17121F" // panels
+	Dusk   = "#2E2640" // borders
+	Mist   = "#8B86A3" // secondary text
+	Fog    = "#EDE9FE" // text on dark
 )
 
 // Gradient is the brand gradient for dark backgrounds, left to right.
-var Gradient = []string{Magma, Ember, Sun, Lime, Terra, Glacier}
+var Gradient = []string{Violet, Purple, Orchid, Pink}
 
 // GradientLight is the brand gradient for light backgrounds.
-var GradientLight = []string{"#E0391B", "#E8760A", "#D9A20F", "#6FAE12", "#0E9F55", "#0A84B8"}
+var GradientLight = []string{"#5B21B6", "#7E22CE", "#A21CAF", "#BE185D"}
 
 // Palette is the color system of the interface. Values are hex strings so
 // terminal renderers and the SVG generator share them.
 type Palette struct {
-	Primary   string // Terra green: prompt, titles, progress
-	Secondary string // Glacier cyan: links, info
-	Accent    string // Sun: highlights
-	Hot       string // Magma: brand emphasis
+	Primary   string // brand violet: prompt, titles, progress
+	Secondary string // spark cyan: links, info
+	Accent    string // orchid: highlights
+	Hot       string // pink: emphasis
 	Muted     string // secondary text
 	Subtle    string // borders and rules
 	Surface   string // panels and badges
@@ -81,67 +81,111 @@ type Palette struct {
 
 // Dark is the palette for dark terminal backgrounds.
 var Dark = Palette{
-	Primary:   Terra,
-	Secondary: Glacier,
-	Accent:    Sun,
-	Hot:       Magma,
+	Primary:   "#A78BFA",
+	Secondary: Spark,
+	Accent:    "#E879F9",
+	Hot:       Pink,
 	Muted:     Mist,
-	Subtle:    Slate,
-	Surface:   Basalt,
+	Subtle:    Dusk,
+	Surface:   Nebula,
 
-	Create:  Terra,
-	Update:  Sun,
-	Replace: "#FF5FD2",
-	Destroy: "#FF4D4D",
-	Read:    Glacier,
+	Create:  "#4ADE80",
+	Update:  "#FBBF24",
+	Replace: Pink,
+	Destroy: "#F87171",
+	Read:    Spark,
 
 	Critical: "#FF3D6E",
-	High:     "#FF6B4A",
-	Medium:   Sun,
-	Low:      Glacier,
+	High:     "#F87171",
+	Medium:   "#FBBF24",
+	Low:      Spark,
 	Info:     Mist,
 
-	Success: Terra,
-	Warning: Sun,
-	Error:   "#FF4D4D",
+	Success: "#4ADE80",
+	Warning: "#FBBF24",
+	Error:   "#F87171",
 }
 
 // Light is the palette for light terminal backgrounds.
 var Light = Palette{
-	Primary:   "#0E9F55",
-	Secondary: "#0A84B8",
-	Accent:    "#B7791F",
-	Hot:       "#E0391B",
-	Muted:     "#5B6770",
-	Subtle:    "#C9D2D8",
-	Surface:   "#EEF2F0",
+	Primary:   "#6D28D9",
+	Secondary: "#0E7490",
+	Accent:    "#A21CAF",
+	Hot:       "#BE185D",
+	Muted:     "#6B6580",
+	Subtle:    "#D9D3E8",
+	Surface:   "#F3F0FA",
 
-	Create:  "#0E9F55",
-	Update:  "#B7791F",
-	Replace: "#C2189B",
-	Destroy: "#D32F2F",
-	Read:    "#0A84B8",
+	Create:  "#15803D",
+	Update:  "#A16207",
+	Replace: "#BE185D",
+	Destroy: "#B91C1C",
+	Read:    "#0E7490",
 
-	Critical: "#C2185B",
-	High:     "#D84315",
-	Medium:   "#B7791F",
-	Low:      "#0A84B8",
-	Info:     "#5B6770",
+	Critical: "#BE123C",
+	High:     "#B91C1C",
+	Medium:   "#A16207",
+	Low:      "#0E7490",
+	Info:     "#6B6580",
 
-	Success: "#0E9F55",
-	Warning: "#B7791F",
-	Error:   "#D32F2F",
+	Success: "#15803D",
+	Warning: "#A16207",
+	Error:   "#B91C1C",
 }
 
-// Planet is the logo mark: a terraformed planet built from strata. Each
-// line is colored top to bottom from Glacier to Magma.
-var Planet = [6]string{
-	"  ▄▄████▄▄  ",
-	" ██████████ ",
-	"▀▀▀▀▀▀▀▀▀▀▀▀",
-	"████████████",
-	" ▄▄▄▄▄▄▄▄▄▄ ",
-	"    ▄▄▄▄    ",
+// Slab is one layer of the mark.
+type Slab struct {
+	Width int
+	Color string
+	Side  int // pixel rows of the side face
+}
+
+// MarkSlabs are the terraces of the mark, top first.
+func MarkSlabs(dark bool) []Slab {
+	if dark {
+		return []Slab{{6, Orchid, 2}, {12, "#9333EA", 2}, {18, "#6D28D9", 3}}
+	}
+	return []Slab{{6, "#A21CAF", 2}, {12, "#7E22CE", 2}, {18, "#5B21B6", 3}}
+}
+
+// MarkPixels draws the terminal mark as a pixel grid of hex colors ("" is
+// transparent): a cyan caret (the agent's spark and prompt) on a terraced
+// stack, each terrace with a lit top edge, a lit left and a shaded right side.
+func MarkPixels(dark bool) [][]string {
+	const w = 18
+	spark := Spark
+	if !dark {
+		spark = "#0891B2"
+	}
+	c := w / 2
+	row := func() []string { return make([]string, w) }
+	var g [][]string
+	r0, r1 := row(), row()
+	r0[c-1], r0[c] = spark, spark
+	r1[c-2], r1[c+1] = spark, spark
+	g = append(g, r0, r1)
+	for _, s := range MarkSlabs(dark) {
+		x0 := (w - s.Width) / 2
+		x1 := x0 + s.Width
+		top := row()
+		for x := x0; x < x1; x++ {
+			top[x] = Tint(s.Color, 0.35)
+		}
+		g = append(g, top)
+		split := x0 + s.Width*55/100
+		for i := 0; i < s.Side; i++ {
+			side := row()
+			for x := x0; x < x1; x++ {
+				if x < split {
+					side[x] = s.Color
+				} else {
+					side[x] = Shade(s.Color, 0.6)
+				}
+			}
+			g = append(g, side)
+		}
+	}
+	return g
 }
 
 // Banner is the large wordmark in the ANSI Shadow figlet font. Full blocks
@@ -160,7 +204,7 @@ var Banner = [6]string{
 // interpolating linearly in RGB.
 func GradientAt(stops []string, t float64) string {
 	if len(stops) == 0 {
-		return Terra
+		return Violet
 	}
 	if len(stops) == 1 || t <= 0 {
 		return stops[0]
@@ -175,6 +219,15 @@ func GradientAt(stops []string, t float64) string {
 	var c [3]float64
 	for k := range 3 {
 		c[k] = a[k] + (b[k]-a[k])*f
+	}
+	return rgbHex(c)
+}
+
+// Tint mixes a color with white by f (0..1), used for lit faces.
+func Tint(hex string, f float64) string {
+	c := hexRGB(hex)
+	for k := range 3 {
+		c[k] += (255 - c[k]) * f
 	}
 	return rgbHex(c)
 }
