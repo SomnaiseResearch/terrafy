@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 )
 
@@ -85,7 +83,7 @@ func (t SandboxApplyTool) Run(ctx context.Context, env *tools.Env, input json.Ra
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
-	if other := nonAWSProviders(m); len(other) > 0 {
+	if other := sandbox.Unsupported(m); len(other) > 0 {
 		return tools.Errorf("the sandbox emulates AWS only, but this module uses %s. For these providers write terraform tests with mock_provider and run tf_test", strings.Join(other, ", "))
 	}
 	if len(m.ModuleCalls) == 0 && len(m.Resources) == 0 {
@@ -178,33 +176,6 @@ func (t SandboxTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 		fmt.Fprintf(&b, "Configured engine: %s\n", name)
 		return &tools.Result{Content: b.String(), Summary: "sandbox status"}
 	}
-}
-
-// nonAWSProviders lists the providers of a module that the AWS sandbox
-// cannot serve (helpers such as random or tls run anywhere).
-func nonAWSProviders(m *terraform.Module) []string {
-	providers := map[string]bool{}
-	for _, b := range append(append([]terraform.Block{}, m.Resources...), m.DataSources...) {
-		_, src := m.ProviderFor(b.Type, b.Provider)
-		providers[src] = true
-	}
-	var other []string
-	for p := range providers {
-		if p == "hashicorp/aws" {
-			continue
-		}
-		helper := false
-		for _, h := range []string{"hashicorp/random", "hashicorp/null", "hashicorp/local", "hashicorp/tls", "hashicorp/time", "hashicorp/archive"} {
-			if strings.HasPrefix(p, h) {
-				helper = true
-			}
-		}
-		if !helper {
-			other = append(other, p)
-		}
-	}
-	sort.Strings(other)
-	return other
 }
 
 // sandboxDeploy starts the engine and applies the module in a copy of the

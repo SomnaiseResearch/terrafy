@@ -9,8 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -47,10 +45,10 @@ func (g *Gate) deployStage(ctx context.Context, dir string, m *terraform.Module,
 	if len(m.Resources) == 0 && len(m.ModuleCalls) == 0 {
 		return skip("no resources")
 	}
-	if other := nonAWSProviders(m); len(other) > 0 {
+	if other := sandbox.Unsupported(m); len(other) > 0 {
 		return skip("the sandbox emulates AWS only (" + strings.Join(other, ", ") + ")")
 	}
-	if missing := requiredWithoutValues(dir, m); len(missing) > 0 {
+	if missing := sandbox.MissingVariables(dir, m); len(missing) > 0 {
 		return skip("required variables without values: " + strings.Join(missing, ", "))
 	}
 	for _, c := range terraform.ExecConstructs(dir) {
@@ -106,7 +104,7 @@ func (g *Gate) deployStage(ctx context.Context, dir string, m *terraform.Module,
 		return skip(fmt.Sprintf("the sandbox deployment took longer than %s", timeout))
 	default:
 		out = deployOutcome{status: "fail", detail: "apply failed on " + eng.Name}
-		errs := applyErrors(res.ApplyLog)
+		errs := sandbox.ApplyErrors(res.ApplyLog)
 		if len(errs) == 0 {
 			errs = []string{oneLine(res.Error, 300)}
 		}
@@ -141,29 +139,6 @@ func (g *Gate) isChildModule(dir string) bool {
 		}
 	}
 	return false
-}
-
-// requiredWithoutValues lists variables without a default when no tfvars
-// file next to the module could set them.
-func requiredWithoutValues(dir string, m *terraform.Module) []string {
-	var missing []string
-	for _, v := range m.Variables {
-		if !v.HasDefault {
-			missing = append(missing, v.Name)
-		}
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		n := e.Name()
-		if n == "terraform.tfvars" || n == "terraform.tfvars.json" || strings.HasSuffix(n, ".auto.tfvars") || strings.HasSuffix(n, ".auto.tfvars.json") {
-			return nil // values may come from there; apply reports what is still missing
-		}
-	}
-	sort.Strings(missing)
-	return missing
 }
 
 // projectHash hashes the files a sandbox deployment copies. It gives up on
@@ -207,30 +182,4 @@ func projectHash(root string) (string, bool) {
 		return nil
 	})
 	return hex.EncodeToString(h.Sum(nil)), ok
-}
-
-var (
-	applyErrorRE = regexp.MustCompile(`(?m)^(?:│\s*)?Error: (.+)$`)
-	applyWithRE  = regexp.MustCompile(`(?m)^(?:│\s*)?\s*with ([^,\s]+),`)
-)
-
-// applyErrors extracts "address: message" pairs from a terraform apply log.
-func applyErrors(log string) []string {
-	var out []string
-	locs := applyErrorRE.FindAllStringSubmatchIndex(log, -1)
-	for i, loc := range locs {
-		msg := strings.TrimSpace(log[loc[2]:loc[3]])
-		end := len(log)
-		if i+1 < len(locs) {
-			end = locs[i+1][0]
-		}
-		if w := applyWithRE.FindStringSubmatch(log[loc[1]:end]); w != nil {
-			msg = w[1] + ": " + msg
-		}
-		out = append(out, oneLine(msg, 300))
-		if len(out) == 5 {
-			break
-		}
-	}
-	return out
 }

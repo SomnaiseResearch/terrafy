@@ -30,6 +30,11 @@ type Options struct {
 	WorkDir string
 	// Progress receives one line per finished run.
 	Progress func(string)
+	// DeployEngine, when set, deploys AWS results in that sandbox engine
+	// as an extra check (see Deployer).
+	DeployEngine string
+	// Deployer is set by Run from DeployEngine.
+	Deployer *Deployer
 }
 
 // Run executes every task with every variant and checks the results.
@@ -58,6 +63,9 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 		runner = &terraform.Runner{Bin: bin, PluginCacheDir: filepath.Join(home, "cache", "plugins"), Timeout: 10 * time.Minute}
 	}
 	shareProviderCache()
+	if o.DeployEngine != "" && runner != nil {
+		o.Deployer = &Deployer{Engine: o.DeployEngine, Home: home, Runner: runner}
+	}
 
 	if runner != nil {
 		prewarm(ctx, runner, o.WorkDir, o.Progress)
@@ -172,6 +180,9 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 	_ = os.RemoveAll(checkDir)
 	if err := copyTerraform(ws, checkDir); err == nil {
 		res.Checks = Check(ctx, t, checkDir, runner)
+		if o.Deployer != nil {
+			o.Deployer.Check(ctx, t, checkDir, &res.Checks)
+		}
 	} else {
 		res.Checks = Check(ctx, t, ws, runner)
 	}
@@ -213,7 +224,7 @@ func shareProviderCache() {
 
 // Rescore checks the workspaces of earlier results again with the current
 // checks, without new model runs. Use it after fixing a check.
-func Rescore(ctx context.Context, results []Result, tasks []Task) []Result {
+func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine string) []Result {
 	shareProviderCache()
 	byID := map[string]Task{}
 	for _, t := range tasks {
@@ -230,6 +241,10 @@ func Rescore(ctx context.Context, results []Result, tasks []Task) []Result {
 	if bin != nil {
 		runner = &terraform.Runner{Bin: bin, PluginCacheDir: filepath.Join(home, "cache", "plugins"), Timeout: 10 * time.Minute}
 	}
+	var deployer *Deployer
+	if deployEngine != "" && runner != nil {
+		deployer = &Deployer{Engine: deployEngine, Home: home, Runner: runner}
+	}
 	out := make([]Result, len(results))
 	for i, r := range results {
 		out[i] = r
@@ -242,6 +257,9 @@ func Rescore(ctx context.Context, results []Result, tasks []Task) []Result {
 			dir = r.Workspace
 		}
 		out[i].Checks = Check(ctx, t, dir, runner)
+		if deployer != nil {
+			deployer.Check(ctx, t, dir, &out[i].Checks)
+		}
 	}
 	return out
 }

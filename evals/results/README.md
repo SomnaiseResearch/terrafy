@@ -7,6 +7,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 3 | 2026-12-14 | bare | 24/25 | 12.7 | 61 s | 222k (94%) |
 | 3 | 2026-12-14 | full | 25/25 | 39.6 | 334 s | 763k (96%) |
 | 4 | 2026-12-14 | full | 25/25 | 37.7 | 108 s | 1013k (97%) |
+| 5 (repository tasks, 3 runs each) | 2026-12-15 | bare | 6/6 | 10.3 | 10 s | 33k (86%) |
+| 5 (repository tasks, 3 runs each) | 2026-12-15 | full | 6/6 | 9.0 | 16 s | 59k (85%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -17,6 +19,9 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Tokens went up on a few large tasks** (three-tier, GKE, AKS, GitHub OIDC), mostly from extra web searches and bash calls. With one run per task this is within run to run variance; 97% of the input was cached.
 - **The single round 4 failure was the harness**: two concurrent runs shared the provider cache and one init saw a checksum mismatch. The checker now retries such an init once with a clean `.terraform`.
 
+- **The first repository tasks are too easy.** Round 5 ran `repo-aws-dlq` (a dead-letter queue added to a shared module and exposed in two environments) and `repo-gcp-staging` (a third environment with its own state) three times per variant: every run of both variants passed. A first attempt at round 5 lost two runs to the provider cache race described above; it was discarded and run again after the fix.
+
 ## Next
 
-Repository tasks (`repo-*`) change several modules and environments at once; they are where agents differ. Run them with both variants and several runs each.
+- `eval --deploy` and `eval rescore --deploy` apply every AWS result in the local sandbox and destroy it again, which shows mistakes only an apply finds. Rescoring rounds 3 and 4 with it needs no model calls.
+- Harder repository tasks: moves across module boundaries with existing state, and changes where the obvious edit replaces a stateful resource.

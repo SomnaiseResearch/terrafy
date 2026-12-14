@@ -16,7 +16,7 @@ import (
 func init() { extraCommands = append(extraCommands, newEvalCmd) }
 
 func newEvalCmd() *cobra.Command {
-	var tasksDir, model, effort, out, only string
+	var tasksDir, model, effort, out, only, deploy string
 	var variants []string
 	var runs, parallel, maxTurns int
 	var timeout time.Duration
@@ -60,7 +60,7 @@ func newEvalCmd() *cobra.Command {
 			defer cancel()
 			results, err := eval.Run(ctx, eval.Options{
 				Tasks: tasks, Variants: variants, Model: model, Effort: effort, Runs: runs, Parallel: parallel,
-				MaxTurns: maxTurns, Timeout: timeout, WorkDir: work,
+				MaxTurns: maxTurns, Timeout: timeout, WorkDir: work, DeployEngine: deploy,
 				Progress: func(s string) { fmt.Fprintln(os.Stderr, s) },
 			})
 			if werr := eval.WriteJSONL(filepath.Join(out, "results.jsonl"), results); werr != nil {
@@ -85,12 +85,14 @@ func newEvalCmd() *cobra.Command {
 	cmd.Flags().IntVar(&maxTurns, "max-turns", 80, "model requests per run")
 	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Minute, "time limit per run")
 	cmd.Flags().StringVar(&out, "out", "", "results directory (default evals/results/<time>)")
+	cmd.Flags().StringVar(&deploy, "deploy", "", "also deploy AWS results in this local sandbox engine and destroy them (floci, aws-emulator, moto, localstack); needs Docker")
+	cmd.Flags().Lookup("deploy").NoOptDefVal = "floci"
 	cmd.AddCommand(newRescoreCmd())
 	return cmd
 }
 
 func newRescoreCmd() *cobra.Command {
-	var tasksDir, only string
+	var tasksDir, only, deploy string
 	cmd := &cobra.Command{
 		Use:   "rescore <results dir>",
 		Short: "Check the workspaces of an earlier run again with the current checks (no model calls)",
@@ -120,7 +122,7 @@ func newRescoreCmd() *cobra.Command {
 				}
 				tasks = sel
 			}
-			rescored := eval.Rescore(cmd.Context(), results, tasks)
+			rescored := eval.Rescore(cmd.Context(), results, tasks, deploy)
 			path := filepath.Join(args[0], "results.rescored.jsonl")
 			_ = os.Remove(path)
 			if err := eval.WriteJSONL(path, rescored); err != nil {
@@ -140,5 +142,7 @@ func newRescoreCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&tasksDir, "tasks", filepath.Join("evals", "tasks"), "directory with task YAML files")
 	cmd.Flags().StringVar(&only, "only", "", "comma-separated task ids to check again (the others keep their last result)")
+	cmd.Flags().StringVar(&deploy, "deploy", "", "also deploy AWS results in this local sandbox engine and destroy them (floci, aws-emulator, moto, localstack); needs Docker")
+	cmd.Flags().Lookup("deploy").NoOptDefVal = "floci"
 	return cmd
 }

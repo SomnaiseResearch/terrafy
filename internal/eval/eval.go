@@ -124,6 +124,12 @@ type Checks struct {
 	TestsPassed    int      `json:"tests_passed,omitempty"`
 	// Pass: syntax, validate, intent and security all hold.
 	Pass bool `json:"pass"`
+	// Deploy is the optional sandbox deployment (see Deployer): pass,
+	// fail, skip or gap; empty when it did not run.
+	Deploy          string   `json:"deploy,omitempty"`
+	DeployNote      string   `json:"deploy_note,omitempty"`
+	DeployErrors    []string `json:"deploy_errors,omitempty"`
+	DeployResources int      `json:"deploy_resources,omitempty"`
 }
 
 // Check runs every check on a workspace. runner may be nil (validate is
@@ -441,6 +447,8 @@ type Summary struct {
 	Intent   int
 	Secure   int
 	Pass     int
+	Deployed int // deployments that ran and passed
+	Deploys  int // deployments that ran conclusively (pass or fail)
 	Cost     float64
 	Seconds  float64
 	Tools    float64
@@ -476,6 +484,13 @@ func Summarize(results []Result) []Summary {
 		if r.Checks.Pass {
 			s.Pass++
 		}
+		switch r.Checks.Deploy {
+		case DeployPass:
+			s.Deployed++
+			s.Deploys++
+		case DeployFail:
+			s.Deploys++
+		}
 		s.Cost += r.Cost
 		s.Seconds += r.Seconds
 		s.Tools += float64(r.ToolCalls)
@@ -494,7 +509,17 @@ func Summarize(results []Result) []Summary {
 func Markdown(results []Result, model string, started time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Terrafy evaluation\n\nModel: `%s`. Started %s. One run per task and variant unless noted.\n\n", model, started.Format("2006-01-02 15:04"))
-	b.WriteString("| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Avg tool calls | Avg time | Avg tokens in (cached) | Avg tokens out | Total cost |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	deployed := false
+	for _, r := range results {
+		if r.Checks.Deploy != "" {
+			deployed = true
+		}
+	}
+	if deployed {
+		b.WriteString("| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Deploys (sandbox) | Avg tool calls | Avg time | Avg tokens in (cached) | Avg tokens out | Total cost |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	} else {
+		b.WriteString("| Variant | Runs | Syntax | Validate | Intent | Secure | All four | Avg tool calls | Avg time | Avg tokens in (cached) | Avg tokens out | Total cost |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	}
 	pct := func(n, d int) string {
 		if d == 0 {
 			return "n/a"
@@ -511,8 +536,12 @@ func Markdown(results []Result, model string, started time.Time) string {
 		if s.Cost > 0 {
 			cost = fmt.Sprintf("$%.3f", s.Cost)
 		}
-		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s | %.1f | %.0f s | %dk (%d%%) | %dk | %s |\n", s.Variant, s.Runs,
-			pct(s.Syntax, s.Runs), pct(s.Validate, s.Runs), pct(s.Intent, s.Runs), pct(s.Secure, s.Runs), pct(s.Pass, s.Runs),
+		deployCol := ""
+		if deployed {
+			deployCol = " " + pct(s.Deployed, s.Deploys) + " |"
+		}
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %s |%s %.1f | %.0f s | %dk (%d%%) | %dk | %s |\n", s.Variant, s.Runs,
+			pct(s.Syntax, s.Runs), pct(s.Validate, s.Runs), pct(s.Intent, s.Runs), pct(s.Secure, s.Runs), pct(s.Pass, s.Runs), deployCol,
 			s.Tools/float64(runs), s.Seconds/float64(runs), s.Input/runs/1000, cachedPct, s.Output/runs/1000, cost)
 	}
 	b.WriteString("\n## Per task\n\n| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n")
@@ -545,6 +574,12 @@ func Markdown(results []Result, model string, started time.Time) string {
 		}
 		if r.Checks.Suppressions > 0 {
 			notes = append(notes, fmt.Sprintf("%d suppression(s)", r.Checks.Suppressions))
+		}
+		switch r.Checks.Deploy {
+		case DeployFail:
+			notes = append(notes, "deploy failed: "+strings.Join(trimList(r.Checks.DeployErrors, 2), "; "))
+		case DeployGap:
+			notes = append(notes, "deploy inconclusive (emulator gap)")
 		}
 		note := strings.ReplaceAll(strings.Join(notes, " · "), "|", "/")
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %d | %.0f s | %s |\n", r.Task, r.Cloud, r.Kind, r.Variant,
