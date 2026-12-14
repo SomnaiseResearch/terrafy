@@ -124,6 +124,8 @@ solution:
       features {}
     }
 
+    data "azurerm_client_config" "current" {}
+
     resource "azurerm_resource_group" "platform" {
       name     = "rg-platform"
       location = "westeurope"
@@ -178,6 +180,7 @@ solution:
 
       azure_active_directory_role_based_access_control {
         azure_rbac_enabled = true
+        tenant_id          = data.azurerm_client_config.current.tenant_id
       }
 
       oms_agent {
