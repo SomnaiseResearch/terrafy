@@ -1,0 +1,236 @@
+# Configuration
+
+Terrafy reads TOML files in layers. Later layers override earlier ones; list settings such as `permissions.allow` accumulate.
+
+| Layer | Path | Notes |
+|---|---|---|
+| Defaults | built in | `terrafy config show` prints the merged result |
+| User | `~/.terrafy/config.toml` | `TERRAFY_HOME` moves `~/.terrafy` |
+| Project | `.terrafy/config.toml` | Commit it to share settings with your team |
+| Local project | `.terrafy/config.local.toml` | For personal overrides; keep it out of version control |
+| Environment | `TERRAFY_*` variables | See [below](#environment-variables) |
+| Flags | `terrafy --help` | For one session |
+
+`terrafy config path` prints the paths. `terrafy config show` prints the effective configuration and lists the project settings that were ignored.
+
+## Trust
+
+Some settings can run code or redirect credentials:
+
+- `hooks` and `mcp_servers` start programs;
+- `providers` can point the API key at another server;
+- `permissions.allow` loosens approvals;
+- `terraform.binary` replaces Terraform;
+- `target = "cloud"` unlocks real applies;
+- `cloud.*` profiles and projects select accounts;
+- `policy.dirs` loads policy code.
+
+Terrafy reads these settings from a project file only after you trust the project. To trust it, run `terrafy config trust` in the project or pass `--trust`. Until then, the project file may only make Terrafy stricter:
+
+- `permissions.mode = "plan"`, extra `deny` and `ask` rules;
+- a stricter `gate`, or a higher `policy.profile`;
+- `enabled = false` for a cloud.
+
+It can never switch the quality gate or the policy engine off, disable scanners or relax `gate.fail_on`. Skills, slash commands and policies from the project load only for trusted projects too.
+
+## Top level
+
+| Key | Default | Meaning |
+|---|---|---|
+| `model` | detected | Main model as `provider/model`, e.g. `anthropic/claude-opus-5-5` or `deepseek/deepseek-flash`. Without it, Terrafy picks the first provider with a key in the environment. |
+| `small_model` | none | Cheaper model for explore sub-agents. Reviews and the main conversation always use `model`. |
+| `effort` | `high` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`, clamped to what the model supports |
+| `max_turns` | `200` | Model requests per prompt before Terrafy stops |
+| `max_output_tokens` | `64000` | Cap for one model response (lowered to the model's maximum) |
+| `target` | `sandbox` | `sandbox` (applies only to the local emulator), `cloud` (real applies, each confirmed) or `none` (plan only) |
+
+## `[providers.<id>]`
+
+Built-in providers are `anthropic`, `openai`, `deepseek`, `openrouter`, `gemini`, `mistral`, `groq`, `xai`, `together`, `fireworks`, `ollama`, `lmstudio` and `vllm`. They work with their usual environment variable, for example `ANTHROPIC_API_KEY` or `DEEPSEEK_API_KEY`. Anthropic also accepts `ANTHROPIC_AUTH_TOKEN` and profiles created with `ant auth login`. Add a section only to change a provider or to add a new one:
+
+```toml
+[providers.corp]
+type = "openai"                       # "anthropic" or "openai" (Chat Completions)
+base_url = "https://llm.example.com/v1"
+api_key_env = "CORP_LLM_KEY"
+models = ["corp-coder-large"]
+```
+
+| Key | Meaning |
+|---|---|
+| `type` | Wire protocol: `anthropic` or `openai` |
+| `base_url` | API endpoint |
+| `api_key_env` | Environment variable that holds the key (preferred) |
+| `api_key` | Literal key. Avoid it: keys in files leak. |
+| `headers` | Extra headers for every request |
+| `models` | Model IDs offered in `/model` |
+| `max_tokens_field` | `max_tokens` or `max_completion_tokens` (OpenAI protocol) |
+| `reasoning_effort` | Send `reasoning_effort` (OpenAI protocol) |
+| `replay_reasoning` | Send reasoning back on assistant turns. DeepSeek's thinking mode requires it. |
+| `fallbacks` | Server-side refusal fallbacks (Anthropic protocol; on by default where supported) |
+
+## `[models."provider/model"]`
+
+Corrects or adds metadata for a model, for example a local model:
+
+```toml
+[models."ollama/qwen3-coder:30b"]
+context_window = 262144
+max_output = 32768
+input_price = 0
+output_price = 0
+reasoning = true
+```
+
+The keys are `context_window`, `max_output`, `input_price`, `output_price`, `cache_read_price` and `cache_write_price` (prices in USD per million tokens), and `reasoning`.
+
+## `[permissions]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mode` | `default` | `default`, `accept-edits`, `plan` or `auto`; see the README |
+| `allow` | none | Rules that run without asking |
+| `ask` | none | Rules that always ask, also in `auto` mode |
+| `deny` | none | Rules that are refused |
+| `protected_paths` | state files, cloud credentials, keys, `.env` | Glob patterns that are never read or written. Use `tf_state` for read-only state inspection. |
+
+A rule is a tool name with an optional pattern: `bash(terraform plan*)`, `edit(modules/**)`, `tf_plan`, `web_fetch(registry.terraform.io*)`. For `bash`, a chained command (`cd x && terraform plan`) is allowed only when every part is read-only or covered by an allow rule, and a deny rule matches any part. Dangerous commands such as `terraform apply`, `state rm`, deleting cloud resources or `rm -rf` always ask; some are refused outright.
+
+## `[terraform]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `binary` | detected | `terraform`, `tofu` or a path |
+| `plugin_cache_dir` | `~/.terrafy/cache/plugins` | Shared provider cache, so providers download once |
+| `auto_format` | `true` | Format every `.tf` file the agent writes |
+| `timeout` | `15m` | Limit for one Terraform command |
+
+## `[gate]`
+
+The quality gate runs before the agent finishes a turn that changed `.tf` files.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Run the gate |
+| `max_rounds` | `3` | How often the gate may send the agent back. Research found that repair loops stop improving after about three rounds. |
+| `validate` | `true` | Run `terraform validate` |
+| `lint` | `true` | Run TFLint when installed |
+| `security` | `true` | Run the policy pack and installed scanners |
+| `fail_on` | `high` | Lowest severity that blocks: `critical`, `high`, `medium` or `low` |
+
+## `[scanners]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | all installed | Limit scanning to these tools: `policy`, `trivy`, `checkov`, `tflint`, `kics`, `tfsec`, `terrascan` |
+| `disabled` | none | Remove tools. `tfsec` and `terrascan` are off by default: tfsec is part of Trivy now, and terrascan is archived. |
+| `min_severity` | `low` | Hide findings below this severity in reports |
+| `timeout` | `5m` | Limit for one scanner run |
+
+## `[policy]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `profile` | `baseline` | `baseline`, `cis` or `off`; see [policies.md](policies.md) |
+| `dirs` | none | Directories with your own `.rego` files. `~/.terrafy/policies` is always loaded when it exists. |
+
+## `[sandbox]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `engine` | `auto` | `aws-emulator`, `floci`, `moto` or `localstack`. `auto` picks the AWS Emulator. An emulator that is already running is reused. |
+| `image` | engine default | Container image override |
+| `port` | engine default | Host port of the emulator |
+| `endpoint` | none | Use an emulator that is already running at this URL |
+
+## `[cloud.aws]`, `[cloud.azure]`, `[cloud.gcp]`
+
+Settings for the read-only `cloud_context` tool. It uses your existing CLI login.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | `false` keeps the agent out of this cloud |
+| `profile`, `region` (AWS) | CLI default | AWS profile and region |
+| `subscription` (Azure) | CLI default | Subscription ID or name |
+| `project`, `region` (GCP) | none | Project used when the agent names none |
+
+Use a read-only identity for this: the tool only reads, but your credentials are what it reads with.
+
+## `[context]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `management` | `self` | `self` gives the model a meter line and the `context` tool to prune and summarize its own history; emergency compaction is the fallback. `auto` compacts at `compact_at`. `off` does neither. |
+| `project_files` | `TERRAFY.md`, `AGENTS.md`, `CLAUDE.md` | Instruction files read from the project root |
+| `map_budget` | `12000` | Bytes of the workspace map in the system prompt |
+| `compact_at` | `0.8` | Share of the context window that triggers compaction in `auto` mode |
+| `tool_output_limit` | `30000` | Maximum characters of one tool result |
+
+## `[web]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `search` | `auto` | `brave`, `tavily`, `exa`, `searxng` or `duckduckgo`. `auto` uses the first one with a key (`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`), then SearXNG, then DuckDuckGo. |
+| `searx_url` | none | Base URL of a SearXNG instance |
+
+## `[ui]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `theme` | `auto` | `auto`, `dark` or `light` |
+| `show_thinking` | `true` | Show summarized model reasoning |
+
+## `[hooks]`
+
+Hooks use the Claude Code format: an event name, a tool-name matcher and commands. The command receives the event as JSON on stdin. Exit code 2 blocks the action and sends stderr to the model.
+
+```toml
+[[hooks.PreToolUse]]
+matcher = "bash"
+hooks = [{ type = "command", command = "~/.terrafy/hooks/no-prod.sh", timeout = 10 }]
+
+[[hooks.PostToolUse]]
+matcher = "write|edit"
+hooks = [{ type = "command", command = "tflint --chdir \"$TERRAFY_PROJECT_DIR\"" }]
+```
+
+The events are `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`. `TERRAFY_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` hold the project root.
+
+## `[mcp_servers.<name>]`
+
+```toml
+[mcp_servers.terraform]
+command = "docker"
+args = ["run", "-i", "--rm", "hashicorp/terraform-mcp-server"]
+
+[mcp_servers.internal-docs]
+type = "http"
+url = "https://mcp.example.com/mcp"
+headers = { Authorization = "Bearer ${DOCS_TOKEN}" }
+```
+
+The keys are `type` (`stdio` or `http`), `command`, `args`, `env`, `url`, `headers` and `disabled`. Tools appear to the model as `mcp__<server>__<tool>`. `terrafy mcp` tests the connections.
+
+## Environment variables
+
+| Variable | Overrides |
+|---|---|
+| `TERRAFY_HOME` | the `~/.terrafy` directory |
+| `TERRAFY_MODEL`, `TERRAFY_SMALL_MODEL` | `model`, `small_model` |
+| `TERRAFY_EFFORT` | `effort` |
+| `TERRAFY_MODE` | `permissions.mode` |
+| `TERRAFY_TARGET` | `target` |
+| `TERRAFY_THEME` | `ui.theme` (`dark` or `light` also skips the terminal color query) |
+| `TERRAFY_TERRAFORM_BINARY` | `terraform.binary` |
+| `TERRAFY_TUI_LOG` | file for interface debug logs (never contains environment values) |
+
+## Files Terrafy uses
+
+| Path | Content |
+|---|---|
+| `~/.terrafy/config.toml` | User configuration |
+| `~/.terrafy/sessions/` | Conversations as JSONL, per project, for `-c` and `-r` |
+| `~/.terrafy/cache/` | Provider schemas, registry docs, plugin cache |
+| `~/.terrafy/skills/`, `commands/`, `policies/` | Your skills, slash commands and Rego policies |
+| `~/.terrafy/trust.json` | Trusted projects |
+| `TERRAFY.md` | Project instructions (`/init` writes a first version) |
