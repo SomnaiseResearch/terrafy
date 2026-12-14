@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
@@ -83,6 +84,52 @@ var hclStart = hclStartPos()
 type Gate struct {
 	E   *Engine
 	Env *tools.Env
+
+	mu        sync.Mutex
+	prev      map[string]map[string]bool // module dir -> scanner finding keys of the last check
+	prevFiles map[string]map[string]bool // module dir -> files the last check covered (nil: all)
+}
+
+// compareRound records this round's scanner findings for dir and returns
+// which of them are new since the previous check of the same files, and
+// how many earlier findings are gone. Fixes that trade one finding for
+// another are a known failure mode of repair loops.
+func (g *Gate) compareRound(dir string, keys map[string]string, files []string) (isNew map[string]bool, resolved int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.prev == nil {
+		g.prev = map[string]map[string]bool{}
+		g.prevFiles = map[string]map[string]bool{}
+	}
+	prev, had := g.prev[dir]
+	prevFiles := g.prevFiles[dir]
+	covered := func(file string) bool { return prevFiles == nil || prevFiles[file] }
+	isNew = map[string]bool{}
+	cur := map[string]bool{}
+	for k, file := range keys {
+		cur[k] = true
+		if had && !prev[k] && covered(file) {
+			isNew[k] = true
+		}
+	}
+	if had {
+		for k := range prev {
+			if !cur[k] {
+				resolved++
+			}
+		}
+	}
+	g.prev[dir] = cur
+	if len(files) == 0 {
+		g.prevFiles[dir] = nil
+	} else {
+		fs := map[string]bool{}
+		for _, f := range files {
+			fs[f] = true
+		}
+		g.prevFiles[dir] = fs
+	}
+	return isNew, resolved
 }
 
 type gateFinding struct {
@@ -222,7 +269,17 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				min = "high"
 			}
 			blocking := 0
-			for _, f := range scan.Filter(rep.Findings, "medium", relFiles) {
+			shown := scan.Filter(rep.Findings, "medium", relFiles)
+			keys := map[string]string{}
+			keyOf := func(f scan.Finding) string { return f.Tool + "|" + f.RuleID + "|" + f.Resource + "|" + f.File }
+			for _, f := range shown {
+				keys[keyOf(f)] = f.File
+			}
+			isNew, resolved := g.compareRound(dir, keys, relFiles)
+			if resolved > 0 {
+				passed = append(passed, fmt.Sprintf("%d finding(s) resolved since the last check", resolved))
+			}
+			for _, f := range shown {
 				isBlocking := scan.AtLeast(f.Severity, min)
 				if isBlocking {
 					blocking++
@@ -236,6 +293,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					id += ", " + strings.Join(f.Also, ", ")
 				}
 				text := fmt.Sprintf("%s [%s] %s %s: %s (%s)", f.Tool, f.Severity, loc, f.Resource, f.Title, id)
+				if isNew[keyOf(f)] {
+					text = "NEW since the last check (did a fix introduce it?) " + text
+				}
 				if f.Resolution != "" {
 					text += " Fix: " + oneLine(f.Resolution, 160)
 				}

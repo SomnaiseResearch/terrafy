@@ -63,6 +63,9 @@ func (t SandboxApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools
 	for _, v := range in.Verify {
 		a.Preview += "verify: " + v + "\n"
 	}
+	if a.Risk != tools.RiskForbidden {
+		execRisk(&a, abs, "plan", "apply")
+	}
 	return a, nil
 }
 

@@ -272,8 +272,10 @@ func (t PlanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action,
 		return tools.Action{}, err
 	}
 	abs, _ := env.Resolve(in.Dir)
-	return tools.Action{Tool: "tf_plan", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terraform plan in " + env.Rel(abs),
-		Target: env.Rel(abs), RuleHint: "tf_plan", Reasons: []string{"reads state and cloud APIs with your credentials (no changes)"}}, nil
+	a := tools.Action{Tool: "tf_plan", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terraform plan in " + env.Rel(abs),
+		Target: env.Rel(abs), RuleHint: "tf_plan", Reasons: []string{"reads state and cloud APIs with your credentials (no changes)"}}
+	execRisk(&a, abs, "plan")
+	return a, nil
 }
 
 func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
@@ -477,6 +479,9 @@ func (t TestTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action,
 	if applies, reasons := testSafety(abs); applies {
 		a.Risk = tools.RiskDangerous
 		a.Reasons = append(reasons, "these runs create and destroy real cloud resources")
+		execRisk(&a, abs, "plan", "apply")
+	} else {
+		execRisk(&a, abs, "plan")
 	}
 	return a, nil
 }
@@ -604,6 +609,7 @@ func (t ApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 	}
 	a.Preview = p.Analysis.Summary()
 	a.Reasons = []string{"changes real infrastructure in your cloud account"}
+	execRisk(&a, abs, "apply")
 	return a, nil
 }
 
