@@ -40,9 +40,10 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - `tf_docs` fetches the registry documentation for the same version.
 - **A quality gate before every answer.** When a turn changed `.tf` files, Terrafy checks them with:
   - the provider schema and `terraform validate`;
-  - TFLint, the built-in policy pack and every installed scanner.
+  - structure checks: version pins, typed and documented variables and outputs, no providers in child modules, naming;
+  - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request).
 
-  It keeps working until blocking findings are fixed, for at most three rounds by default.
+  The interface shows the stages live. Terrafy keeps working until blocking findings are fixed, for at most three rounds by default.
 - **Security that serves the goal.**
   - 44 Rego policies run in process. Almost all of them implement a CIS Foundations Benchmark control. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
   - Functional errors come first and high findings block. Medium and low findings are suggestions.
@@ -54,7 +55,10 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - `moved` hints for renames.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are the official AWS Emulator, Floci, moto and LocalStack. Real credentials are removed from the environment.
 - **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources. This helps with imports and with references to existing infrastructure.
-- **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool, and emergency compaction is the fallback.
+- **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool; whatever it removes is archived and can be recalled by id, and emergency compaction is the fallback.
+- **Goals.** `/goal <what must be true>` or `--goal` keeps Terrafy working across turns until an independent check confirms the goal from evidence in the conversation, within a round budget.
+- **Sub-agents.** The `task` tool delegates exploration and independent reviews to sub-agents with a fresh context and read-only tools.
+- **A guide for every project.** `terrafy init` collects facts from the files (modules, backends, versions, conventions, tooling) and writes an `AGENTS.md` that Terrafy and other coding agents follow.
 - **Your choice of model.**
   - Anthropic, with Claude Opus 5.5 as the default.
   - DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq, xAI, Together and Fireworks.
@@ -125,8 +129,10 @@ Inside the interface, type `/` for commands:
 | `/target` | Choose where changes may be applied |
 | `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
 | `/sandbox` | Show, start or stop the local emulator |
+| `/goal` | Keep working until an independent check confirms a goal |
+| `/graph` | Show the resources of a module as a dependency tree |
 | `/undo` | Revert the files changed in the last turn |
-| `/init` | Write a `TERRAFY.md` with the project's conventions |
+| `/init` | Write `AGENTS.md`, the project guide for agents |
 | `/cost` | Show tokens and cost of the session |
 | `/help` | List everything else |
 
@@ -161,12 +167,26 @@ terrafy scan --format sarif > terrafy.sarif   # for GitHub code scanning
 terrafy scan --profile cis --fail-on medium   # stricter audit
 terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan --from plan.json                 # blast radius of an existing plan
+terrafy graph modules/network                 # dependency tree of a module
+terrafy init                                  # write AGENTS.md for this repository (uses a model)
 terrafy schema aws_s3_bucket_lifecycle_configuration
 terrafy docs azurerm_key_vault --section arguments
 terrafy sandbox up                            # start the local AWS emulator and print its environment
 terrafy skills                                # list skills
 terrafy mcp                                   # connect to configured MCP servers and list their tools
 ```
+
+In GitHub Actions, the bundled action runs the scan and uploads SARIF to code scanning:
+
+```yaml
+- uses: SomnaiseResearch/terra@v0.1.0
+  with:
+    path: infra
+    profile: cis
+    fail-on: high
+```
+
+With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.
 
 ## Security checks
 
@@ -241,6 +261,10 @@ region  = "eu-central-1"
 ```
 
 Project files can execute code or redirect credentials through hooks, MCP servers, providers and allow rules. Terrafy therefore applies them only after you trust the project with `terrafy config trust` or `--trust`. Until then, a project file can only make Terrafy stricter. See [docs/configuration.md](docs/configuration.md) for every setting.
+
+## Evaluation
+
+`terrafy eval` measures the agent on Terraform tasks for AWS, Azure and Google Cloud and compares it with a general coding agent that uses the same model and harness without the Terraform engine. The tasks range from secure greenfield builds and requests that say nothing about security to refactors with `moved` blocks, imports, provider upgrades, `terraform test` suites and large multi-service platforms. Each run is checked stage by stage on a fresh copy: syntax, `terraform validate`, intent checks written in Rego, high security findings and, where asked, `terraform test`. See `evals/tasks` and `internal/eval`.
 
 ## Status
 
