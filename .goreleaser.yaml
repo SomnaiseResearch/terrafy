@@ -1,0 +1,36 @@
+version: 2
+project_name: terrafy
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - main: ./cmd/terrafy
+    binary: terrafy
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/SomnaiseResearch/terra/internal/buildinfo.Version={{.Version}}
+      - -X github.com/SomnaiseResearch/terra/internal/buildinfo.Commit={{.ShortCommit}}
+      - -X github.com/SomnaiseResearch/terra/internal/buildinfo.Date={{.Date}}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "terrafy_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:"]

@@ -1,0 +1,14 @@
+- id: terrafy-check
+  name: terrafy check
+  description: Schema, validate, lint, policy and scanner checks on Terraform modules
+  entry: terrafy check
+  language: system
+  files: \.tf$
+  pass_filenames: false
+- id: terrafy-scan
+  name: terrafy scan
+  description: Policy pack and installed scanners; fails on high findings
+  entry: terrafy scan --fail-on high
+  language: system
+  files: \.tf$
+  pass_filenames: false

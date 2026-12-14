@@ -1,0 +1,59 @@
+name: Terrafy check
+description: Run the Terrafy quality gate and security scan on Terraform code and upload the findings to code scanning.
+branding:
+  icon: shield
+  color: purple
+inputs:
+  path:
+    description: Directory of the Terraform module to check
+    default: "."
+  profile:
+    description: Policy profile (baseline or cis)
+    default: baseline
+  fail-on:
+    description: Fail when a finding has at least this severity (critical, high, medium, low); empty never fails
+    default: high
+  version:
+    description: Terrafy version (a release tag such as v0.1.0, or latest)
+    default: latest
+  upload-sarif:
+    description: Upload the findings as SARIF to GitHub code scanning
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Install Terrafy
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        os=$(uname -s | tr '[:upper:]' '[:lower:]')
+        arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
+        tag="$VERSION"
+        if [ "$tag" = "latest" ]; then tag=$(gh release view --repo SomnaiseResearch/terra --json tagName -q .tagName); fi
+        gh release download "$tag" --repo SomnaiseResearch/terra --pattern "terrafy_${tag#v}_${os}_${arch}.tar.gz" --dir "$RUNNER_TEMP"
+        tar -xzf "$RUNNER_TEMP"/terrafy_*.tar.gz -C "$RUNNER_TEMP" terrafy
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+    - name: Scan
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        PROFILE: ${{ inputs.profile }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -uo pipefail
+        args=(--profile "$PROFILE" --format sarif)
+        if [ -n "$FAIL_ON" ]; then args+=(--fail-on "$FAIL_ON"); fi
+        terrafy scan "${args[@]}" > "$RUNNER_TEMP/terrafy.sarif"
+        echo "exit=$?" >> "$GITHUB_ENV"
+    - name: Upload SARIF
+      if: ${{ inputs.upload-sarif == 'true' && always() }}
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ runner.temp }}/terrafy.sarif
+        category: terrafy
+    - name: Result
+      shell: bash
+      run: exit "${exit:-0}"
