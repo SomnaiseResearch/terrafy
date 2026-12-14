@@ -33,6 +33,7 @@ jobs:
         run: |
           go test -race ./...
           go build -trimpath -o terra ./cmd/terra
+          python3 scripts/acceptance.py ./terra
       - name: Validate the example and review a plan
         run: |
           ./terra -C examples/hello check
