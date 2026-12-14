@@ -252,7 +252,7 @@ func sourceOf(body *hclsyntax.Body, src []byte, unknown []string, vars, locals m
 				continue
 			}
 			r := a.Expr.Range()
-			if r.Start.Byte >= 0 && r.End.Byte <= len(src) && r.Start.Byte < r.End.Byte && r.End.Byte-r.Start.Byte < 4000 {
+			if r.Start.Byte >= 0 && r.End.Byte <= len(src) && r.Start.Byte < r.End.Byte && r.End.Byte-r.Start.Byte < 64000 {
 				out[key] = substituteKnown(string(src[r.Start.Byte:r.End.Byte]), vars, locals)
 			}
 		}

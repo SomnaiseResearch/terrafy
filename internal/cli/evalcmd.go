@@ -90,7 +90,7 @@ func newEvalCmd() *cobra.Command {
 }
 
 func newRescoreCmd() *cobra.Command {
-	var tasksDir string
+	var tasksDir, only string
 	cmd := &cobra.Command{
 		Use:   "rescore <results dir>",
 		Short: "Check the workspaces of an earlier run again with the current checks (no model calls)",
@@ -103,6 +103,22 @@ func newRescoreCmd() *cobra.Command {
 			results, err := eval.ReadJSONL(filepath.Join(args[0], "results.jsonl"))
 			if err != nil {
 				return err
+			}
+			if prev, err := eval.ReadJSONL(filepath.Join(args[0], "results.rescored.jsonl")); err == nil && len(prev) == len(results) {
+				results = prev // rescore on top of the last rescore
+			}
+			if only != "" {
+				keep := map[string]bool{}
+				for _, id := range strings.Split(only, ",") {
+					keep[strings.TrimSpace(id)] = true
+				}
+				var sel []eval.Task
+				for _, t := range tasks {
+					if keep[t.ID] {
+						sel = append(sel, t)
+					}
+				}
+				tasks = sel
 			}
 			rescored := eval.Rescore(cmd.Context(), results, tasks)
 			path := filepath.Join(args[0], "results.rescored.jsonl")
@@ -123,5 +139,6 @@ func newRescoreCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&tasksDir, "tasks", filepath.Join("evals", "tasks"), "directory with task YAML files")
+	cmd.Flags().StringVar(&only, "only", "", "comma-separated task ids to check again (the others keep their last result)")
 	return cmd
 }
