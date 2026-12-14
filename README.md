@@ -169,6 +169,7 @@ terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan --from plan.json                 # blast radius of an existing plan
 terrafy graph modules/network                 # dependency tree of a module
 terrafy init                                  # write AGENTS.md for this repository (uses a model)
+terrafy review --base origin/main             # gate the modules this branch changed, Markdown summary
 terrafy schema aws_s3_bucket_lifecycle_configuration
 terrafy docs azurerm_key_vault --section arguments
 terrafy sandbox up                            # start the local AWS emulator and print its environment
@@ -184,7 +185,10 @@ In GitHub Actions, the bundled action runs the scan and uploads SARIF to code sc
     path: infra
     profile: cis
     fail-on: high
+    review: true   # on pull requests: gate the changed modules and comment a summary
 ```
+
+`terrafy review` does the same locally: it finds the modules a branch changed, runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request.
 
 With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.
 

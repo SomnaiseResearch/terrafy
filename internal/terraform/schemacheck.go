@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // Issue is a problem found by a static check.
@@ -167,6 +168,19 @@ func checkBody(path, address, prefix string, body *hclsyntax.Body, schema *tfjso
 		}
 		bt, ok := schema.NestedBlocks[inner.Type]
 		if !ok {
+			if a, isAttr := schema.Attributes[inner.Type]; isAttr && attrAsBlock(a) {
+				// Legacy providers declare some blocks as list or set of
+				// objects (aws_security_group ingress); Terraform accepts
+				// block syntax for them. Check the arguments inside.
+				elem := a.AttributeType.ElementType()
+				for name, attr := range inner.Body.Attributes {
+					if !elem.HasAttribute(name) {
+						issues = append(issues, Issue{File: path, Line: attr.NameRange.Start.Line, Severity: "error", Address: address,
+							Message: fmt.Sprintf("unsupported argument %q in %s", name, prefix+inner.Type) + suggestFrom(name, elem)})
+					}
+				}
+				continue
+			}
 			if a, isAttr := schema.Attributes[inner.Type]; isAttr {
 				hint := "write it as an argument: " + inner.Type + " = ..."
 				if a.AttributeNestedType != nil || a.AttributeType.IsObjectType() || a.AttributeType.IsMapType() {
@@ -230,4 +244,25 @@ func checkBody(path, address, prefix string, body *hclsyntax.Body, schema *tfjso
 		}
 	}
 	return issues
+}
+
+// attrAsBlock reports whether an attribute may be written as blocks: a list
+// or set of objects without a nested type (attributes-as-blocks mode).
+func attrAsBlock(a *tfjson.SchemaAttribute) bool {
+	if a == nil || a.AttributeNestedType != nil {
+		return false
+	}
+	t := a.AttributeType
+	return (t.IsListType() || t.IsSetType()) && t.ElementType().IsObjectType()
+}
+
+func suggestFrom(name string, obj cty.Type) string {
+	var names []string
+	for k := range obj.AttributeTypes() {
+		names = append(names, k)
+	}
+	if s := Suggest(name, names, 3); len(s) > 0 {
+		return "; did you mean " + strings.Join(s, ", ") + "?"
+	}
+	return ""
 }

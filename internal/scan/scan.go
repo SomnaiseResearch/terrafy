@@ -247,8 +247,9 @@ var topics = []struct {
 	name string
 	re   *regexp.Regexp
 }{
-	{"public network access", regexp.MustCompile(`(?i)0\.0\.0\.0|::/0|public ingress|ingress from|open to (the )?(internet|world)|unrestricted|any ip`)},
+	// Specific topics first: "unrestricted ingress to SSH" is about SSH.
 	{"ssh or rdp exposed", regexp.MustCompile(`(?i)\b(ssh|rdp)\b|port 22|port 3389`)},
+	{"public network access", regexp.MustCompile(`(?i)0\.0\.0\.0|::/0|public ingress|ingress from|open to (the )?(internet|world)|unrestricted|any ip`)},
 	{"encryption at rest", regexp.MustCompile(`(?i)encrypt|kms|cmk|customer.managed key|storage_encrypted|sse`)},
 	{"encryption in transit", regexp.MustCompile(`(?i)tls|https|ssl|in transit|secure transfer`)},
 	{"public storage access", regexp.MustCompile(`(?i)public access|public read|public acl|block public|publicly accessible|anonymous|uniform bucket`)},

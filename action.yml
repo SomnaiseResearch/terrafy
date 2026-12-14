@@ -19,6 +19,9 @@ inputs:
   upload-sarif:
     description: Upload the findings as SARIF to GitHub code scanning
     default: "true"
+  review:
+    description: On pull requests, check the changed modules with the full quality gate and post a summary comment (needs pull-requests write permission)
+    default: "false"
 runs:
   using: composite
   steps:
@@ -48,6 +51,18 @@ runs:
         if [ -n "$FAIL_ON" ]; then args+=(--fail-on "$FAIL_ON"); fi
         terrafy scan "${args[@]}" > "$RUNNER_TEMP/terrafy.sarif"
         echo "exit=$?" >> "$GITHUB_ENV"
+    - name: Review the changed modules
+      if: ${{ inputs.review == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_REF: ${{ github.base_ref }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -uo pipefail
+        git fetch --no-tags --depth=200 origin "$BASE_REF"
+        terrafy review --base "origin/$BASE_REF" --post --pr "$PR_NUMBER"
+        echo "review_exit=$?" >> "$GITHUB_ENV"
     - name: Upload SARIF
       if: ${{ inputs.upload-sarif == 'true' && always() }}
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -56,4 +71,6 @@ runs:
         category: terrafy
     - name: Result
       shell: bash
-      run: exit "${exit:-0}"
+      run: |
+        if [ "${review_exit:-0}" != "0" ]; then exit "$review_exit"; fi
+        exit "${exit:-0}"
