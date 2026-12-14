@@ -12,7 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/app"
 	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/tftools"
 )
 
@@ -22,8 +24,8 @@ func init() { extraCommands = append(extraCommands, newReviewCmd) }
 type reviewStage struct{ name, status, detail string }
 
 func newReviewCmd() *cobra.Command {
-	var base, pr string
-	var post bool
+	var base, pr, model string
+	var post, ai bool
 	cmd := &cobra.Command{
 		Use:   "review",
 		Short: "Check the Terraform modules a branch changes and write a pull request summary (no model needed)",
@@ -110,6 +112,14 @@ func newReviewCmd() *cobra.Command {
 					b.WriteString("\n</details>\n\n")
 				}
 			}
+			if ai && len(dirs) > 0 {
+				summary, err := aiReview(ctx, base, model, b.String())
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "AI review skipped: %v\n", err)
+				} else if summary != "" {
+					b.WriteString("### Reviewer notes\n\n" + summary + "\n\n")
+				}
+			}
 			fmt.Fprintf(&b, "<sub>%s checks: provider schema, terraform validate, offline plan with mocked providers, structure, built-in policies and installed scanners.</sub>\n", brand.Name)
 			report := b.String()
 			fmt.Print(report)
@@ -127,6 +137,8 @@ func newReviewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&base, "base", "origin/main", "compare against this ref (merge base)")
 	cmd.Flags().BoolVar(&post, "post", false, "post the summary to the pull request with gh")
 	cmd.Flags().StringVar(&pr, "pr", "", "pull request number for --post (default: the current branch's)")
+	cmd.Flags().BoolVar(&ai, "ai", false, "add reviewer notes written by the model (read-only; costs model tokens)")
+	cmd.Flags().StringVarP(&model, "model", "m", "", "model for --ai as provider/model")
 	return cmd
 }
 
@@ -168,4 +180,38 @@ func postComment(ctx context.Context, pr, body string) error {
 	c := exec.CommandContext(ctx, "gh", args...)
 	c.Stdout, c.Stderr = os.Stderr, os.Stderr
 	return c.Run()
+}
+
+const aiReviewPrompt = `Review the Terraform changes of this branch as a strict senior infrastructure engineer. You are in read-only plan mode: read the diff and the files, do not change anything.
+
+Run: git diff %s -- '*.tf' to see the changes. The quality gate already ran; its results:
+
+%s
+
+Write 3 to 8 short bullets for the pull request: risks the gate cannot see (destroys or replacements, renames without moved blocks, blast radius, missing variables or outputs, naming and structure, cost), and whether the change does what its files suggest. Name files and resource addresses. Do not repeat the gate's findings unless you add something. End with one line: "Verdict: ready", "Verdict: ready after fixes" or "Verdict: needs rework".`
+
+// aiReview asks the model for reviewer notes in read-only plan mode.
+func aiReview(ctx context.Context, base, model, gateReport string) (string, error) {
+	mb, err := exec.CommandContext(ctx, "git", "merge-base", base, "HEAD").Output()
+	if err != nil {
+		return "", err
+	}
+	f := &rootFlags{model: model, mode: "plan"}
+	a, err := app.New(ctx, appOptions(f, false), func(agent.Event) {})
+	if err != nil {
+		return "", err
+	}
+	defer a.Close()
+	if err := a.Agent.Run(ctx, fmt.Sprintf(aiReviewPrompt, strings.TrimSpace(string(mb)), gateReport)); err != nil {
+		return "", err
+	}
+	h := a.Agent.History()
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].Role == llm.RoleAssistant {
+			if t := strings.TrimSpace(h[i].Text()); t != "" {
+				return t, nil
+			}
+		}
+	}
+	return "", nil
 }
