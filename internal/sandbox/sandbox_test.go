@@ -78,6 +78,21 @@ resource "aws_dynamodb_table" "locks" {
 }
 output "queue_url" { value = aws_sqs_queue.jobs.url }
 `
+	verify := []string{"aws sqs list-queues --output text", "aws dynamodb list-tables --output text"}
+	if os.Getenv("TERRAFY_SANDBOX_S3") == "1" {
+		tf += `
+resource "aws_s3_bucket" "logs" {
+  bucket = "terrafy-sandbox-logs"
+}
+resource "aws_s3_bucket_versioning" "logs" {
+  bucket = aws_s3_bucket.logs.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+`
+		verify = append(verify, "aws s3api get-bucket-versioning --bucket terrafy-sandbox-logs")
+	}
 	if err := os.WriteFile(filepath.Join(mod, "main.tf"), []byte(tf), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +103,7 @@ output "queue_url" { value = aws_sqs_queue.jobs.url }
 	cache := os.Getenv("TF_PLUGIN_CACHE_DIR")
 	r := &terraform.Runner{Bin: bin, PluginCacheDir: cache}
 	res := Apply(ctx, r, inst, ApplyOptions{Root: root, ModuleDir: mod, WorkDir: t.TempDir(),
-		Verify: []string{"aws sqs list-queues --output text", "aws dynamodb list-tables --output text"}})
+		Verify: verify})
 	t.Log("\n" + res.Summary())
 	if !res.Applied {
 		t.Fatalf("apply failed: %s", res.Error)

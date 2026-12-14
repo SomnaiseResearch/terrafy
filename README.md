@@ -212,6 +212,8 @@ resource "aws_s3_bucket" "site" {
 | `moto` | `motoserver/moto` | Apache-2.0 |
 | `localstack` | `localstack/localstack` | Needs `LOCALSTACK_AUTH_TOKEN` |
 
+With the automatic engine choice, a configuration that hits a known gap of the AWS Emulator (S3 buckets with hashicorp/aws 6.23 or later need the S3 Control tag API) is retried on Floci, which passed apply, verification and destroy of S3, SQS and DynamoDB in our tests.
+
 Azure and Google Cloud have no comparable emulators. For them, Terrafy relies on `terraform test` with mock providers, on plans and on the policy checks.
 
 ## Extend it

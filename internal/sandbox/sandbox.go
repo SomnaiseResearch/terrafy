@@ -293,6 +293,10 @@ func (inst *Instance) Env() []string {
 		"AWS_DEFAULT_REGION=us-east-1",
 		"AWS_EC2_METADATA_DISABLED=true",
 		"AWS_DISABLE_HOST_PREFIX_INJECTION=true",
+		// S3 Control prefixes the host with the account id
+		// (123456789012.127.0.0.1 does not resolve); subdomains of
+		// localhost resolve to the loopback address.
+		"AWS_ENDPOINT_URL_S3_CONTROL="+strings.Replace(inst.Endpoint, "127.0.0.1", "localhost", 1),
 	)
 	if inst.Engine.Name == "aws-emulator" {
 		env = append(env,

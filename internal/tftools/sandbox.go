@@ -112,25 +112,43 @@ func (t SandboxApplyTool) Run(ctx context.Context, env *tools.Env, input json.Ra
 		return tools.Errorf("%v", err)
 	}
 	progress := progressFn(env)
-	inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
-	if err != nil {
-		return tools.Errorf("could not start the %s sandbox: %v", eng.Name, err)
+	apply := func(eng sandbox.Engine) (*sandbox.Result, error) {
+		inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
+		if err != nil {
+			return nil, fmt.Errorf("could not start the %s sandbox: %v", eng.Name, err)
+		}
+		return sandbox.Apply(ctx, t.E.Runner, inst, sandbox.ApplyOptions{
+			Root:      env.Root,
+			ModuleDir: dir,
+			Vars:      in.Vars,
+			VarFiles:  in.VarFiles,
+			Keep:      in.Keep,
+			Verify:    in.Verify,
+			WorkDir:   filepath.Join(t.E.Home, "sandbox", sanitize(env.Root)),
+			Progress:  progress,
+		}), nil
 	}
-	res := sandbox.Apply(ctx, t.E.Runner, inst, sandbox.ApplyOptions{
-		Root:      env.Root,
-		ModuleDir: dir,
-		Vars:      in.Vars,
-		VarFiles:  in.VarFiles,
-		Keep:      in.Keep,
-		Verify:    in.Verify,
-		WorkDir:   filepath.Join(t.E.Home, "sandbox", sanitize(env.Root)),
-		Progress:  progress,
-	})
+	res, err := apply(eng)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	prefix := ""
+	// With the automatic engine choice, an emulator gap is not the user's
+	// problem: retry once on Floci, which covers what the AWS Emulator lacks.
+	if !res.Applied && len(res.KnownIssues) > 0 && (name == "" || name == "auto") && eng.Name != "floci" {
+		if fl, ferr := sandbox.Resolve("floci"); ferr == nil {
+			progress("The " + eng.Name + " hit a known emulator gap; retrying on floci.\n")
+			if res2, err := apply(fl); err == nil {
+				prefix = "The " + eng.Name + " could not run this configuration (" + strings.Join(res.KnownIssues, " ") + "), so Terrafy retried on floci.\n\n"
+				res, eng = res2, fl
+			}
+		}
+	}
 	summary := fmt.Sprintf("sandbox apply on %s: %d resources", eng.Name, len(res.Resources))
 	if !res.Applied {
 		summary = "sandbox apply failed on " + eng.Name
 	}
-	return &tools.Result{Content: env.Limit(res.Summary()), IsError: !res.Applied, Summary: summary, Display: res}
+	return &tools.Result{Content: env.Limit(prefix + res.Summary()), IsError: !res.Applied, Summary: summary, Display: res}
 }
 
 // SandboxTool starts, stops and reports the emulator.

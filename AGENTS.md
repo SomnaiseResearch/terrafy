@@ -48,6 +48,6 @@ Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SA
 
 - TFLint needs a short `TMPDIR` on macOS (its plugin socket path); the adapter sets `/tmp`.
 - KICS can hang when several instances run at once; it is not in the gate by default (`[gate] scanners`).
-- The AWS Emulator cannot create `aws_s3_bucket` with hashicorp/aws 6.23 or later yet (upstream issue 56).
+- The AWS Emulator cannot create `aws_s3_bucket` with hashicorp/aws 6.23 or later yet (upstream issue 56); moto lacks the S3 Control tag API too, Floci works. `sandbox_apply` with engine auto retries on Floci. S3 Control prefixes the host with the account id, so the sandbox points `AWS_ENDPOINT_URL_S3_CONTROL` at `localhost` (subdomains of localhost resolve to loopback).
 - Scrollback output in the TUI must go through `model.out` so it stays in order; compute commands before `return m, cmd`.
 - Compaction and goal checks reuse the main request's tools, system prompt and effort so they hit the prompt cache.
