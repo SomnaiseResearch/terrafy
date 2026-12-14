@@ -16,6 +16,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/buildinfo"
 	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/graph"
 	"github.com/SomnaiseResearch/terra/internal/mcpclient"
 	"github.com/SomnaiseResearch/terra/internal/policy"
 	"github.com/SomnaiseResearch/terra/internal/sandbox"
@@ -29,7 +30,7 @@ import (
 
 func init() {
 	extraCommands = append(extraCommands, newScanCmd, newPolicyCmd, newCheckCmd, newPlanCmd, newSchemaCmd, newDocsCmd,
-		newMapCmd, newSandboxCmd, newSkillsCmd, newMCPCmd)
+		newMapCmd, newGraphCmd, newSandboxCmd, newSkillsCmd, newMCPCmd)
 }
 
 // engineFor loads configuration and builds the Terraform engine for dir.
@@ -510,6 +511,26 @@ func newMCPCmd() *cobra.Command {
 					lipgloss.Println(t.Faint.Render("      " + mcpclient.ToolName(s.Name, tl.Name)))
 				}
 			}
+			return nil
+		},
+	}
+}
+
+func newGraphCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "graph [dir]",
+		Short: "Show the resources of a module as a dependency tree",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			g, err := graph.Build(dir)
+			if err != nil {
+				return err
+			}
+			lipgloss.Println(graph.Render(g, terminalWidth()))
 			return nil
 		},
 	}

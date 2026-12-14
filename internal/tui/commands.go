@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	customcmd "github.com/SomnaiseResearch/terra/internal/commands"
+	"github.com/SomnaiseResearch/terra/internal/graph"
 	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/session"
@@ -35,6 +37,7 @@ var commands = []command{
 	{"scan", "[dir]", "run the security scanners"},
 	{"check", "[dir]", "run the full quality gate"},
 	{"map", "[dir]", "show the Terraform workspace"},
+	{"graph", "[dir]", "resource dependency tree of a module"},
 	{"sandbox", "[status|start|stop]", "local cloud emulator"},
 	{"gate", "[on|off]", "quality gate before finishing"},
 	{"goal", "[text|clear]", "keep working until an independent check confirms the goal"},
@@ -301,6 +304,19 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			"keep it under 80 lines and state only what you verified in the code."
 		cmd := tea.Sequence(echo, m.startRun(prompt))
 		return m, cmd
+	case "graph":
+		dir := m.app.WorkDir
+		if arg != "" {
+			dir = filepath.Join(m.app.WorkDir, arg)
+			if filepath.IsAbs(arg) {
+				dir = arg
+			}
+		}
+		g, err := graph.Build(dir)
+		if err != nil {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
+		}
+		return m, tea.Sequence(echo, m.say(graph.Render(g, m.width-2)))
 	case "plan", "validate", "scan", "check", "map", "sandbox":
 		if m.running {
 			return busy()
