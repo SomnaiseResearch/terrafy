@@ -58,6 +58,9 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 		runner = &terraform.Runner{Bin: bin, PluginCacheDir: filepath.Join(home, "cache", "plugins"), Timeout: 10 * time.Minute}
 	}
 
+	if runner != nil {
+		prewarm(ctx, runner, o.WorkDir, o.Progress)
+	}
 	type job struct {
 		task    Task
 		variant string
@@ -250,4 +253,35 @@ func ReadJSONL(path string) ([]Result, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// prewarmSets are the provider versions agents usually pick. Initializing
+// them once, one after another, fills the plugin cache before parallel
+// runs; Terraform's plugin cache is not safe for concurrent downloads.
+var prewarmSets = []string{
+	`aws = { source = "hashicorp/aws", version = "~> 6.0" }
+    archive = { source = "hashicorp/archive", version = "~> 2.0" }
+    random = { source = "hashicorp/random", version = "~> 3.0" }`,
+	`aws = { source = "hashicorp/aws", version = "~> 5.0" }`,
+	`azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }`,
+	`azurerm = { source = "hashicorp/azurerm", version = "~> 3.0" }`,
+	`google = { source = "hashicorp/google", version = "~> 7.0" }`,
+	`google = { source = "hashicorp/google", version = "~> 6.0" }`,
+}
+
+func prewarm(ctx context.Context, runner *terraform.Runner, workDir string, progress func(string)) {
+	for i, set := range prewarmSets {
+		dir := filepath.Join(workDir, fmt.Sprintf(".prewarm-%d", i))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			continue
+		}
+		src := "terraform {\n  required_providers {\n    " + set + "\n  }\n}\n"
+		if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+			continue
+		}
+		if progress != nil {
+			progress(fmt.Sprintf("prewarming provider cache (%d of %d)", i+1, len(prewarmSets)))
+		}
+		_, _ = runner.Init(ctx, dir, false, false, nil)
+	}
 }
