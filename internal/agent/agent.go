@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SomnaiseResearch/terra/internal/brand"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,6 +115,18 @@ func (a *Agent) Usage() (llm.Usage, float64, int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.total, a.cost, a.lastCtx
+}
+
+// Changed returns the files changed in the current or last turn, sorted.
+func (a *Agent) Changed() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]string, 0, len(a.changed))
+	for f := range a.changed {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Requests returns the number of model requests in this conversation.

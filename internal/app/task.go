@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
@@ -12,8 +13,9 @@ import (
 )
 
 // TaskTool runs a sub-agent with a fresh context for a self-contained
-// subtask and returns its report. Sub-agents are read-only: they can read,
-// search, look up schemas and docs, validate and scan, but not edit.
+// subtask and returns its report. explore and review sub-agents are
+// read-only; implement sub-agents may write, but only inside their scope
+// directory, and their changes pass the quality gate.
 type TaskTool struct{ App *App }
 
 func (TaskTool) Name() string { return "task" }
@@ -21,13 +23,16 @@ func (TaskTool) Description() string {
 	return "Delegate a self-contained subtask to a sub-agent with its own fresh context, so your context stays small. " +
 		"type=explore investigates (finds and reads modules, searches code, looks up schemas and docs) and reports findings with paths. " +
 		"type=review independently reviews changes for correctness, security and blast radius (it may validate and scan). " +
-		"Sub-agents cannot edit files. Give a complete prompt: they do not see this conversation. Several tasks can run in parallel."
+		"type=implement builds or changes code, but only inside scope (a directory such as modules/network); its changes pass the " +
+		"quality gate. Use it to work on independent modules in parallel. Explore and review cannot edit. Give a complete prompt: " +
+		"sub-agents do not see this conversation. Several tasks can run in parallel."
 }
 func (TaskTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "description":{"type":"string","description":"Three to six words for the UI"},
 "prompt":{"type":"string","description":"The full task with all context the sub-agent needs"},
-"type":{"type":"string","enum":["explore","review"]}},
+"type":{"type":"string","enum":["explore","review","implement"]},
+"scope":{"type":"string","description":"implement: the only directory the sub-agent may change"}},
 "required":["description","prompt"],"additionalProperties":false}`)
 }
 func (TaskTool) Kind() tools.Kind   { return tools.KindMeta }
@@ -37,6 +42,7 @@ type taskInput struct {
 	Description string `json:"description"`
 	Prompt      string `json:"prompt"`
 	Type        string `json:"type"`
+	Scope       string `json:"scope"`
 }
 
 func (t TaskTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
@@ -44,7 +50,65 @@ func (t TaskTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action,
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Action{}, err
 	}
+	if in.Type == "implement" {
+		if strings.TrimSpace(in.Scope) == "" {
+			return tools.Action{}, fmt.Errorf("implement needs scope: the directory the sub-agent may change")
+		}
+		abs, inside := env.Resolve(in.Scope)
+		if !inside {
+			return tools.Action{}, fmt.Errorf("scope %s is outside the project", in.Scope)
+		}
+		return tools.Action{Tool: "task", Kind: tools.KindEdit, Risk: tools.RiskNormal, Summary: in.Description + " in " + env.Rel(abs),
+			Target: env.Rel(abs), RuleHint: "task(implement)", Reasons: []string{"a sub-agent writes files in " + env.Rel(abs)}}, nil
+	}
 	return tools.Action{Tool: "task", Kind: tools.KindMeta, Risk: tools.RiskSafe, Summary: in.Description}, nil
+}
+
+// writeTools are added for implement sub-agents, limited to their scope.
+var writeTools = map[string]bool{"write": true, "edit": true, "tf_fmt": true, "tf_init": true}
+
+// scopedTool refuses file changes outside a directory.
+type scopedTool struct {
+	tools.Tool
+	scope string
+}
+
+func (s scopedTool) check(env *tools.Env, input json.RawMessage) error {
+	var in struct {
+		Path string `json:"path"`
+		Dir  string `json:"dir"`
+	}
+	_ = json.Unmarshal(input, &in)
+	target := in.Path
+	if target == "" {
+		target = in.Dir
+	}
+	if target == "" {
+		target = "."
+	}
+	abs, inside := env.Resolve(target)
+	if !inside {
+		return fmt.Errorf("%s is outside the project", target)
+	}
+	rel, err := filepath.Rel(s.scope, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("this sub-agent may only change files in %s, not %s", env.Rel(s.scope), env.Rel(abs))
+	}
+	return nil
+}
+
+func (s scopedTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	if err := s.check(env, input); err != nil {
+		return tools.Action{}, err
+	}
+	return s.Tool.Describe(env, input)
+}
+
+func (s scopedTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	if err := s.check(env, input); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	return s.Tool.Run(ctx, env, input)
 }
 
 // subagentTools are the tools a read-only sub-agent may use.
@@ -71,20 +135,33 @@ func (t TaskTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if in.Type == "review" {
 		sys = append(sys, llm.SystemBlock{Text: "Review like a strict senior infrastructure engineer: check the changes against the request, look for broken references, wrong arguments, unintended destroys or replacements, security regressions and missing validation. Run tf_validate and scan on the touched modules."})
 	}
+	var scope string
+	if in.Type == "implement" {
+		abs, inside := env.Resolve(in.Scope)
+		if !inside {
+			return tools.Errorf("scope %s is outside the project", in.Scope)
+		}
+		scope = abs
+		sys = append(sys, llm.SystemBlock{Text: "You implement this task yourself. You may create and edit files only in " + env.Rel(abs) +
+			". Follow the project's conventions, ground every resource in tf_schema, and finish with a report of the files you changed and what you verified."})
+	}
 	progress := env.Emit
 	callID := env.CallID
 	// The sub-agent gets its own registry: the shared tools it may use plus
 	// its own context tool (the parent's must keep pointing at the parent).
 	reg := tools.NewRegistry()
 	for _, tl := range a.Tools.All() {
-		if subagentTools[tl.Name()] {
+		switch {
+		case subagentTools[tl.Name()]:
 			reg.Add(tl)
+		case scope != "" && writeTools[tl.Name()]:
+			reg.Add(scopedTool{Tool: tl, scope: scope})
 		}
 	}
 	// Exploration may run on the configured small model; reviews always
 	// use the main model.
 	provider, model := a.Provider, a.Model
-	if in.Type != "review" && a.Cfg.SmallModel != "" {
+	if in.Type == "explore" && a.Cfg.SmallModel != "" {
 		if p, info, _, err := a.ResolveModel(a.Cfg.SmallModel); err == nil {
 			provider, model = p, info
 		}
@@ -98,9 +175,11 @@ func (t TaskTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		Env:             a.Agent.Env(),
 		System:          sys,
 		Effort:          a.Agent.Effort(),
-		MaxTurns:        60,
+		MaxTurns:        80,
 		MaxOutputTokens: a.Cfg.MaxOutputTokens,
 		ContextMode:     agent.ContextSelf,
+		Gate:            gateIf(scope != "", a),
+		GateRounds:      a.Cfg.Gate.MaxRounds,
 	}, func(ev agent.Event) {
 		if progress == nil {
 			return
@@ -129,8 +208,21 @@ func (t TaskTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if report == "" {
 		report = "(the sub-agent returned no report)"
 	}
+	if scope != "" {
+		if changed := sub.Changed(); len(changed) > 0 {
+			report += "\n\nFiles changed by the sub-agent: " + strings.Join(changed, ", ")
+		}
+	}
 	usage, cost, _ := sub.Usage()
 	summary := fmt.Sprintf("%s done (%d tokens in, %d out)", in.Description, usage.InputTokens+usage.CacheReadTokens, usage.OutputTokens)
 	_ = cost
 	return &tools.Result{Content: env.Limit(report), Summary: summary}
+}
+
+// gateIf returns the session's quality gate for writing sub-agents.
+func gateIf(on bool, a *App) agent.Gate {
+	if !on {
+		return nil
+	}
+	return a.GateFor()
 }
