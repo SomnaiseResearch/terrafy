@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/bundle"
 	"github.com/SomnaiseResearch/terra/internal/project"
 	"github.com/SomnaiseResearch/terra/internal/scan"
 	"github.com/SomnaiseResearch/terra/internal/tf"
@@ -39,6 +40,7 @@ Usage
   terra plan [FILE.json|-]              Read terraform show -json output
   terra cloud aws|azure|gcp             Read current CLI identity or project
   terra web QUERY                       Search the web via Brave
+  terra integrity                       Verify bundled tools and assets
   terra doctor                          Show available tools and model status
 
 Use hashicorp/aws and aws_s3_bucket, or prefix a data source with data.
@@ -86,6 +88,9 @@ func run() error {
 	if interactive && (!term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd()))) {
 		fmt.Println(usage)
 		return nil
+	}
+	if err := bundle.Activate(); err != nil {
+		return err
 	}
 	c := ui.New(interactive)
 	p, err := project.Open(*dir)
@@ -173,6 +178,8 @@ func (a *app) command(ctx context.Context, args []string) error {
 		} else {
 			a.Line(usage)
 		}
+	case "integrity":
+		return printResult(bundle.Check())
 	case "doctor":
 		a.Line("Root    " + p.Root.Name())
 		if err := a.session.Config.Ready(); err != nil {
