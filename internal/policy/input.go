@@ -1,0 +1,302 @@
+// Package policy evaluates Rego policies (embedded OPA) against a
+// normalized view of Terraform resources built from configuration (no
+// credentials needed) or from a plan. A built-in pack covers controls
+// inspired by the CIS Foundations Benchmarks for AWS, Azure and Google
+// Cloud; users add their own Rego.
+package policy
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
+)
+
+// Resource is the normalized view policies read.
+type Resource struct {
+	Address string         `json:"address"`
+	Type    string         `json:"type"`
+	Name    string         `json:"name"`
+	Mode    string         `json:"mode"` // managed or data
+	File    string         `json:"file,omitempty"`
+	Line    int            `json:"line,omitempty"`
+	Values  map[string]any `json:"values"`
+	// Unknown lists top-level attributes whose value is not known statically.
+	Unknown []string `json:"unknown"`
+	// Refs maps attributes to the resource addresses they reference.
+	Refs map[string][]string `json:"refs"`
+	// Ignored lists rule ids suppressed with terrafy:ignore comments.
+	Ignored []string `json:"ignored"`
+}
+
+// Input is the policy input document.
+type Input struct {
+	Source    string     `json:"source"` // config or plan
+	Resources []Resource `json:"resources"`
+}
+
+var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+)`)
+
+// FromConfig builds the input from the .tf files of one module directory.
+func FromConfig(dir string) (*Input, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	parser := hclparse.NewParser()
+	type fileBody struct {
+		name string
+		src  []byte
+		body *hclsyntax.Body
+	}
+	var files []fileBody
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tf") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		src, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		f, diags := parser.ParseHCL(src, path)
+		if diags.HasErrors() || f == nil {
+			continue
+		}
+		if b, ok := f.Body.(*hclsyntax.Body); ok {
+			files = append(files, fileBody{e.Name(), src, b})
+		}
+	}
+	// Evaluation context: variable defaults and literal locals.
+	vars := map[string]cty.Value{}
+	locals := map[string]cty.Value{}
+	for _, f := range files {
+		for _, b := range f.body.Blocks {
+			switch b.Type {
+			case "variable":
+				if len(b.Labels) == 1 {
+					if a, ok := b.Body.Attributes["default"]; ok {
+						if v, d := a.Expr.Value(nil); !d.HasErrors() && v.IsWhollyKnown() {
+							vars[b.Labels[0]] = v
+						}
+					}
+				}
+			case "locals":
+				for name, a := range b.Body.Attributes {
+					if v, d := a.Expr.Value(nil); !d.HasErrors() && v.IsWhollyKnown() {
+						locals[name] = v
+					}
+				}
+			}
+		}
+	}
+	ctx := &hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(vars), "local": cty.ObjectVal(locals)}, Functions: pureFunctions}
+	in := &Input{Source: "config"}
+	for _, f := range files {
+		for _, b := range f.body.Blocks {
+			if (b.Type != "resource" && b.Type != "data") || len(b.Labels) != 2 {
+				continue
+			}
+			r := Resource{
+				Type:   b.Labels[0],
+				Name:   b.Labels[1],
+				Mode:   "managed",
+				File:   f.name,
+				Line:   b.TypeRange.Start.Line,
+				Values: map[string]any{},
+				Refs:   map[string][]string{},
+			}
+			r.Address = r.Type + "." + r.Name
+			if b.Type == "data" {
+				r.Mode = "data"
+				r.Address = "data." + r.Address
+			}
+			r.Values, r.Unknown = bodyValues(b.Body, ctx, r.Refs, "")
+			text := string(f.src[b.Range().Start.Byte:min(b.Range().End.Byte, len(f.src))])
+			for _, m := range ignoreRE.FindAllStringSubmatch(text, -1) {
+				r.Ignored = append(r.Ignored, m[1])
+			}
+			in.Resources = append(in.Resources, r)
+		}
+	}
+	sort.Slice(in.Resources, func(i, j int) bool { return in.Resources[i].Address < in.Resources[j].Address })
+	return in, nil
+}
+
+// bodyValues converts a block body into plain values. Nested blocks become
+// lists of objects, as in plan JSON. Attributes that cannot be evaluated
+// statically are reported as unknown and their references recorded.
+func bodyValues(body *hclsyntax.Body, ctx *hcl.EvalContext, refs map[string][]string, prefix string) (map[string]any, []string) {
+	values := map[string]any{}
+	var unknown []string
+	for name, attr := range body.Attributes {
+		key := prefix + name
+		for _, tr := range attr.Expr.Variables() {
+			if addr := traversalAddress(tr); addr != "" {
+				refs[key] = appendUnique(refs[key], addr)
+			}
+		}
+		v, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() || !v.IsWhollyKnown() || v.IsNull() {
+			unknown = append(unknown, key)
+			continue
+		}
+		if g, ok := toGo(v); ok {
+			values[name] = g
+		} else {
+			unknown = append(unknown, key)
+		}
+	}
+	for _, nb := range body.Blocks {
+		if nb.Type == "dynamic" || nb.Type == "lifecycle" || nb.Type == "provisioner" || nb.Type == "connection" {
+			if nb.Type == "dynamic" && len(nb.Labels) == 1 {
+				unknown = append(unknown, prefix+nb.Labels[0])
+			}
+			continue
+		}
+		child, childUnknown := bodyValues(nb.Body, ctx, refs, prefix+nb.Type+".")
+		list, _ := values[nb.Type].([]any)
+		values[nb.Type] = append(list, child)
+		unknown = append(unknown, childUnknown...)
+	}
+	return values, unknown
+}
+
+// pureFunctions are side-effect free functions Terraform also offers, so
+// common expressions such as jsonencode({...}) can be evaluated statically.
+var pureFunctions = map[string]function.Function{
+	"jsonencode": stdlib.JSONEncodeFunc,
+	"jsondecode": stdlib.JSONDecodeFunc,
+	"lower":      stdlib.LowerFunc,
+	"upper":      stdlib.UpperFunc,
+	"concat":     stdlib.ConcatFunc,
+	"merge":      stdlib.MergeFunc,
+	"format":     stdlib.FormatFunc,
+	"join":       stdlib.JoinFunc,
+	"length":     stdlib.LengthFunc,
+	"coalesce":   stdlib.CoalesceFunc,
+	"flatten":    stdlib.FlattenFunc,
+	"distinct":   stdlib.DistinctFunc,
+	"keys":       stdlib.KeysFunc,
+	"values":     stdlib.ValuesFunc,
+	"contains":   stdlib.ContainsFunc,
+	"lookup":     stdlib.LookupFunc,
+	"replace":    stdlib.ReplaceFunc,
+	"split":      stdlib.SplitFunc,
+	"trimspace":  stdlib.TrimSpaceFunc,
+	"min":        stdlib.MinFunc,
+	"max":        stdlib.MaxFunc,
+}
+
+func appendUnique(list []string, s string) []string {
+	for _, x := range list {
+		if x == s {
+			return list
+		}
+	}
+	return append(list, s)
+}
+
+// traversalAddress turns aws_s3_bucket.this.id into aws_s3_bucket.this.
+func traversalAddress(tr hcl.Traversal) string {
+	if len(tr) < 2 {
+		return ""
+	}
+	root := tr.RootName()
+	switch root {
+	case "var", "local", "each", "count", "path", "terraform", "self", "module":
+		return ""
+	}
+	attr, ok := tr[1].(hcl.TraverseAttr)
+	if !ok {
+		return ""
+	}
+	if root == "data" {
+		if len(tr) < 3 {
+			return ""
+		}
+		name, ok := tr[2].(hcl.TraverseAttr)
+		if !ok {
+			return ""
+		}
+		return "data." + attr.Name + "." + name.Name
+	}
+	return root + "." + attr.Name
+}
+
+func toGo(v cty.Value) (any, bool) {
+	data, err := ctyjson.Marshal(v, v.Type())
+	if err != nil {
+		return nil, false
+	}
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+// FromPlan builds the input from a plan: planned values of everything that
+// is created or updated, unknown attributes and configuration references.
+func FromPlan(p *tfjson.Plan) *Input {
+	in := &Input{Source: "plan"}
+	refs := map[string]map[string][]string{}
+	if p.Config != nil && p.Config.RootModule != nil {
+		for _, cr := range p.Config.RootModule.Resources {
+			m := map[string][]string{}
+			for attr, ex := range cr.Expressions {
+				if ex == nil || ex.ExpressionData == nil {
+					continue
+				}
+				for _, ref := range ex.References {
+					parts := strings.Split(ref, ".")
+					if len(parts) >= 2 && parts[0] != "var" && parts[0] != "local" && parts[0] != "each" && parts[0] != "count" {
+						addr := parts[0] + "." + parts[1]
+						if parts[0] == "data" && len(parts) >= 3 {
+							addr = "data." + parts[1] + "." + parts[2]
+						}
+						m[attr] = appendUnique(m[attr], addr)
+					}
+				}
+			}
+			refs[cr.Address] = m
+		}
+	}
+	for _, rc := range p.ResourceChanges {
+		if rc.Change == nil || rc.Change.Actions.Delete() && !rc.Change.Actions.Replace() {
+			continue
+		}
+		after, _ := rc.Change.After.(map[string]any)
+		if after == nil {
+			after = map[string]any{}
+		}
+		r := Resource{Address: rc.Address, Type: rc.Type, Name: rc.Name, Mode: string(rc.Mode), Values: after, Refs: map[string][]string{}}
+		if u, ok := rc.Change.AfterUnknown.(map[string]any); ok {
+			for k, v := range u {
+				if v == true {
+					r.Unknown = append(r.Unknown, k)
+				}
+			}
+		}
+		base := rc.Address
+		if i := strings.Index(base, "["); i >= 0 {
+			base = base[:i]
+		}
+		if m, ok := refs[base]; ok {
+			r.Refs = m
+		}
+		in.Resources = append(in.Resources, r)
+	}
+	return in
+}

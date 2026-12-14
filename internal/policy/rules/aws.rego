@@ -1,0 +1,208 @@
+package terrafy.rules.aws
+
+import data.terrafy.lib
+import rego.v1
+
+all_protocol(p) if lower(sprintf("%v", [p])) in {"-1", "all"}
+
+tcp(p) if lower(sprintf("%v", [p])) in {"tcp", "6", "-1", "all"}
+
+admin_open(cidrs, protocol, from, to) if {
+	some c in cidrs
+	lib.public_cidr(c)
+	tcp(protocol)
+	lib.covers_admin(from, to)
+}
+
+admin_open(cidrs, protocol, from, to) if {
+	some c in cidrs
+	lib.public_cidr(c)
+	all_protocol(protocol)
+}
+
+title_admin := "Security group allows SSH or RDP from the internet"
+
+fix_admin := "Restrict the source to known CIDRs or security groups; reach instances through SSM Session Manager instead of open SSH or RDP."
+
+findings contains f if {
+	some r in lib.resources("aws_security_group")
+	some rule in object.get(r.values, "ingress", [])
+	cidrs := array.concat(object.get(rule, "cidr_blocks", []), object.get(rule, "ipv6_cidr_blocks", []))
+	admin_open(cidrs, object.get(rule, "protocol", ""), object.get(rule, "from_port", -1), object.get(rule, "to_port", -1))
+	f := lib.finding("TFY-AWS-001", r, "high", "baseline", title_admin, fix_admin)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_security_group_rule")
+	lib.val(r, "type", "") == "ingress"
+	cidrs := array.concat(lib.val(r, "cidr_blocks", []), lib.val(r, "ipv6_cidr_blocks", []))
+	admin_open(cidrs, lib.val(r, "protocol", ""), lib.val(r, "from_port", -1), lib.val(r, "to_port", -1))
+	f := lib.finding("TFY-AWS-001", r, "high", "baseline", title_admin, fix_admin)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_vpc_security_group_ingress_rule")
+	cidrs := [c | some c in [lib.val(r, "cidr_ipv4", ""), lib.val(r, "cidr_ipv6", "")]; c != ""]
+	admin_open(cidrs, lib.val(r, "ip_protocol", ""), lib.val(r, "from_port", 0), lib.val(r, "to_port", 0))
+	f := lib.finding("TFY-AWS-001", r, "high", "baseline", title_admin, fix_admin)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_default_security_group")
+	count(object.get(r.values, "ingress", [])) + count(object.get(r.values, "egress", [])) > 0
+	f := lib.finding("TFY-AWS-002", r, "medium", "cis", "The default security group allows traffic", "Leave the default security group without rules and use dedicated security groups.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_vpc")
+	not lib.referenced(r.address, "aws_flow_log", "vpc_id")
+	f := lib.finding("TFY-AWS-003", r, "low", "cis", "VPC has no flow log", "Add an aws_flow_log for the VPC (to CloudWatch Logs or S3) for network forensics.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_ebs_volume")
+	not lib.unknown(r, "encrypted")
+	lib.val(r, "encrypted", false) == false
+	f := lib.finding("TFY-AWS-004", r, "medium", "cis", "EBS volume is not encrypted", "Set encrypted = true (and kms_key_id for a customer managed key), or enable aws_ebs_encryption_by_default for the account.")
+}
+
+findings contains f if {
+	some t in ["aws_db_instance", "aws_rds_cluster"]
+	some r in lib.resources(t)
+	not lib.unknown(r, "storage_encrypted")
+	not "replicate_source_db" in object.keys(r.values)
+	not lib.unknown(r, "replicate_source_db")
+	lib.val(r, "storage_encrypted", false) == false
+	f := lib.finding("TFY-AWS-005", r, "high", "baseline", "Database storage is not encrypted at rest", "Set storage_encrypted = true (encryption cannot be added to an existing instance without a snapshot restore).")
+}
+
+findings contains f if {
+	some t in ["aws_db_instance", "aws_rds_cluster_instance"]
+	some r in lib.resources(t)
+	lib.val(r, "publicly_accessible", false) == true
+	f := lib.finding("TFY-AWS-006", r, "high", "baseline", "Database instance is publicly accessible", "Set publicly_accessible = false and reach the database from private subnets.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket")
+	not lib.referenced(r.address, "aws_s3_bucket_public_access_block", "bucket")
+	f := lib.finding("TFY-AWS-007", r, "medium", "baseline", "S3 bucket has no public access block", "Add aws_s3_bucket_public_access_block with all four settings true (account-level blocks also help).")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket_public_access_block")
+	some k in ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]
+	lib.known_false(r, k)
+	f := lib.finding("TFY-AWS-008", r, "high", "baseline", sprintf("S3 public access block disables %s", [k]), "Set all four public access block settings to true unless the bucket must be public, and then document why.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket")
+	not lib.referenced(r.address, "aws_s3_bucket_policy", "bucket")
+	f := lib.finding("TFY-AWS-009", r, "low", "cis", "S3 bucket has no policy that denies requests without TLS", "Add an aws_s3_bucket_policy with a Deny statement on aws:SecureTransport = false.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_s3_bucket")
+	not lib.referenced(r.address, "aws_s3_bucket_versioning", "bucket")
+	f := lib.finding("TFY-AWS-010", r, "low", "cis", "S3 bucket versioning is not configured", "Add aws_s3_bucket_versioning with status Enabled for data that must survive deletes and overwrites.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_cloudtrail")
+	lib.val(r, "is_multi_region_trail", false) == false
+	not lib.unknown(r, "is_multi_region_trail")
+	f := lib.finding("TFY-AWS-011", r, "medium", "cis", "CloudTrail trail is not multi-region", "Set is_multi_region_trail = true.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_cloudtrail")
+	lib.val(r, "enable_log_file_validation", false) == false
+	not lib.unknown(r, "enable_log_file_validation")
+	f := lib.finding("TFY-AWS-012", r, "medium", "cis", "CloudTrail log file validation is disabled", "Set enable_log_file_validation = true.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_cloudtrail")
+	not lib.unknown(r, "kms_key_id")
+	lib.val(r, "kms_key_id", "") == ""
+	f := lib.finding("TFY-AWS-013", r, "low", "cis", "CloudTrail logs are not encrypted with KMS", "Set kms_key_id to a customer managed KMS key.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_kms_key")
+	lib.val(r, "customer_master_key_spec", "SYMMETRIC_DEFAULT") == "SYMMETRIC_DEFAULT"
+	not lib.unknown(r, "enable_key_rotation")
+	lib.val(r, "enable_key_rotation", false) == false
+	f := lib.finding("TFY-AWS-014", r, "medium", "cis", "KMS key rotation is disabled", "Set enable_key_rotation = true.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_iam_account_password_policy")
+	lib.val(r, "minimum_password_length", 6) < 14
+	f := lib.finding("TFY-AWS-015", r, "medium", "cis", "IAM password policy allows passwords shorter than 14 characters", "Set minimum_password_length = 14 or more.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_iam_account_password_policy")
+	lib.val(r, "password_reuse_prevention", 0) < 24
+	f := lib.finding("TFY-AWS-016", r, "low", "cis", "IAM password policy allows password reuse", "Set password_reuse_prevention = 24.")
+}
+
+wildcard(x) if x == "*"
+
+wildcard(x) if {
+	is_array(x)
+	"*" in x
+}
+
+admin_statement(s) if {
+	object.get(s, "Effect", "Allow") == "Allow"
+	wildcard(object.get(s, "Action", []))
+	wildcard(object.get(s, "Resource", []))
+}
+
+statements(doc) := doc.Statement if is_array(doc.Statement)
+
+statements(doc) := [doc.Statement] if is_object(doc.Statement)
+
+title_admin_iam := "IAM policy grants full administrative privileges (Action * on Resource *)"
+
+fix_admin_iam := "Grant only the actions and resources the workload needs; see the aws-iam-least-privilege skill."
+
+findings contains f if {
+	some r in lib.datas("aws_iam_policy_document")
+	some s in object.get(r.values, "statement", [])
+	lower(object.get(s, "effect", "Allow")) == "allow"
+	"*" in object.get(s, "actions", [])
+	"*" in object.get(s, "resources", [])
+	f := lib.finding("TFY-AWS-017", r, "high", "baseline", title_admin_iam, fix_admin_iam)
+}
+
+findings contains f if {
+	some t in ["aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy"]
+	some r in lib.resources(t)
+	policy := lib.val(r, "policy", "")
+	is_string(policy)
+	policy != ""
+	doc := json.unmarshal(policy)
+	some s in statements(doc)
+	admin_statement(s)
+	f := lib.finding("TFY-AWS-017", r, "high", "baseline", title_admin_iam, fix_admin_iam)
+}
+
+findings contains f if {
+	some t in ["aws_instance", "aws_launch_template"]
+	some r in lib.resources(t)
+	not lib.unknown(r, "metadata_options")
+	md := lib.first(r.values, "metadata_options")
+	object.get(md, "http_tokens", "optional") != "required"
+	f := lib.finding("TFY-AWS-018", r, "medium", "cis", "Instance metadata service v1 is allowed", "Add metadata_options { http_tokens = \"required\" } to enforce IMDSv2.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_efs_file_system")
+	not lib.unknown(r, "encrypted")
+	lib.val(r, "encrypted", false) == false
+	f := lib.finding("TFY-AWS-019", r, "medium", "cis", "EFS file system is not encrypted at rest", "Set encrypted = true (optionally with kms_key_id).")
+}

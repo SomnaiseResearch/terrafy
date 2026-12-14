@@ -61,6 +61,7 @@ var untrustedAllowed = map[string]bool{
 	"context":           true,
 	"cloud":             true,
 	"permissions":       true, // filtered further: only stricter rules survive
+	"policy":            true, // filtered further: no custom policy directories
 	"target":            true, // filtered further: may not unlock real clouds
 	"terraform":         true, // filtered further: no binary override
 }
@@ -215,6 +216,12 @@ func filterUntrusted(m map[string]any) []string {
 				dropped = append(dropped, "permissions."+k)
 				delete(p, k)
 			}
+		}
+	}
+	if p, ok := m["policy"].(map[string]any); ok {
+		if _, ok := p["dirs"]; ok {
+			dropped = append(dropped, "policy.dirs")
+			delete(p, "dirs")
 		}
 	}
 	if v, ok := m["target"].(string); ok && v == "cloud" {

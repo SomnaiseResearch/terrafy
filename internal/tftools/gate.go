@@ -90,7 +90,7 @@ type gateFinding struct {
 	text     string
 }
 
-var suppressionRE = regexp.MustCompile(`(?i)(checkov:skip=[^\s]+|trivy:ignore:[^\s]+|tfsec:ignore:[^\s]+|tflint-ignore:\s*[^\s]+|kics-scan\s+(?:ignore-line|ignore-block|disable=[^\s]+))(.*)$`)
+var suppressionRE = regexp.MustCompile(`(?i)(checkov:skip=[^\s]+|trivy:ignore:[^\s]+|tfsec:ignore:[^\s]+|terrafy:ignore:[^\s]+|tflint-ignore:\s*[^\s]+|kics-scan\s+(?:ignore-line|ignore-block|disable=[^\s]+))(.*)$`)
 
 // Check implements agent.Gate.
 func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Event)) (string, bool) {
@@ -278,6 +278,11 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	}
 
 	var b strings.Builder
+	if len(found) > 0 {
+		b.WriteString("Priorities: first fix functional errors (schema, validate), then MUST FIX security findings in what you changed. " +
+			"Notes are suggestions: mention them to the user and change code only when the fix is small and keeps the requested behavior. " +
+			"If a rule conflicts with an explicit requirement, keep the requirement and add terrafy:ignore:<rule id> with the reason (or the scanner's own suppression), then tell the user.\n")
+	}
 	label := strings.Join(relFiles, ", ")
 	if label == "" {
 		label = "all files"

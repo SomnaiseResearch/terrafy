@@ -81,11 +81,14 @@ type Scanner interface {
 type Env struct {
 	CacheDir string
 	Timeout  time.Duration
+	// PolicyProfile and PolicyDirs configure the built-in policy engine.
+	PolicyProfile string
+	PolicyDirs    []string
 }
 
 // All lists every supported scanner.
 func All() []Scanner {
-	return []Scanner{Trivy{}, Checkov{}, TFLint{}, KICS{}, TFSec{}, Terrascan{}}
+	return []Scanner{Policy{}, Trivy{}, Checkov{}, TFLint{}, KICS{}, TFSec{}, Terrascan{}}
 }
 
 // Report is the merged result of a scan.
@@ -129,9 +132,11 @@ func Select(o Options) (run []Scanner, missing []string) {
 		if !want(s) {
 			continue
 		}
-		if _, err := exec.LookPath(s.Binary()); err != nil {
-			missing = append(missing, s.Name())
-			continue
+		if s.Binary() != "" {
+			if _, err := exec.LookPath(s.Binary()); err != nil {
+				missing = append(missing, s.Name())
+				continue
+			}
 		}
 		run = append(run, s)
 	}
@@ -151,6 +156,10 @@ func contains(list []string, s string) bool {
 func Installed() []string {
 	var out []string
 	for _, s := range All() {
+		if s.Binary() == "" {
+			out = append(out, s.Name())
+			continue
+		}
 		if _, err := exec.LookPath(s.Binary()); err == nil {
 			out = append(out, s.Name())
 		}
@@ -170,7 +179,10 @@ func Run(ctx context.Context, dir string, o Options) *Report {
 		wg.Add(1)
 		go func(s Scanner) {
 			defer wg.Done()
-			bin, _ := exec.LookPath(s.Binary())
+			bin := ""
+			if s.Binary() != "" {
+				bin, _ = exec.LookPath(s.Binary())
+			}
 			t0 := time.Now()
 			fs, err := s.Scan(ctx, bin, dir, o.Env)
 			mu.Lock()

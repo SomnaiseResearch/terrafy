@@ -35,6 +35,16 @@ type Config struct {
 	UI          UI                       `toml:"ui" json:"ui"`
 	Context     Context                  `toml:"context" json:"context"`
 	Web         Web                      `toml:"web" json:"web"`
+	Policy      Policy                   `toml:"policy" json:"policy"`
+}
+
+// Policy configures the built-in Rego policy checks.
+type Policy struct {
+	// Profile is "baseline" (high-confidence rules), "cis" (every rule
+	// inspired by the CIS Foundations Benchmarks) or "off".
+	Profile string `toml:"profile" json:"profile"`
+	// Dirs holds extra .rego files (project dirs only when trusted).
+	Dirs []string `toml:"dirs" json:"dirs,omitempty"`
 }
 
 // Web configures web search.

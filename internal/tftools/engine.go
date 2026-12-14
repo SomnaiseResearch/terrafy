@@ -127,7 +127,14 @@ func (e *Engine) ModuleDir(env *tools.Env, dir string) (string, *terraform.Modul
 // ScanEnv returns scanner settings.
 func (e *Engine) ScanEnv() scan.Env {
 	timeout, _ := time.ParseDuration(e.Cfg.Scanners.Timeout)
-	return scan.Env{CacheDir: filepath.Join(e.Home, "cache"), Timeout: timeout}
+	env := scan.Env{CacheDir: filepath.Join(e.Home, "cache"), Timeout: timeout, PolicyProfile: e.Cfg.Policy.Profile}
+	for _, d := range e.Cfg.Policy.Dirs {
+		if !filepath.IsAbs(d) {
+			d = filepath.Join(e.Root, d)
+		}
+		env.PolicyDirs = append(env.PolicyDirs, d)
+	}
+	return env
 }
 
 // ScanOptions returns the configured scanner selection.
