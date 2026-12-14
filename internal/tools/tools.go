@@ -1,0 +1,321 @@
+// Package tools is the boundary between the model and local or remote effects.
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/SomnaiseResearch/terra/internal/project"
+	"github.com/SomnaiseResearch/terra/internal/runner"
+	"github.com/SomnaiseResearch/terra/internal/tf"
+)
+
+type Definition struct{ Name, Description, Args string }
+
+var Definitions = []Definition{
+	{"inspect", "Current module map, provider locks, dependencies and security findings. Includes pending edits.", ""},
+	{"list", "List visible source files.", ""},
+	{"read", "Read a source file from the proposal. Optionally start at a matching line (anchor).", "path anchor?"},
+	{"grep", "Find literal text in visible source files.", "query"},
+	{"stage", "Stage a unique exact text replacement. For a new file old must be empty. Use complete valid HCL. Changes wait for user review.", "path old new"},
+	{"rename_resource", "Rename a root managed resource and rewrite references. Adds a moved block. Supply from=type.name and new=bare_name.", "from new"},
+	{"diff", "Show current proposal as a unified diff.", ""},
+	{"schema", "Query installed provider schema. provider=hashicorp/aws, kind=resource or data, name=aws_s3_bucket.", "provider kind name"},
+	{"docs", "Find versioned HashiCorp provider docs. Uses project lock or an explicit exact version when unlocked. Use full type name. Optional anchor selects a section.", "provider kind name version? anchor?"},
+	{"verify", "Run terraform fmt -check and validate -json in a temporary copy of the proposed root. May execute provider plugins.", ""},
+	{"web_search", "Search the public web with Brave. Use only public terms.", "query"},
+	{"cloud", "Inspect active CLI context. provider is aws, azure or gcp.", "provider"},
+	{"shell", "Execute a reviewed /bin/sh command on the real working tree, outside the proposal. Do not edit files or deploy with it.", "command"},
+}
+
+func (d Definition) Schema() any {
+	props := map[string]any{}
+	required := []string{}
+	for _, field := range strings.Fields(d.Args) {
+		name := strings.TrimSuffix(field, "?")
+		props[name] = map[string]string{"type": "string"}
+		if field == name {
+			required = append(required, name)
+		}
+	}
+	return map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description,
+		"parameters": map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}}
+}
+
+type Kit struct {
+	Project  *project.Project
+	Approve  func(action, detail string) bool
+	Log      func(string, string)
+	Revision int
+	Checked  int
+	Verdict  string
+}
+
+func Clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.In(r, unicode.Cf)) {
+			return '�'
+		}
+		return r
+	}, s)
+}
+func Clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "\n[truncated]"
+}
+func excerpt(s, anchor string) (string, error) {
+	if anchor != "" {
+		i := strings.Index(s, anchor)
+		if i < 0 {
+			return "", errors.New("anchor not found")
+		}
+		s = s[strings.LastIndex(s[:i], "\n")+1:]
+	}
+	return Clip(s, 18000), nil
+}
+func (k *Kit) ask(action, detail string) bool {
+	return k.Approve != nil && k.Approve(action, Clean(detail))
+}
+
+func Report(fs []tf.Finding) string {
+	if len(fs) == 0 {
+		return "No findings from built-in checks. Dynamic expressions may require review."
+	}
+	var b strings.Builder
+	for _, f := range fs {
+		fmt.Fprintln(&b, f.String())
+	}
+	return b.String()
+}
+
+func (k *Kit) Context() string {
+	index, fs, err := tf.Inspect(k.Project)
+	if err != nil {
+		return "Inspection failed: " + err.Error()
+	}
+	return Clip(index, 8500) + "\n" + Clip(Report(fs), 4000)
+}
+
+func (k *Kit) Call(ctx context.Context, name, raw string) string {
+	args := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		return "Error: supply a JSON object of string arguments."
+	}
+	for _, d := range Definitions {
+		if d.Name != name {
+			continue
+		}
+		for _, field := range strings.Fields(d.Args) {
+			if _, ok := args[field]; !ok && !strings.HasSuffix(field, "?") {
+				return "Error: missing " + field
+			}
+		}
+		if k.Log != nil {
+			k.Log(name, Clean(tf.Redact(Clip(args["path"]+args["provider"]+" "+args["name"], 100))))
+		}
+		result, err := k.run(ctx, name, args)
+		if err != nil {
+			result = "Error: " + err.Error()
+		}
+		return Clip(Clean(tf.Redact(result)), 20000)
+	}
+	return "Error: unknown tool"
+}
+
+func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string, error) {
+	p := k.Project
+	denied := errors.New("user approval unavailable or declined, do not retry or bypass")
+	switch name {
+	case "inspect":
+		return k.Context(), nil
+	case "list", "grep":
+		paths, err := p.Files(false)
+		if err != nil {
+			return "", err
+		}
+		if name == "list" {
+			return strings.Join(paths, "\n"), nil
+		}
+		if a["query"] == "" {
+			return "", errors.New("empty search")
+		}
+		var out strings.Builder
+		for _, path := range paths {
+			src, err := safeSource(p, path)
+			if err != nil {
+				continue
+			}
+			for i, line := range strings.Split(src, "\n") {
+				if strings.Contains(line, a["query"]) {
+					fmt.Fprintf(&out, "%s:%d %s\n", path, i+1, Clip(line, 500))
+				}
+			}
+			if out.Len() > 18000 {
+				break
+			}
+		}
+		return out.String(), nil
+	case "read":
+		src, err := safeSource(p, a["path"])
+		if err != nil {
+			return "", err
+		}
+		return excerpt(src, a["anchor"])
+	case "stage", "rename_resource":
+		return k.Edit(name, a)
+	case "diff":
+		return k.SafeDiff(), nil
+	case "verify":
+		k.Checked = k.Revision
+		if !k.ask("Verify proposed Terraform", "Run fmt and validate on a temporary copy. Installed plugins may execute.") {
+			k.Verdict = "Verification declined"
+			return "", denied
+		}
+		return k.Verify(ctx)
+	case "docs", "schema":
+		detail := a["provider"] + " " + a["kind"] + " " + a["name"]
+		if name == "schema" {
+			if !k.ask("Inspect installed provider plugins", detail+" · terraform providers schema -json") {
+				return "", denied
+			}
+			return tf.Schema(ctx, p, a["provider"], a["kind"], a["name"])
+		}
+		if !k.ask("Fetch public provider documentation", detail+" "+a["version"]+" · raw.githubusercontent.com") {
+			return "", denied
+		}
+		text, err := tf.Docs(ctx, p, a["provider"], a["kind"], a["name"], a["version"])
+		if err != nil {
+			return "", err
+		}
+		url, body, _ := strings.Cut(text, "\n")
+		part, err := excerpt(body, a["anchor"])
+		return url + "\n" + part, err
+	case "cloud":
+		if !k.ask("Read and share cloud CLI context with the model", a["provider"]+" · account, identity or project identifiers") {
+			return "", denied
+		}
+		return Cloud(ctx, a["provider"])
+	case "web_search":
+		if !k.ask("Search the public web via Brave", a["query"]) {
+			return "", denied
+		}
+		return Search(ctx, a["query"])
+	case "shell":
+		cmd := a["command"]
+		if len(cmd) > 4096 || Clean(cmd) != cmd {
+			return "", errors.New("command too long or contains control characters")
+		}
+		if !k.ask("Run on host with your permissions · can change files and infrastructure", cmd) {
+			return "", denied
+		}
+		result, err := runner.Run(ctx, p.Root.Name(), nil, 64<<10, "/bin/sh", "-c", cmd)
+		k.Checked = -1
+		k.Verdict = "Workspace may have changed"
+		status := "exit 0"
+		if err != nil {
+			status = err.Error()
+		}
+		output := Clean(tf.Redact(string(result)))
+		if output != "" && !k.ask("Share this output with the model", output) {
+			return status + " · output withheld", nil
+		}
+		return status + "\n" + output, nil
+	}
+	return "", errors.New("unknown tool")
+}
+
+func safeSource(p *project.Project, path string) (string, error) {
+	src, err := p.Read(path)
+	if err != nil {
+		return "", err
+	}
+	if project.Config(path) {
+		for _, f := range tf.Analyze(path, src) {
+			if f.Rule == "SEC01" {
+				return "", errors.New("possible literal secret, remove it locally before reading")
+			}
+		}
+	}
+	return string(src), nil
+}
+
+func (k *Kit) SafeDiff() string {
+	for name, c := range k.Project.Pending {
+		if !project.Config(name) {
+			continue
+		}
+		for _, f := range tf.Analyze(name, c.Before) {
+			if f.Rule == "SEC01" {
+				return "Diff withheld because a file may contain secrets."
+			}
+		}
+	}
+	return k.Project.Diff()
+}
+
+func (k *Kit) Edit(name string, a map[string]string) (string, error) {
+	next := *k.Project
+	next.Pending = maps.Clone(next.Pending)
+	msg := "Staged in memory. Review using diff."
+	if name == "rename_resource" {
+		var err error
+		msg, err = tf.RenameResource(&next, a["from"], a["new"])
+		if err != nil {
+			return "", err
+		}
+	} else {
+		c, err := next.Propose(a["path"], a["old"], a["new"])
+		if err != nil {
+			return "", err
+		}
+		next.Pending[a["path"]] = c
+	}
+	var warnings []tf.Finding
+	for _, path := range next.Names() {
+		if !project.Config(path) {
+			continue
+		}
+		c := next.Pending[path]
+		for _, f := range tf.Analyze(path, c.After) {
+			if f.Severity == "error" || f.Severity == "high" {
+				return "", fmt.Errorf("proposal rejected, correct and retry: %s", f.String())
+			}
+			warnings = append(warnings, f)
+		}
+	}
+	if _, fs, err := tf.Inspect(&next); err != nil {
+		return "", err
+	} else {
+		for _, f := range fs {
+			if f.Rule == "TF002" {
+				return "", fmt.Errorf("duplicate declaration: %s", f.String())
+			}
+		}
+	}
+	k.Project.Pending = next.Pending
+	k.Revision++
+	k.Verdict = "Unverified changes"
+	return msg + "\n" + Report(warnings), nil
+}
+
+func (k *Kit) Verify(ctx context.Context) (string, error) {
+	k.Checked = k.Revision
+	result, err := tf.Validate(ctx, k.Project)
+	if err != nil {
+		k.Verdict = "Verification failed"
+		return "", err
+	}
+	k.Verdict = "Root validated"
+	return result, nil
+}
