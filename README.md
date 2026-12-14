@@ -15,8 +15,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/configuration.md">Configuration</a> ·
   <a href="docs/policies.md">Policies</a> ·
-  <a href="docs/architecture.md">Architecture</a> ·
-  <a href="docs/research.md">Research</a>
+  <a href="docs/architecture.md">Architecture</a>
 </p>
 
 ---
@@ -25,11 +24,11 @@
 
 General coding agents write Terraform from memory, and memory is the problem. Provider schemas change with every release. Studies of model-written Terraform found that:
 
-- 94.5% of technical failures were schema errors such as arguments that do not exist [[F1]](docs/research.md#references);
-- about 90% of generated configurations pass `terraform validate` whether or not they do what was asked [[B5]](docs/research.md#references);
-- generated infrastructure code had 3.2 to 3.9 times the vulnerability density of human templates [[B7]](docs/research.md#references).
+- 94.5% of technical failures were schema errors such as arguments that do not exist [[F1]](https://arxiv.org/abs/2512.14792);
+- about 90% of generated configurations pass `terraform validate` whether or not they do what was asked [[B5]](https://arxiv.org/abs/2604.02382);
+- generated infrastructure code had 3.2 to 3.9 times the vulnerability density of human templates [[B7]](https://arxiv.org/abs/2608.28021).
 
-Repair loops add problems of their own. Some fixes only silence the scanner [[S13]](docs/research.md#references), and some add new security regressions [[S15]](docs/research.md#references).
+Repair loops add problems of their own. Some fixes only silence the scanner [[S13]](https://arxiv.org/abs/2606.26590), and some add new security regressions [[S15]](https://arxiv.org/abs/2608.13404).
 
 Terrafy is built around these findings. It is a complete coding agent with files, shell, web, sub-agents, MCP, hooks and skills. Its tools, prompts and guard rails are designed for Terraform and OpenTofu.
 
@@ -245,7 +244,7 @@ Project files can execute code or redirect credentials through hooks, MCP server
 
 ## Status
 
-Terrafy is young. Everything described here is implemented and covered by tests, and the agent loop has been exercised end to end with DeepSeek models. Expect rough edges, and read every plan before you apply it. [docs/research.md](docs/research.md) explains which design decisions rest on which evidence, and where the evidence is thin.
+Terrafy is young. Everything described here is implemented and covered by tests, and the agent loop has been exercised end to end with DeepSeek models. Expect rough edges, and read every plan before you apply it.
 
 ## Contributing and security
 
