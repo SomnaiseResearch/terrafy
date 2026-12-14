@@ -43,7 +43,7 @@ func TestTaskIntentsHaveTeeth(t *testing.T) {
 			if err := WriteFiles(start, task.Files); err != nil {
 				t.Fatal(err)
 			}
-			in, err := policy.FromConfig(start)
+			in, err := TaskInput(task, start)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +65,7 @@ func TestTaskIntentsHaveTeeth(t *testing.T) {
 			intentOK := c.Intent
 			if task.MinTests > 0 && runner == nil {
 				// Tests run only with terraform; check the static intent alone.
-				in, _ := policy.FromConfig(sol)
+				in, _ := TaskInput(task, sol)
 				deny, _ := policy.EvalDeny(context.Background(), in, evalLib, task.Intent)
 				intentOK = len(deny) == 0
 			}

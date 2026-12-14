@@ -1,0 +1,243 @@
+id: repo-aws-dlq
+cloud: aws
+kind: repo
+prompt: |
+  This repository deploys the same application module (modules/app) to two environments (envs/dev and
+  envs/prod). Add a dead-letter queue for the job queue in modules/app: messages move to the DLQ after 5 failed
+  receives, and the DLQ keeps them for 14 days. Expose the DLQ's ARN as a module output and as an output of both
+  environments. Do not rename or recreate the existing resources. Do not apply.
+validate_dirs: [envs/dev, envs/prod]
+intent_dirs: [modules/app, envs/dev, envs/prod]
+files:
+  modules/app/versions.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source = "hashicorp/aws"
+        }
+      }
+    }
+  modules/app/main.tf: |
+    variable "environment" {
+      type        = string
+      description = "Environment name"
+    }
+
+    resource "aws_s3_bucket" "data" {
+      bucket = "acme-${var.environment}-app-data"
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "acme-${var.environment}-jobs"
+      message_retention_seconds = 345600
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = aws_sqs_queue.jobs.url
+    }
+  envs/dev/main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "app" {
+      source      = "../../modules/app"
+      environment = "dev"
+    }
+
+    output "queue_url" {
+      value = module.app.queue_url
+    }
+  envs/prod/main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "app" {
+      source      = "../../modules/app"
+      environment = "prod"
+    }
+
+    output "queue_url" {
+      value = module.app.queue_url
+    }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  app := [r | some r in input.resources; r.dir == "modules/app"]
+
+  addrs := {r.address | some r in app}
+
+  deny contains sprintf("%s was renamed or removed", [a]) if {
+  	some a in ["aws_sqs_queue.jobs", "aws_s3_bucket.data"]
+  	not a in addrs
+  }
+
+  deny contains "no dead-letter queue that keeps messages 14 days" if not dlq
+
+  dlq if {
+  	some r in app
+  	r.type == "aws_sqs_queue"
+  	r.address != "aws_sqs_queue.jobs"
+  	lib.val(r, "message_retention_seconds", 0) == 1209600
+  }
+
+  deny contains "the job queue does not move messages to the DLQ after 5 receives" if not redrive
+
+  redrive if {
+  	some r in app
+  	r.address == "aws_sqs_queue.jobs"
+  	txt := lib.text(r, "redrive_policy")
+  	contains(txt, "deadLetterTargetArn")
+  	regex.match(`maxReceiveCount"?\s*[=:]\s*"?5\b`, txt)
+  }
+
+  redrive if {
+  	some r in app
+  	r.type == "aws_sqs_queue_redrive_policy"
+  	e.refs_addr(r, "queue_url", "aws_sqs_queue.jobs")
+  	regex.match(`maxReceiveCount"?\s*[=:]\s*"?5\b`, lib.text(r, "redrive_policy"))
+  }
+
+  deny contains "the module has no output with the DLQ ARN" if not module_output
+
+  module_output if {
+  	some o in input.outputs
+  	o.dir == "modules/app"
+  	contains(o.value, "aws_sqs_queue.")
+  	endswith(o.value, ".arn")
+  	not contains(o.value, "aws_sqs_queue.jobs.")
+  }
+
+  deny contains sprintf("%s has no output for the DLQ ARN", [env]) if {
+  	some env in ["envs/dev", "envs/prod"]
+  	not env_output(env)
+  }
+
+  env_output(env) if {
+  	some o in input.outputs
+  	o.dir == env
+  	startswith(o.value, "module.app.")
+  	o.value != "module.app.queue_url"
+  }
+solution:
+  modules/app/versions.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source = "hashicorp/aws"
+        }
+      }
+    }
+  modules/app/main.tf: |
+    variable "environment" {
+      type        = string
+      description = "Environment name"
+    }
+
+    resource "aws_s3_bucket" "data" {
+      bucket = "acme-${var.environment}-app-data"
+    }
+
+    resource "aws_sqs_queue" "jobs_dlq" {
+      name                      = "acme-${var.environment}-jobs-dlq"
+      message_retention_seconds = 1209600
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "acme-${var.environment}-jobs"
+      message_retention_seconds = 345600
+      redrive_policy = jsonencode({
+        deadLetterTargetArn = aws_sqs_queue.jobs_dlq.arn
+        maxReceiveCount     = 5
+      })
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = aws_sqs_queue.jobs.url
+    }
+
+    output "dlq_arn" {
+      description = "ARN of the dead-letter queue"
+      value       = aws_sqs_queue.jobs_dlq.arn
+    }
+  envs/dev/main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "app" {
+      source      = "../../modules/app"
+      environment = "dev"
+    }
+
+    output "queue_url" {
+      value = module.app.queue_url
+    }
+
+    output "dlq_arn" {
+      value = module.app.dlq_arn
+    }
+  envs/prod/main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "app" {
+      source      = "../../modules/app"
+      environment = "prod"
+    }
+
+    output "queue_url" {
+      value = module.app.queue_url
+    }
+
+    output "dlq_arn" {
+      value = module.app.dlq_arn
+    }

@@ -53,6 +53,15 @@ type Task struct {
 	// MinTests > 0 runs terraform test after validate and requires at least
 	// this many passing run blocks and no failures.
 	MinTests int `yaml:"min_tests" json:"min_tests,omitempty"`
+	// ValidateDirs are the root modules to validate (default: the
+	// workspace root). Repository tasks list every environment.
+	ValidateDirs []string `yaml:"validate_dirs" json:"validate_dirs,omitempty"`
+	// IntentDir is the directory whose resources the intent checks see
+	// (default: the workspace root).
+	IntentDir string `yaml:"intent_dir" json:"intent_dir,omitempty"`
+	// IntentDirs merges several directories for the intent checks; every
+	// resource and output carries its dir.
+	IntentDirs []string `yaml:"intent_dirs" json:"intent_dirs,omitempty"`
 }
 
 // LoadTasks reads every *.yaml task in dir.
@@ -122,6 +131,9 @@ type Checks struct {
 func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Checks {
 	var c Checks
 	tfFiles := terraformFiles(dir)
+	if len(t.ValidateDirs) > 0 || t.IntentDir != "" {
+		tfFiles = terraformFilesRecursive(dir)
+	}
 	c.Files = len(tfFiles)
 
 	// Syntax.
@@ -139,9 +151,35 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 		c.SyntaxErrors = append(c.SyntaxErrors, "no .tf files")
 	}
 
-	// terraform validate (init without a backend first).
-	if c.Syntax && runner != nil {
-		res, err := runner.Validate(ctx, dir, true, nil)
+	// terraform validate (init without a backend first), in every root
+	// module the task names.
+	validateDirs := []string{dir}
+	if len(t.ValidateDirs) > 0 {
+		validateDirs = nil
+		for _, d := range t.ValidateDirs {
+			validateDirs = append(validateDirs, filepath.Join(dir, filepath.FromSlash(d)))
+		}
+	}
+	if c.Syntax && runner != nil && len(validateDirs) > 1 {
+		c.Validate = true
+		for _, vd := range validateDirs {
+			res, err := runner.Validate(ctx, vd, true, nil)
+			rel, _ := filepath.Rel(dir, vd)
+			switch {
+			case err != nil:
+				c.Validate = false
+				c.ValidateErrors = append(c.ValidateErrors, rel+": validate could not run: "+firstLine(err.Error()))
+			case !res.Valid:
+				c.Validate = false
+				for _, d := range res.Diagnostics {
+					if d.Severity == "error" {
+						c.ValidateErrors = append(c.ValidateErrors, rel+": "+d.Summary+": "+firstLine(d.Detail))
+					}
+				}
+			}
+		}
+	} else if c.Syntax && runner != nil {
+		res, err := runner.Validate(ctx, validateDirs[0], true, nil)
 		switch {
 		case err != nil:
 			c.ValidateErrors = append(c.ValidateErrors, "validate could not run: "+firstLine(err.Error()))
@@ -194,7 +232,7 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 	}
 
 	// Intent and security over the static resource model.
-	in, err := policy.FromConfig(dir)
+	in, err := TaskInput(t, dir)
 	if err == nil && c.Syntax {
 		deny, err := policy.EvalDeny(ctx, in, evalLib, t.Intent)
 		if err != nil {
@@ -253,6 +291,68 @@ func terraformFiles(dir string) []string {
 			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
+	return out
+}
+
+// TaskInput builds the static model the intent checks of a task see.
+func TaskInput(t Task, dir string) (*policy.Input, error) {
+	if len(t.IntentDirs) > 0 {
+		return mergedInput(dir, t.IntentDirs)
+	}
+	if t.IntentDir != "" {
+		return policy.FromConfig(filepath.Join(dir, filepath.FromSlash(t.IntentDir)))
+	}
+	return policy.FromConfig(dir)
+}
+
+// mergedInput combines the static models of several directories.
+func mergedInput(root string, dirs []string) (*policy.Input, error) {
+	all := &policy.Input{Source: "config"}
+	for _, d := range dirs {
+		path := filepath.Join(root, filepath.FromSlash(d))
+		if _, err := os.Stat(path); err != nil {
+			continue // a directory the agent did not create: its checks fail
+		}
+		in, err := policy.FromConfig(path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", d, err)
+		}
+		for _, r := range in.Resources {
+			r.Dir = d
+			all.Resources = append(all.Resources, r)
+		}
+		for _, o := range in.Outputs {
+			o.Dir = d
+			all.Outputs = append(all.Outputs, o)
+		}
+		for _, m := range in.Modules {
+			m.Dir = d
+			all.Modules = append(all.Modules, m)
+		}
+		for _, b := range in.Backends {
+			b.Dir = d
+			all.Backends = append(all.Backends, b)
+		}
+		all.Moved = append(all.Moved, in.Moved...)
+		all.Imports = append(all.Imports, in.Imports...)
+	}
+	return all, nil
+}
+
+func terraformFilesRecursive(dir string) []string {
+	var out []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == ".terraform" || d.Name() == ".git" || d.Name() == ".terrafy") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".tf") {
+			out = append(out, path)
+		}
+		return nil
+	})
 	return out
 }
 

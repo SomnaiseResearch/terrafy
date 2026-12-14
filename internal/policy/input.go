@@ -42,6 +42,8 @@ type Resource struct {
 	// Source holds the expression text of attributes whose value is not
 	// known statically, so checks can still look at its literal parts.
 	Source map[string]string `json:"source,omitempty"`
+	// Dir names the module directory when inputs of several are merged.
+	Dir string `json:"dir,omitempty"`
 }
 
 // Input is the policy input document.
@@ -54,6 +56,18 @@ type Input struct {
 	Modules []ModuleCall `json:"modules"`
 	// Imports lists import blocks (configuration only).
 	Imports []Import `json:"imports"`
+	// Outputs lists output blocks with their value as text (configuration only).
+	Outputs []Output `json:"outputs"`
+	// Backends lists backend blocks (configuration only).
+	Backends []Backend `json:"backends"`
+}
+
+// Output is one output block; Value is the known value as a string or the
+// expression source.
+type Output struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Dir   string `json:"dir,omitempty"`
 }
 
 // Import is one import block; ID is empty when it is not a literal.
@@ -68,10 +82,20 @@ type Move struct {
 	To   string `json:"to"`
 }
 
-// ModuleCall is one module block.
+// ModuleCall is one module block; Args holds each argument's value or
+// expression source as text.
 type ModuleCall struct {
-	Name   string `json:"name"`
-	Source string `json:"source"`
+	Name   string            `json:"name"`
+	Source string            `json:"source"`
+	Args   map[string]string `json:"args,omitempty"`
+	Dir    string            `json:"dir,omitempty"`
+}
+
+// Backend is the backend block of a root module, with its arguments as text.
+type Backend struct {
+	Type   string            `json:"type"`
+	Config map[string]string `json:"config,omitempty"`
+	Dir    string            `json:"dir,omitempty"`
 }
 
 var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+(?:\s*,\s*[A-Za-z0-9_\-]+)*)`)
@@ -152,6 +176,20 @@ func FromConfig(dir string) (*Input, error) {
 			case b.Type == "moved":
 				in.Moved = append(in.Moved, Move{From: traversalText(b.Body.Attributes["from"]), To: traversalText(b.Body.Attributes["to"])})
 				continue
+			case b.Type == "output" && len(b.Labels) == 1:
+				out := Output{Name: b.Labels[0]}
+				if a, ok := b.Body.Attributes["value"]; ok {
+					if v, d := a.Expr.Value(ctx); !d.HasErrors() && v.IsKnown() && !v.IsNull() && v.Type() == cty.String {
+						out.Value = v.AsString()
+					} else {
+						r := a.Expr.Range()
+						if r.Start.Byte >= 0 && r.End.Byte <= len(f.src) && r.Start.Byte < r.End.Byte {
+							out.Value = substituteKnown(string(f.src[r.Start.Byte:r.End.Byte]), vars, locals)
+						}
+					}
+				}
+				in.Outputs = append(in.Outputs, out)
+				continue
 			case b.Type == "import":
 				imp := Import{To: traversalText(b.Body.Attributes["to"])}
 				if a, ok := b.Body.Attributes["id"]; ok {
@@ -168,7 +206,25 @@ func FromConfig(dir string) (*Input, error) {
 						src = v.AsString()
 					}
 				}
-				in.Modules = append(in.Modules, ModuleCall{Name: b.Labels[0], Source: src})
+				call := ModuleCall{Name: b.Labels[0], Source: src, Args: map[string]string{}}
+				for name, a := range b.Body.Attributes {
+					if name == "source" || name == "version" {
+						continue
+					}
+					call.Args[name] = attrText(a, f.src, ctx, vars, locals)
+				}
+				in.Modules = append(in.Modules, call)
+				continue
+			case b.Type == "terraform":
+				for _, nb := range b.Body.Blocks {
+					if nb.Type == "backend" && len(nb.Labels) == 1 {
+						be := Backend{Type: nb.Labels[0], Config: map[string]string{}}
+						for name, a := range nb.Body.Attributes {
+							be.Config[name] = attrText(a, f.src, ctx, vars, locals)
+						}
+						in.Backends = append(in.Backends, be)
+					}
+				}
 				continue
 			}
 			if (b.Type != "resource" && b.Type != "data") || len(b.Labels) != 2 {
@@ -232,6 +288,29 @@ func traversalText(a *hclsyntax.Attribute) string {
 		}
 	}
 	return strings.Join(parts, ".")
+}
+
+// attrText returns an attribute's value as text when it is a known string
+// or number, else its source with known var and local values filled in.
+func attrText(a *hclsyntax.Attribute, src []byte, ctx *hcl.EvalContext, vars, locals map[string]cty.Value) string {
+	if v, d := a.Expr.Value(ctx); !d.HasErrors() && v.IsWhollyKnown() && !v.IsNull() {
+		switch v.Type() {
+		case cty.String:
+			return v.AsString()
+		case cty.Number:
+			return v.AsBigFloat().Text('f', -1)
+		case cty.Bool:
+			if v.True() {
+				return "true"
+			}
+			return "false"
+		}
+	}
+	r := a.Expr.Range()
+	if r.Start.Byte >= 0 && r.End.Byte <= len(src) && r.Start.Byte < r.End.Byte {
+		return substituteKnown(string(src[r.Start.Byte:r.End.Byte]), vars, locals)
+	}
+	return ""
 }
 
 // sourceOf returns the source text of the unknown attributes of a block.
