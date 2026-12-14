@@ -1,0 +1,362 @@
+package tftools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2/hclwrite"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terra/internal/secrets"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+// PostWrite formats a written Terraform file and checks it: syntax, the
+// provider schema (when loaded) and hardcoded secrets. The notes go back
+// to the model in the tool result.
+func (e *Engine) PostWrite(ctx context.Context, abs string) string {
+	if !isTerraformFile(abs) {
+		return ""
+	}
+	e.Invalidate()
+	src, err := os.ReadFile(abs)
+	if err != nil {
+		return ""
+	}
+	var notes []string
+	if e.Cfg.Terraform.AutoFormat && !strings.HasSuffix(abs, ".tfvars") {
+		formatted := hclwrite.Format(src)
+		if !bytes.Equal(formatted, src) {
+			if _, diags := hclwrite.ParseConfig(src, abs, hclStart); !diags.HasErrors() {
+				if os.WriteFile(abs, formatted, 0o644) == nil {
+					src = formatted
+					notes = append(notes, "Formatted to terraform fmt style.")
+				}
+			}
+		}
+	}
+	if strings.HasSuffix(abs, ".tf") {
+		m, err := terraform.ScanModule(filepath.Dir(abs))
+		if err == nil {
+			loaded := e.SchemasFor(ctx, m)
+			issues := terraform.CheckFile(abs, src, m, loaded)
+			if len(issues) > 0 {
+				var lines []string
+				for _, i := range issues {
+					lines = append(lines, fmt.Sprintf("  line %d: %s: %s", i.Line, i.Severity, i.Message))
+				}
+				label := "Check"
+				if len(loaded) > 0 {
+					var ps []string
+					for _, l := range loaded {
+						ps = append(ps, strings.TrimPrefix(l.Address, "registry.terraform.io/")+" "+l.Version)
+					}
+					sort.Strings(ps)
+					label = "Schema check against " + strings.Join(ps, ", ")
+				}
+				notes = append(notes, label+" found problems in "+filepath.Base(abs)+":\n"+strings.Join(lines, "\n"))
+			} else if len(loaded) > 0 {
+				notes = append(notes, "Schema check passed.")
+			} else if len(m.Resources)+len(m.DataSources) > 0 {
+				notes = append(notes, "Schema check skipped: no provider schema is loaded for this module yet (tf_schema loads it).")
+			}
+		}
+	}
+	for _, f := range secrets.Scan(string(src)) {
+		notes = append(notes, fmt.Sprintf("Possible hardcoded secret (%s) at line %d. Use a sensitive variable, an ephemeral value or a secret manager instead.", f.Name, f.Line))
+	}
+	return strings.Join(notes, "\n")
+}
+
+var hclStart = hclStartPos()
+
+// Gate is the quality gate that runs before the agent finishes a turn.
+type Gate struct {
+	E   *Engine
+	Env *tools.Env
+}
+
+type gateFinding struct {
+	blocking bool
+	text     string
+}
+
+var suppressionRE = regexp.MustCompile(`(?i)(checkov:skip=[^\s]+|trivy:ignore:[^\s]+|tfsec:ignore:[^\s]+|tflint-ignore:\s*[^\s]+|kics-scan\s+(?:ignore-line|ignore-block|disable=[^\s]+))(.*)$`)
+
+// Check implements agent.Gate.
+func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Event)) (string, bool) {
+	byDir := map[string][]string{}
+	for _, f := range changed {
+		if !strings.HasSuffix(f, ".tf") {
+			continue
+		}
+		if _, err := os.Stat(f); err != nil {
+			continue // deleted
+		}
+		byDir[filepath.Dir(f)] = append(byDir[filepath.Dir(f)], f)
+	}
+	if len(byDir) == 0 {
+		return "", true
+	}
+	dirs := make([]string, 0, len(byDir))
+	for d := range byDir {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	var report strings.Builder
+	pass := true
+	for _, dir := range dirs {
+		text, ok := g.CheckModule(ctx, dir, byDir[dir], emit)
+		if !ok {
+			pass = false
+		}
+		report.WriteString(text)
+	}
+	return report.String(), pass
+}
+
+// CheckModule runs every check on one module; files limits findings to
+// those files (all files when empty).
+func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit func(agent.Event)) (string, bool) {
+	note := func(s string) {
+		if emit != nil {
+			emit(agent.Event{Kind: agent.EvNotice, Level: agent.LevelInfo, Text: s})
+		}
+	}
+	rel := g.Env.Rel(dir)
+	cfg := g.E.Cfg.Gate
+	var found []gateFinding
+	var passed []string
+	relFiles := make([]string, 0, len(files))
+	for _, f := range files {
+		r, _ := filepath.Rel(dir, f)
+		relFiles = append(relFiles, r)
+	}
+
+	// 1. Syntax and schema.
+	m, err := terraform.ScanModule(dir)
+	if err == nil {
+		loaded := g.E.SchemasFor(ctx, m)
+		targets := files
+		if len(targets) == 0 {
+			for _, f := range m.Files {
+				targets = append(targets, filepath.Join(dir, f))
+			}
+		}
+		n := 0
+		for _, f := range targets {
+			src, err := os.ReadFile(f)
+			if err != nil {
+				continue
+			}
+			for _, i := range terraform.CheckFile(f, src, m, loaded) {
+				if i.Severity == "error" {
+					n++
+					found = append(found, gateFinding{true, fmt.Sprintf("schema: %s:%d: %s", filepath.Base(f), i.Line, i.Message)})
+				}
+			}
+		}
+		if n == 0 {
+			if len(loaded) > 0 {
+				passed = append(passed, "schema")
+			} else {
+				passed = append(passed, "syntax")
+			}
+		}
+	}
+
+	// 2. terraform validate.
+	if cfg.Validate && g.E.Runner.Bin != nil {
+		note("Quality gate: validating " + rel)
+		res, err := g.E.Runner.Validate(ctx, dir, true, nil)
+		switch {
+		case err != nil:
+			found = append(found, gateFinding{false, "validate could not run: " + oneLine(err.Error(), 300)})
+		case !res.Valid:
+			for _, d := range res.Diagnostics {
+				if d.Severity != "error" {
+					continue
+				}
+				loc := ""
+				if d.Range != nil {
+					loc = fmt.Sprintf("%s:%d: ", d.Range.Filename, d.Range.Start.Line)
+				}
+				found = append(found, gateFinding{true, "validate: " + loc + d.Summary + ". " + oneLine(d.Detail, 300)})
+			}
+		default:
+			passed = append(passed, "validate")
+		}
+	}
+
+	// 3. Lint and security scanners, limited to the changed files.
+	if (cfg.Lint || cfg.Security) && ctx.Err() == nil {
+		var only []string
+		for _, s := range scan.All() {
+			if !s.DefaultOn() {
+				continue
+			}
+			if s.Name() == "tflint" && !cfg.Lint {
+				continue
+			}
+			if s.Name() != "tflint" && !cfg.Security {
+				continue
+			}
+			only = append(only, s.Name())
+		}
+		opts := g.E.ScanOptions(only)
+		run, _ := scan.Select(opts)
+		if len(run) > 0 {
+			note("Quality gate: scanning " + rel)
+			rep := scan.Run(ctx, dir, opts)
+			min := cfg.FailOn
+			if min == "" {
+				min = "high"
+			}
+			blocking := 0
+			for _, f := range scan.Filter(rep.Findings, "medium", relFiles) {
+				isBlocking := scan.AtLeast(f.Severity, min)
+				if isBlocking {
+					blocking++
+				}
+				loc := f.File
+				if f.Line > 0 {
+					loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+				}
+				id := f.Tool + " " + f.RuleID
+				if len(f.Also) > 0 {
+					id += ", " + strings.Join(f.Also, ", ")
+				}
+				text := fmt.Sprintf("%s [%s] %s %s: %s (%s)", f.Tool, f.Severity, loc, f.Resource, f.Title, id)
+				if f.Resolution != "" {
+					text += " Fix: " + oneLine(f.Resolution, 160)
+				}
+				found = append(found, gateFinding{isBlocking, text})
+			}
+			for tool, e := range rep.Errors {
+				found = append(found, gateFinding{false, tool + " could not run: " + oneLine(e, 200)})
+			}
+			if blocking == 0 {
+				passed = append(passed, "security ("+strings.Join(rep.Ran, ", ")+")")
+			}
+		}
+	}
+
+	// 4. New suppression comments must carry a reason.
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		orig, _, _ := g.Env.Checkpoints.Original(f)
+		for i, line := range strings.Split(string(src), "\n") {
+			mm := suppressionRE.FindStringSubmatch(line)
+			if mm == nil || strings.Contains(orig, strings.TrimSpace(line)) {
+				continue
+			}
+			reason := strings.TrimSpace(strings.TrimLeft(mm[2], ":# -"))
+			if strings.Contains(mm[1], "checkov:skip=") && strings.Contains(mm[1], ":") {
+				parts := strings.SplitN(strings.TrimPrefix(mm[1], "checkov:skip="), ":", 2)
+				if len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
+					reason = parts[1]
+				}
+			}
+			if len(reason) < 8 {
+				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d adds %q without a reason. Fix the finding instead, or state why it does not apply.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
+			} else {
+				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). Make sure the user agrees.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100))})
+			}
+		}
+	}
+
+	var b strings.Builder
+	label := strings.Join(relFiles, ", ")
+	if label == "" {
+		label = "all files"
+	}
+	fmt.Fprintf(&b, "Module %s (%s):\n", rel, label)
+	ok := true
+	for _, f := range found {
+		mark := "  note: "
+		if f.blocking {
+			mark = "  MUST FIX: "
+			ok = false
+		}
+		b.WriteString(mark + f.text + "\n")
+	}
+	if len(passed) > 0 {
+		b.WriteString("  passed: " + strings.Join(passed, ", ") + "\n")
+	}
+	return b.String(), ok
+}
+
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		return s[:n-3] + "..."
+	}
+	return s
+}
+
+// CheckTool runs the quality gate on demand.
+type CheckTool struct{ G *Gate }
+
+func (CheckTool) Name() string { return "tf_check" }
+func (CheckTool) Description() string {
+	return "Run the full quality gate on a module now: syntax and provider schema, terraform validate, tflint, security scanners " +
+		"and a check for unexplained suppression comments. Returns what must be fixed and what passed."
+}
+func (CheckTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"dir":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"description":"Limit to these files (relative to dir)"}},"additionalProperties":false}`)
+}
+func (CheckTool) Kind() tools.Kind { return tools.KindExecute }
+func (t CheckTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Dir string `json:"dir"`
+	}
+	_ = tools.Decode(input, &in)
+	abs, _ := env.Resolve(in.Dir)
+	a := tools.Action{Tool: "tf_check", Kind: tools.KindExecute, Risk: tools.RiskSafe, Summary: "Quality gate for " + env.Rel(abs), Target: env.Rel(abs), RuleHint: "tf_check"}
+	if _, err := os.Stat(filepath.Join(abs, ".terraform")); err != nil {
+		a.Risk = tools.RiskNormal
+		a.Reasons = []string{"runs terraform init -backend=false for validate (downloads providers)"}
+	}
+	return a, nil
+}
+
+func (t CheckTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir   string   `json:"dir"`
+		Files []string `json:"files"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	dir, _, err := t.G.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	var files []string
+	for _, f := range in.Files {
+		files = append(files, filepath.Join(dir, f))
+	}
+	emit := func(ev agent.Event) {
+		if env.Emit != nil {
+			env.Emit(tools.Progress{CallID: env.CallID, Text: ev.Text + "\n"})
+		}
+	}
+	text, ok := t.G.CheckModule(ctx, dir, files, emit)
+	summary := "gate passed"
+	if !ok {
+		summary = "gate found issues"
+	}
+	return &tools.Result{Content: env.Limit(text), Summary: summary, IsError: false}
+}

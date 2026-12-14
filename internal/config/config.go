@@ -17,6 +17,10 @@ type Config struct {
 	MaxTurns int `toml:"max_turns" json:"max_turns"`
 	// MaxOutputTokens caps a single model response.
 	MaxOutputTokens int `toml:"max_output_tokens" json:"max_output_tokens"`
+	// Target is where infrastructure changes may go: "sandbox" (only the
+	// local cloud emulator, the default), "cloud" (real accounts, every
+	// apply confirmed by the user) or "none" (plan only, no applies at all).
+	Target string `toml:"target" json:"target"`
 
 	Providers   map[string]Provider      `toml:"providers" json:"providers"`
 	Models      map[string]ModelOverride `toml:"models" json:"models"`
@@ -223,6 +227,7 @@ type Context struct {
 func Defaults() *Config {
 	return &Config{
 		Model:           "",
+		Target:          "sandbox",
 		Effort:          "high",
 		MaxTurns:        200,
 		MaxOutputTokens: 64000,

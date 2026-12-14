@@ -60,6 +60,7 @@ type Agent struct {
 	pending   []ContextEdit
 	requests  int
 	started   time.Time
+	reminders []string
 }
 
 // New creates an agent. emit receives every event; it must not block for long.
@@ -139,6 +140,25 @@ func (a *Agent) Effort() string {
 
 // Env returns the tool environment.
 func (a *Agent) Env() *tools.Env { return a.opts.Env }
+
+// Remind queues a note that is attached to the next user message. It keeps
+// the system prompt (and with it the prompt cache) unchanged.
+func (a *Agent) Remind(text string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reminders = append(a.reminders, text)
+}
+
+func (a *Agent) takeReminders() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.reminders) == 0 {
+		return ""
+	}
+	s := "<system-reminder>\n" + strings.Join(a.reminders, "\n") + "\n</system-reminder>\n\n"
+	a.reminders = nil
+	return s
+}
 
 // SetApprover sets who answers permission prompts.
 func (a *Agent) SetApprover(ap Approver) {
@@ -221,7 +241,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			text += "\n\n<hook-context>\n" + hr.Context + "\n</hook-context>"
 		}
 	}
-	a.append(llm.UserText(text))
+	a.append(llm.UserText(a.takeReminders() + text))
 	return a.loop(ctx)
 }
 

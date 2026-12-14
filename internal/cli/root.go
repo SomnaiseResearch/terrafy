@@ -17,6 +17,9 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/app"
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/buildinfo"
+
+	// Extensions register themselves with the app.
+	_ "github.com/SomnaiseResearch/terra/internal/tftools"
 )
 
 type rootFlags struct {
@@ -35,6 +38,7 @@ type rootFlags struct {
 	contextMode  string
 	allow        []string
 	theme        string
+	target       string
 }
 
 // exitError carries a process exit code.
@@ -106,6 +110,7 @@ func newRoot() *cobra.Command {
 	fl.StringVar(&f.contextMode, "context", "", "context management: self, auto or off")
 	fl.StringSliceVar(&f.allow, "allow", nil, "extra allow rule, e.g. 'bash(terraform plan*)' (repeatable)")
 	fl.StringVar(&f.theme, "theme", "", "color theme: auto, dark or light")
+	fl.StringVar(&f.target, "target", "", "deployment target: sandbox (local emulator only), cloud (real accounts, every apply confirmed) or none (plan only)")
 
 	cmd.AddCommand(newDoctorCmd(), newVersionCmd(), newSessionsCmd(), newConfigCmd())
 	for _, fn := range extraCommands {
@@ -141,6 +146,7 @@ func appOptions(f *rootFlags, interactive bool) app.Options {
 		AppendSystemPrompt: f.appendSystem,
 		MaxTurns:           f.maxTurns,
 		ContextMode:        f.contextMode,
+		Target:             f.target,
 		Interactive:        interactive,
 	}
 }

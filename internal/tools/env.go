@@ -236,3 +236,21 @@ func (c *Checkpoints) Undo() ([]string, error) {
 	}
 	return nil, errors.New("nothing to undo")
 }
+
+// Original returns a file's content from before its first change in the
+// current turn. tracked is false when the file was not changed this turn.
+func (c *Checkpoints) Original(abs string) (content string, existed, tracked bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.turns) == 0 {
+		return "", false, false
+	}
+	data, ok := c.turns[len(c.turns)-1][abs]
+	if !ok {
+		return "", false, false
+	}
+	if data == nil {
+		return "", false, true
+	}
+	return string(*data), true, true
+}

@@ -1,0 +1,428 @@
+package tftools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+// MapTool shows the workspace structure.
+type MapTool struct{ E *Engine }
+
+func (MapTool) Name() string { return "tf_map" }
+func (MapTool) Description() string {
+	return "Map the Terraform workspace: every module with providers and locked versions, module calls, resources, data sources, " +
+		"variables, outputs and tests. With dir, show one module in detail with file:line positions. Start here before changing code."
+}
+func (MapTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"dir":{"type":"string","description":"Module directory for details; omit for the whole workspace"}},"additionalProperties":false}`)
+}
+func (MapTool) Kind() tools.Kind   { return tools.KindRead }
+func (MapTool) ParallelSafe() bool { return true }
+func (t MapTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	return tools.Action{Tool: "tf_map", Kind: tools.KindRead, Risk: tools.RiskSafe, Summary: "Map the Terraform workspace"}, nil
+}
+
+func (t MapTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir string `json:"dir"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	t.E.Invalidate()
+	ws := t.E.Workspace()
+	if in.Dir == "" {
+		if len(ws.Modules) == 0 {
+			return &tools.Result{Content: "No Terraform files in this project yet.", Summary: "no modules"}
+		}
+		return &tools.Result{Content: ws.Map(0), Summary: fmt.Sprintf("%d modules", len(ws.Modules))}
+	}
+	_, m, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	return &tools.Result{Content: moduleDetail(m), Summary: "module " + m.Rel}
+}
+
+func moduleDetail(m *terraform.Module) string {
+	var b strings.Builder
+	kind := "child module"
+	if m.Root {
+		kind = "root module"
+	}
+	fmt.Fprintf(&b, "Module %s (%s, initialized: %v)\nFiles: %s\n", m.Rel, kind, m.Initialized, strings.Join(m.Files, ", "))
+	if m.RequiredVersion != "" {
+		fmt.Fprintf(&b, "required_version: %s\n", m.RequiredVersion)
+	}
+	if m.Backend != "" {
+		fmt.Fprintf(&b, "backend: %s\n", m.Backend)
+	}
+	names := make([]string, 0, len(m.RequiredProviders))
+	for n := range m.RequiredProviders {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		r := m.RequiredProviders[n]
+		fmt.Fprintf(&b, "provider %s: %s %s\n", n, r.Source, r.Version)
+	}
+	for addr, v := range m.Locked {
+		fmt.Fprintf(&b, "locked %s = %s\n", addr, v)
+	}
+	if len(m.ProviderConfigs) > 0 {
+		fmt.Fprintf(&b, "provider blocks: %s\n", strings.Join(m.ProviderConfigs, ", "))
+	}
+	for _, c := range m.ModuleCalls {
+		fmt.Fprintf(&b, "module.%s  source=%s version=%s  (%s:%d)\n", c.Name, c.Source, c.Version, c.File, c.Line)
+	}
+	for _, r := range m.Resources {
+		meta := ""
+		if r.Count {
+			meta = " count"
+		} else if r.ForEach {
+			meta = " for_each"
+		}
+		fmt.Fprintf(&b, "resource %s%s  (%s:%d-%d)\n", r.Address(), meta, r.File, r.Line, r.EndLine)
+	}
+	for _, r := range m.DataSources {
+		fmt.Fprintf(&b, "data.%s  (%s:%d)\n", r.Address(), r.File, r.Line)
+	}
+	for _, r := range m.Ephemeral {
+		fmt.Fprintf(&b, "ephemeral.%s  (%s:%d)\n", r.Address(), r.File, r.Line)
+	}
+	for _, v := range m.Variables {
+		def := "required"
+		if v.HasDefault {
+			def = "has default"
+		}
+		sens := ""
+		if v.Sensitive {
+			sens = ", sensitive"
+		}
+		fmt.Fprintf(&b, "var.%s: %s (%s%s)  %s  (%s:%d)\n", v.Name, orAny(v.Type), def, sens, v.Description, v.File, v.Line)
+	}
+	for _, o := range m.Outputs {
+		fmt.Fprintf(&b, "output.%s  %s  (%s:%d)\n", o.Name, o.Description, o.File, o.Line)
+	}
+	if len(m.Locals) > 0 {
+		fmt.Fprintf(&b, "locals: %s\n", strings.Join(m.Locals, ", "))
+	}
+	if m.Moved+m.Removed+m.Imports+m.Checks > 0 {
+		fmt.Fprintf(&b, "moved: %d, removed: %d, import: %d, check: %d\n", m.Moved, m.Removed, m.Imports, m.Checks)
+	}
+	if len(m.Tests) > 0 {
+		fmt.Fprintf(&b, "tests: %s\n", strings.Join(m.Tests, ", "))
+	}
+	for _, e := range m.Errors {
+		fmt.Fprintf(&b, "parse error: %s\n", e)
+	}
+	return b.String()
+}
+
+func orAny(s string) string {
+	if s == "" {
+		return "any"
+	}
+	return s
+}
+
+// SchemaTool looks up exact provider schemas.
+type SchemaTool struct{ E *Engine }
+
+func (SchemaTool) Name() string { return "tf_schema" }
+func (SchemaTool) Description() string {
+	return "Look up the exact schema of a resource, data source, ephemeral resource or provider: every argument with type, " +
+		"required or optional, nested blocks with cardinality, deprecations and descriptions. It uses the provider version the " +
+		"module locks (or the newest version matching its constraint). Call it before writing a resource you have not checked in " +
+		"this session; guessing argument names is the most common cause of broken Terraform."
+}
+func (SchemaTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"type":{"type":"string","description":"e.g. aws_s3_bucket, azurerm_storage_account, google_compute_instance; for kind=provider the provider name, e.g. aws"},
+"kind":{"type":"string","enum":["resource","data","ephemeral","provider"],"description":"default resource"},
+"dir":{"type":"string","description":"Module directory whose provider version to use (default: working directory)"},
+"provider":{"type":"string","description":"Provider source when it is not derivable, e.g. hashicorp/aws or integrations/github"},
+"version":{"type":"string","description":"Version constraint when the module does not pin one"},
+"computed":{"type":"boolean","description":"Also list read-only attributes (outputs of the resource)"}},
+"required":["type"],"additionalProperties":false}`)
+}
+func (SchemaTool) Kind() tools.Kind   { return tools.KindNetwork }
+func (SchemaTool) ParallelSafe() bool { return true }
+
+type schemaInput struct {
+	Type     string `json:"type"`
+	Kind     string `json:"kind"`
+	Dir      string `json:"dir"`
+	Provider string `json:"provider"`
+	Version  string `json:"version"`
+	Computed bool   `json:"computed"`
+}
+
+func (t SchemaTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in schemaInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	// Downloading providers into Terrafy's own cache is safe.
+	return tools.Action{Tool: "tf_schema", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Schema of " + in.Type, Target: "registry.terraform.io"}, nil
+}
+
+func (t SchemaTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in schemaInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	kind := in.Kind
+	if kind == "" {
+		kind = "resource"
+	}
+	progress := func(s string) {
+		if env.Emit != nil {
+			env.Emit(tools.Progress{CallID: env.CallID, Text: s})
+		}
+	}
+	var loaded map[string]terraform.Loaded
+	var err error
+	source := in.Provider
+	if source == "" {
+		// Derive the provider from the module (honors required_providers).
+		dir := in.Dir
+		if dir == "" {
+			dir = "."
+		}
+		if _, m, merr := t.E.ModuleDir(env, dir); merr == nil {
+			typ := in.Type
+			if kind == "provider" {
+				typ = in.Type + "_x"
+			}
+			_, source = m.ProviderFor(typ, "")
+			if in.Version == "" {
+				loaded, err = t.E.Schemas.Load(ctx, m, true, progress)
+			}
+		}
+	}
+	if source == "" {
+		_, source = (&terraform.Module{}).ProviderFor(in.Type+"_x", "")
+		if kind != "provider" {
+			_, source = (&terraform.Module{}).ProviderFor(in.Type, "")
+		}
+	}
+	if _, ok := loaded[terraform.FullAddress(source)]; !ok {
+		l, lerr := t.E.Schemas.LoadProvider(ctx, source, in.Version, progress)
+		if lerr != nil {
+			if err != nil {
+				lerr = fmt.Errorf("%v; %v", err, lerr)
+			}
+			return tools.Errorf("could not load the schema of %s: %v", source, lerr)
+		}
+		loaded = map[string]terraform.Loaded{l.Address: l}
+	}
+	res, found := terraform.Find(loaded, kind, in.Type)
+	if !found {
+		msg := fmt.Sprintf("%s %q does not exist in %s.", kind, in.Type, source)
+		if len(res.Suggestions) > 0 {
+			msg += " Similar: " + strings.Join(res.Suggestions, ", ")
+		}
+		return tools.Errorf("%s", msg)
+	}
+	text := terraform.RenderSchema(res, terraform.RenderOptions{Computed: in.Computed})
+	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%s %s)", kind, in.Type, strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)}
+}
+
+// DocsTool reads provider documentation from the registry.
+type DocsTool struct{ E *Engine }
+
+func (DocsTool) Name() string { return "tf_docs" }
+func (DocsTool) Description() string {
+	return "Read the registry documentation of a resource, data source, ephemeral resource, function or guide for the provider version " +
+		"the module uses: example usage, argument reference, attribute reference and import syntax. Use it for semantics, " +
+		"constraints between arguments and examples; use tf_schema for the exact argument list."
+}
+func (DocsTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"type":{"type":"string","description":"e.g. aws_s3_bucket_versioning; for guides the guide slug"},
+"kind":{"type":"string","enum":["resource","data","ephemeral","function","guide"],"description":"default resource"},
+"provider":{"type":"string","description":"Provider source, e.g. hashicorp/aws (derived from the type when omitted)"},
+"version":{"type":"string","description":"Exact provider version (default: locked version of the module, else latest)"},
+"dir":{"type":"string","description":"Module directory whose locked version to use"},
+"section":{"type":"string","enum":["all","example","arguments","attributes","import"],"description":"default all"}},
+"required":["type"],"additionalProperties":false}`)
+}
+func (DocsTool) Kind() tools.Kind   { return tools.KindNetwork }
+func (DocsTool) ParallelSafe() bool { return true }
+func (t DocsTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Type string `json:"type"`
+	}
+	_ = tools.Decode(input, &in)
+	return tools.Action{Tool: "tf_docs", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Docs for " + in.Type, Target: "registry.terraform.io"}, nil
+}
+
+func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Type     string `json:"type"`
+		Kind     string `json:"kind"`
+		Provider string `json:"provider"`
+		Version  string `json:"version"`
+		Dir      string `json:"dir"`
+		Section  string `json:"section"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	category := map[string]string{"": "resources", "resource": "resources", "data": "data-sources", "ephemeral": "ephemeral-resources", "function": "functions", "guide": "guides"}[in.Kind]
+	if category == "" {
+		category = "resources"
+	}
+	source := in.Provider
+	version := in.Version
+	dir := in.Dir
+	if dir == "" {
+		dir = "."
+	}
+	if _, m, err := t.E.ModuleDir(env, dir); err == nil {
+		if source == "" {
+			_, source = m.ProviderFor(in.Type, "")
+		}
+		if version == "" {
+			for addr, v := range m.Locked {
+				if strings.EqualFold(addr, terraform.FullAddress(source)) {
+					version = v
+				}
+			}
+		}
+	}
+	if source == "" {
+		_, source = (&terraform.Module{}).ProviderFor(in.Type, "")
+	}
+	slug := in.Type
+	if category != "guides" && category != "functions" {
+		if i := strings.Index(slug, "_"); i > 0 {
+			slug = slug[i+1:]
+		}
+	}
+	doc, err := t.E.Registry.Doc(ctx, source, version, category, slug)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	content := terraform.StripFrontMatter(doc.Content)
+	if in.Section != "" && in.Section != "all" {
+		secs := terraform.Sections(content)
+		want := map[string][]string{
+			"example":    {"example usage"},
+			"arguments":  {"argument reference", "arguments reference"},
+			"attributes": {"attribute reference", "attributes reference"},
+			"import":     {"import"},
+		}[in.Section]
+		var parts []string
+		for _, w := range want {
+			if s, ok := secs[w]; ok {
+				parts = append(parts, s)
+			}
+		}
+		if len(parts) > 0 {
+			content = strings.Join(parts, "\n\n")
+		}
+	}
+	header := fmt.Sprintf("%s %s (%s %s)\n%s\n\n", strings.TrimSuffix(category, "s"), in.Type, doc.Provider, doc.Version, doc.URL)
+	return &tools.Result{Content: env.Limit(header + content), Summary: fmt.Sprintf("docs %s (%s %s)", in.Type, doc.Provider, doc.Version)}
+}
+
+// RegistryTool searches modules and shows module interfaces.
+type RegistryTool struct{ E *Engine }
+
+func (RegistryTool) Name() string { return "tf_registry" }
+func (RegistryTool) Description() string {
+	return "Search the public Terraform Registry for modules (query), or show one module's inputs, outputs and provider requirements " +
+		"(module = namespace/name/provider, optional version). Prefer verified and widely used modules, and pin their versions."
+}
+func (RegistryTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"query":{"type":"string","description":"Search words, e.g. vpc, eks, storage account"},
+"provider":{"type":"string","description":"Filter: aws, azurerm, google, ..."},
+"module":{"type":"string","description":"namespace/name/provider, e.g. terraform-aws-modules/vpc/aws"},
+"version":{"type":"string"}},"additionalProperties":false}`)
+}
+func (RegistryTool) Kind() tools.Kind   { return tools.KindNetwork }
+func (RegistryTool) ParallelSafe() bool { return true }
+func (t RegistryTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	return tools.Action{Tool: "tf_registry", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Search the Terraform Registry", Target: "registry.terraform.io"}, nil
+}
+
+func (t RegistryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Query    string `json:"query"`
+		Provider string `json:"provider"`
+		Module   string `json:"module"`
+		Version  string `json:"version"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if in.Module != "" {
+		parts := strings.Split(in.Module, "/")
+		if len(parts) != 3 {
+			return tools.Errorf("module must be namespace/name/provider")
+		}
+		mi, err := t.E.Registry.Module(ctx, parts[0], parts[1], parts[2], in.Version)
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "module %s version %s\nsource: %s\nuse: source = %q, version = %q\n", mi.ID, mi.Version, mi.Source, in.Module, mi.Version)
+		if len(mi.Provider) > 0 {
+			fmt.Fprintf(&b, "providers: %s\n", strings.Join(mi.Provider, "; "))
+		}
+		b.WriteString("\ninputs:\n")
+		sort.SliceStable(mi.Inputs, func(i, j int) bool { return mi.Inputs[i].Required && !mi.Inputs[j].Required })
+		for _, i := range mi.Inputs {
+			req := "optional"
+			if i.Required {
+				req = "REQUIRED"
+			}
+			fmt.Fprintf(&b, "  %s (%s, %s) %s\n", i.Name, i.Type, req, short(i.Description, 140))
+		}
+		b.WriteString("outputs:\n")
+		for _, o := range mi.Outputs {
+			fmt.Fprintf(&b, "  %s  %s\n", o.Name, short(o.Description, 120))
+		}
+		return &tools.Result{Content: env.Limit(b.String()), Summary: "module " + mi.ID}
+	}
+	if in.Query == "" {
+		return tools.Errorf("give a query or a module")
+	}
+	hits, err := t.E.Registry.SearchModules(ctx, in.Query, in.Provider, 12)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if len(hits) == 0 {
+		return &tools.Result{Content: "No modules found.", Summary: "no modules"}
+	}
+	var b strings.Builder
+	for _, h := range hits {
+		v := ""
+		if h.Verified {
+			v = " [verified]"
+		}
+		fmt.Fprintf(&b, "%s/%s/%s %s%s  downloads %d\n  %s\n", h.Namespace, h.Name, h.Provider, h.Version, v, h.Downloads, short(h.Description, 160))
+	}
+	return &tools.Result{Content: b.String(), Summary: fmt.Sprintf("%d modules", len(hits))}
+}
+
+func short(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		return s[:n-3] + "..."
+	}
+	return s
+}

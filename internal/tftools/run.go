@@ -1,0 +1,639 @@
+package tftools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+func progressFn(env *tools.Env) func(string) {
+	return func(s string) {
+		if env.Emit != nil {
+			env.Emit(tools.Progress{CallID: env.CallID, Text: s})
+		}
+	}
+}
+
+type dirInput struct {
+	Dir string `json:"dir"`
+}
+
+const dirSchema = `{"type":"object","properties":{"dir":{"type":"string","description":"Module directory (default: working directory)"}},"additionalProperties":false}`
+
+// InitTool runs terraform init.
+type InitTool struct{ E *Engine }
+
+func (InitTool) Name() string { return "tf_init" }
+func (InitTool) Description() string {
+	return "Run terraform init in a module: downloads providers and modules (shared plugin cache) and writes .terraform.lock.hcl. " +
+		"backend=false (default) skips the remote backend, which validate does not need; set backend=true before tf_plan when the module has one. " +
+		"upgrade=true picks newer versions within the constraints."
+}
+func (InitTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"dir":{"type":"string"},"backend":{"type":"boolean"},"upgrade":{"type":"boolean"}},"additionalProperties":false}`)
+}
+func (InitTool) Kind() tools.Kind { return tools.KindExecute }
+func (t InitTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Dir     string `json:"dir"`
+		Backend bool   `json:"backend"`
+		Upgrade bool   `json:"upgrade"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	summary := "terraform init in " + env.Rel(abs)
+	a := tools.Action{Tool: "tf_init", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: summary, Target: env.Rel(abs), RuleHint: "tf_init", Reasons: []string{"downloads providers and modules"}}
+	if in.Backend {
+		a.Reasons = append(a.Reasons, "connects to the remote state backend")
+	}
+	return a, nil
+}
+
+func (t InitTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir     string `json:"dir"`
+		Backend bool   `json:"backend"`
+		Upgrade bool   `json:"upgrade"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	dir, _, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	out, err := t.E.Runner.Init(ctx, dir, in.Backend, in.Upgrade, progressFn(env))
+	if err != nil {
+		return tools.Errorf("init: %v", err)
+	}
+	t.E.Invalidate()
+	text := tools.StripANSI(out.Combined())
+	if out.ExitCode != 0 {
+		return &tools.Result{Content: env.Limit(text), IsError: true, Summary: "init failed"}
+	}
+	return &tools.Result{Content: env.Limit(lastLines(text, 30)), Summary: "initialized " + env.Rel(dir)}
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = append([]string{"..."}, lines[len(lines)-n:]...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ValidateTool runs terraform validate.
+type ValidateTool struct{ E *Engine }
+
+func (ValidateTool) Name() string { return "tf_validate" }
+func (ValidateTool) Description() string {
+	return "Validate a module with terraform validate (initializing without a backend first if needed). Returns every error and " +
+		"warning with file, line and the offending code. Run it after every change."
+}
+func (ValidateTool) Schema() json.RawMessage { return json.RawMessage(dirSchema) }
+func (ValidateTool) Kind() tools.Kind        { return tools.KindExecute }
+func (t ValidateTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in dirInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	a := tools.Action{Tool: "tf_validate", Kind: tools.KindExecute, Risk: tools.RiskSafe, Summary: "terraform validate in " + env.Rel(abs), Target: env.Rel(abs), RuleHint: "tf_validate"}
+	if _, err := os.Stat(filepath.Join(abs, ".terraform")); err != nil {
+		a.Risk = tools.RiskNormal
+		a.Reasons = []string{"runs terraform init -backend=false first (downloads providers)"}
+	}
+	return a, nil
+}
+
+func (t ValidateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in dirInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	dir, _, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	res, err := t.E.Runner.Validate(ctx, dir, true, progressFn(env))
+	t.E.Invalidate()
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if res.Valid && res.Warnings == 0 {
+		return &tools.Result{Content: "Success: the configuration is valid.", Summary: "valid"}
+	}
+	text := terraform.FormatDiagnostics(dir, res.Diagnostics)
+	head := fmt.Sprintf("valid: %v, %d errors, %d warnings\n", res.Valid, res.Errors, res.Warnings)
+	return &tools.Result{Content: env.Limit(head + text), IsError: !res.Valid, Summary: fmt.Sprintf("%d errors, %d warnings", res.Errors, res.Warnings)}
+}
+
+// FmtTool formats Terraform files.
+type FmtTool struct{ E *Engine }
+
+func (FmtTool) Name() string { return "tf_fmt" }
+func (FmtTool) Description() string {
+	return "Format Terraform files with terraform fmt (recursive from dir). check=true only lists files that would change."
+}
+func (FmtTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"dir":{"type":"string"},"check":{"type":"boolean"}},"additionalProperties":false}`)
+}
+func (FmtTool) Kind() tools.Kind { return tools.KindEdit }
+func (t FmtTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Dir   string `json:"dir"`
+		Check bool   `json:"check"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	risk := tools.RiskNormal
+	if in.Check {
+		risk = tools.RiskSafe
+	}
+	return tools.Action{Tool: "tf_fmt", Kind: tools.KindEdit, Risk: risk, Summary: "terraform fmt in " + env.Rel(abs), Target: env.Rel(abs), Paths: []string{abs}, RuleHint: "tf_fmt"}, nil
+}
+
+func (t FmtTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir   string `json:"dir"`
+		Check bool   `json:"check"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	abs, _ := env.Resolve(in.Dir)
+	args := []string{"fmt", "-recursive", "-list=true", "-no-color"}
+	if in.Check {
+		args = append(args, "-check")
+	}
+	// Snapshot files before formatting so /undo can revert it.
+	if !in.Check {
+		_ = filepath.WalkDir(abs, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && isTerraformFile(p) {
+				env.Checkpoints.Snapshot(p)
+			}
+			if err == nil && d.IsDir() && (d.Name() == ".terraform" || d.Name() == ".git") {
+				return filepath.SkipDir
+			}
+			return nil
+		})
+	}
+	out, err := t.E.Runner.Run(ctx, abs, args, terraform.RunOptions{})
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	files := strings.Fields(strings.TrimSpace(out.Stdout))
+	if out.ExitCode != 0 && !(in.Check && out.ExitCode == 3) {
+		return &tools.Result{Content: tools.StripANSI(out.Combined()), IsError: true, Summary: "fmt failed"}
+	}
+	if len(files) == 0 {
+		return &tools.Result{Content: "All files are formatted.", Summary: "formatted"}
+	}
+	var changed []string
+	for _, f := range files {
+		changed = append(changed, filepath.Join(abs, f))
+	}
+	verb := "Formatted"
+	if in.Check {
+		verb = "Would reformat"
+		changed = nil
+	}
+	t.E.Invalidate()
+	return &tools.Result{Content: verb + ": " + strings.Join(files, ", "), Summary: fmt.Sprintf("%s %d files", strings.ToLower(verb), len(files)), Changed: changed}
+}
+
+// PlanDisplay is the UI payload of a plan.
+type PlanDisplay struct {
+	Dir      string
+	Analysis *terraform.Analysis
+}
+
+// PlanTool runs terraform plan and analyzes the blast radius.
+type PlanTool struct{ E *Engine }
+
+func (PlanTool) Name() string { return "tf_plan" }
+func (PlanTool) Description() string {
+	return "Run terraform plan in a module and return the blast radius: counts per action, every change ranked by risk (destroying " +
+		"stateful resources is critical; IAM, firewall and public exposure are high), replacement reasons, drift and possible renames " +
+		"that need moved blocks. Uses the user's cloud credentials read-only; nothing is applied. Needs init with backend=true for remote state."
+}
+func (PlanTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"dir":{"type":"string"},
+"vars":{"type":"object","additionalProperties":{"type":"string"},"description":"-var values"},
+"var_files":{"type":"array","items":{"type":"string"}},
+"targets":{"type":"array","items":{"type":"string"},"description":"-target addresses (use sparingly)"},
+"destroy":{"type":"boolean","description":"plan a full destroy (only to show what it would remove)"},
+"refresh_only":{"type":"boolean","description":"detect drift without proposing changes"},
+"refresh":{"type":"boolean","description":"false skips refreshing state (faster, offline-friendly)"}},
+"additionalProperties":false}`)
+}
+func (PlanTool) Kind() tools.Kind { return tools.KindExecute }
+
+type planInput struct {
+	Dir         string            `json:"dir"`
+	Vars        map[string]string `json:"vars"`
+	VarFiles    []string          `json:"var_files"`
+	Targets     []string          `json:"targets"`
+	Destroy     bool              `json:"destroy"`
+	RefreshOnly bool              `json:"refresh_only"`
+	Refresh     *bool             `json:"refresh"`
+}
+
+func (t PlanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in planInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	return tools.Action{Tool: "tf_plan", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terraform plan in " + env.Rel(abs),
+		Target: env.Rel(abs), RuleHint: "tf_plan", Reasons: []string{"reads state and cloud APIs with your credentials (no changes)"}}, nil
+}
+
+func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in planInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	dir, m, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if !m.Initialized {
+		out, err := t.E.Runner.Init(ctx, dir, true, false, progressFn(env))
+		if err != nil || out.ExitCode != 0 {
+			msg := "init failed"
+			if out != nil {
+				msg = tools.StripANSI(out.Combined())
+			}
+			return tools.Errorf("the module is not initialized and init failed:\n%s", tail(msg, 3000))
+		}
+	}
+	outDir := filepath.Join(t.E.Home, "plans", sanitize(dir))
+	res, err := t.E.Runner.Plan(ctx, dir, outDir, terraform.PlanOptions{
+		Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh,
+		OnOutput: progressFn(env),
+	})
+	if err != nil {
+		return tools.Errorf("%s", env.Limit(tools.StripANSI(err.Error())))
+	}
+	t.E.RememberPlan(dir, res)
+	summary := res.Analysis.Summary()
+	note := fmt.Sprintf("\nPlan saved to %s (JSON next to it).", res.PlanFile)
+	switch t.E.target() {
+	case "cloud":
+		note += " Apply it with tf_apply only if the user asked for it; they confirm every apply."
+	case "sandbox":
+		note += " The deployment target is sandbox, so it is never applied to the real account; use sandbox_apply to test it against the emulator."
+	default:
+		note += " The deployment target is none: plan only."
+	}
+	return &tools.Result{
+		Content: env.Limit(summary + note),
+		Summary: fmt.Sprintf("+%d ~%d ±%d -%d", res.Analysis.Create, res.Analysis.Update, res.Analysis.Replace, res.Analysis.Delete),
+		Display: &PlanDisplay{Dir: env.Rel(dir), Analysis: res.Analysis},
+	}
+}
+
+func sanitize(p string) string {
+	return strings.Trim(strings.NewReplacer("/", "_", "\\", "_", ":", "").Replace(p), "_")
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "..." + s[len(s)-n:]
+}
+
+// StateTool inspects state read-only.
+type StateTool struct{ E *Engine }
+
+func (StateTool) Name() string { return "tf_state" }
+func (StateTool) Description() string {
+	return "Inspect Terraform state read-only: op=list lists resource addresses, op=show shows one resource with sensitive values masked. " +
+		"State files are never read directly because they contain secrets."
+}
+func (StateTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"dir":{"type":"string"},"op":{"type":"string","enum":["list","show"]},"address":{"type":"string"}},
+"required":["op"],"additionalProperties":false}`)
+}
+func (StateTool) Kind() tools.Kind { return tools.KindExecute }
+func (t StateTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Dir     string `json:"dir"`
+		Op      string `json:"op"`
+		Address string `json:"address"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	return tools.Action{Tool: "tf_state", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terraform state " + in.Op + " " + in.Address,
+		Target: env.Rel(abs), RuleHint: "tf_state", Reasons: []string{"reads the state (may be remote)"}}, nil
+}
+
+func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir     string `json:"dir"`
+		Op      string `json:"op"`
+		Address string `json:"address"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	dir, _, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	args := []string{"state", "list"}
+	if in.Op == "show" {
+		if in.Address == "" {
+			return tools.Errorf("show needs an address")
+		}
+		args = []string{"state", "show", "-no-color", in.Address}
+	}
+	out, err := t.E.Runner.Run(ctx, dir, args, terraform.RunOptions{})
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	text := tools.StripANSI(out.Combined())
+	if out.ExitCode != 0 {
+		return &tools.Result{Content: env.Limit(text), IsError: true, Summary: "state " + in.Op + " failed"}
+	}
+	if strings.TrimSpace(text) == "" {
+		text = "(state is empty)"
+	}
+	return &tools.Result{Content: env.Limit(text), Summary: "state " + in.Op}
+}
+
+// TestTool runs terraform test after checking whether it would create real resources.
+type TestTool struct{ E *Engine }
+
+func (TestTool) Name() string { return "tf_test" }
+func (TestTool) Description() string {
+	return "Run terraform test (.tftest.hcl files). Runs use command = apply by default, which creates real resources unless every " +
+		"provider is mocked (mock_provider) or the run sets command = plan. Terrafy inspects the test files and asks for approval " +
+		"when real resources would be created. Prefer plan runs and mock providers."
+}
+func (TestTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"dir":{"type":"string"},"filter":{"type":"string","description":"Only this test file"}},"additionalProperties":false}`)
+}
+func (TestTool) Kind() tools.Kind { return tools.KindExecute }
+
+// testSafety inspects test files: do any runs apply against real providers?
+func testSafety(dir string) (applies bool, reasons []string) {
+	var files []string
+	for _, d := range []string{dir, filepath.Join(dir, "tests")} {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".tftest.hcl") {
+				files = append(files, filepath.Join(d, e.Name()))
+			}
+		}
+	}
+	parser := hclparse.NewParser()
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		hf, diags := parser.ParseHCL(src, f)
+		if diags.HasErrors() || hf == nil {
+			continue
+		}
+		body := hf.Body.(*hclsyntax.Body)
+		mocked := false
+		for _, b := range body.Blocks {
+			if b.Type == "mock_provider" {
+				mocked = true
+			}
+		}
+		for _, b := range body.Blocks {
+			if b.Type != "run" {
+				continue
+			}
+			cmd := "apply"
+			if a, ok := b.Body.Attributes["command"]; ok {
+				r := a.Expr.Range()
+				cmd = strings.TrimSpace(string(src[r.Start.Byte:r.End.Byte]))
+			}
+			if cmd == "apply" && !mocked {
+				applies = true
+				name := ""
+				if len(b.Labels) > 0 {
+					name = b.Labels[0]
+				}
+				reasons = append(reasons, fmt.Sprintf("%s run %q applies against real providers", filepath.Base(f), name))
+			}
+		}
+	}
+	return applies, reasons
+}
+
+func (t TestTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Dir    string `json:"dir"`
+		Filter string `json:"filter"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	a := tools.Action{Tool: "tf_test", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terraform test in " + env.Rel(abs), Target: env.Rel(abs), RuleHint: "tf_test"}
+	if applies, reasons := testSafety(abs); applies {
+		a.Risk = tools.RiskDangerous
+		a.Reasons = append(reasons, "these runs create and destroy real cloud resources")
+	}
+	return a, nil
+}
+
+func (t TestTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir    string `json:"dir"`
+		Filter string `json:"filter"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.Runner.Bin == nil {
+		return tools.Errorf("%v", ErrNoTerraform)
+	}
+	dir, m, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if !m.Initialized {
+		if out, err := t.E.Runner.Init(ctx, dir, false, false, progressFn(env)); err != nil || out.ExitCode != 0 {
+			return tools.Errorf("init before test failed")
+		}
+	}
+	args := []string{"test", "-no-color"}
+	if in.Filter != "" {
+		args = append(args, "-filter="+in.Filter)
+	}
+	out, err := t.E.Runner.Run(ctx, dir, args, terraform.RunOptions{OnOutput: progressFn(env)})
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	text := tools.StripANSI(out.Combined())
+	return &tools.Result{Content: env.Limit(text), IsError: out.ExitCode != 0, Summary: lastLine(text)}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return lines[len(lines)-1]
+}
+
+// ScanTool runs the security scanners.
+type ScanTool struct{ E *Engine }
+
+func (ScanTool) Name() string { return "scan" }
+func (ScanTool) Description() string {
+	return "Scan a module with the installed security and lint scanners (trivy, checkov, tflint, KICS; tfsec and terrascan on request). " +
+		"Findings of different tools about the same issue are merged and ranked by severity. Fix the configuration rather than " +
+		"suppressing findings; scan again after fixing, since a fix can silence one check and break another."
+}
+func (ScanTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{
+"dir":{"type":"string"},
+"tools":{"type":"array","items":{"type":"string","enum":["trivy","checkov","tflint","kics","tfsec","terrascan"]}},
+"min_severity":{"type":"string","enum":["critical","high","medium","low","info"],"description":"default low"},
+"files":{"type":"array","items":{"type":"string"},"description":"Only report findings in these files (relative to dir)"}},
+"additionalProperties":false}`)
+}
+func (ScanTool) Kind() tools.Kind   { return tools.KindExecute }
+func (ScanTool) ParallelSafe() bool { return true }
+func (t ScanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in struct {
+		Dir string `json:"dir"`
+	}
+	_ = tools.Decode(input, &in)
+	abs, _ := env.Resolve(in.Dir)
+	return tools.Action{Tool: "scan", Kind: tools.KindExecute, Risk: tools.RiskSafe, Summary: "Security scan of " + env.Rel(abs), Target: env.Rel(abs)}, nil
+}
+
+func (t ScanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in struct {
+		Dir         string   `json:"dir"`
+		Tools       []string `json:"tools"`
+		MinSeverity string   `json:"min_severity"`
+		Files       []string `json:"files"`
+	}
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	dir, _, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	rep := scan.Run(ctx, dir, t.E.ScanOptions(in.Tools))
+	min := in.MinSeverity
+	if min == "" {
+		min = t.E.Cfg.Scanners.MinSeverity
+	}
+	rep.Findings = scan.Filter(rep.Findings, min, in.Files)
+	rep.Counts = map[string]int{}
+	for _, f := range rep.Findings {
+		rep.Counts[f.Severity]++
+	}
+	text := scan.FormatReport(rep, 60)
+	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%d findings (%d critical, %d high)", len(rep.Findings), rep.Counts["critical"], rep.Counts["high"]), Display: rep}
+}
+
+// ApplyTool applies the last plan of a module to a real cloud account.
+type ApplyTool struct{ E *Engine }
+
+func (ApplyTool) Name() string { return "tf_apply" }
+func (ApplyTool) Description() string {
+	return "Apply the plan you just created with tf_plan to the real cloud account. Only works when the deployment target is cloud. " +
+		"The user sees the plan's blast radius and must confirm; never call it unless the user asked for an apply."
+}
+func (ApplyTool) Schema() json.RawMessage { return json.RawMessage(dirSchema) }
+func (ApplyTool) Kind() tools.Kind        { return tools.KindExecute }
+
+func (t ApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
+	var in dirInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Action{}, err
+	}
+	abs, _ := env.Resolve(in.Dir)
+	a := tools.Action{Tool: "tf_apply", Kind: tools.KindExecute, Risk: tools.RiskDangerous, Summary: "terraform apply in " + env.Rel(abs), Target: env.Rel(abs)}
+	if target := t.E.target(); target != "cloud" {
+		a.Risk = tools.RiskForbidden
+		a.Reasons = []string{"the deployment target is " + target + ", so real applies are off (the user can switch with /target cloud or --target cloud)"}
+		return a, nil
+	}
+	p := t.E.LastPlan(abs)
+	if p == nil {
+		a.Reasons = []string{"no plan from tf_plan in this session for this module"}
+		return a, nil
+	}
+	a.Preview = p.Analysis.Summary()
+	a.Reasons = []string{"changes real infrastructure in your cloud account"}
+	return a, nil
+}
+
+func (t ApplyTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
+	var in dirInput
+	if err := tools.Decode(input, &in); err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if t.E.target() != "cloud" {
+		return tools.Errorf("the deployment target is %s; real applies are off", t.E.target())
+	}
+	dir, _, err := t.E.ModuleDir(env, in.Dir)
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	p := t.E.LastPlan(dir)
+	if p == nil || p.PlanFile == "" {
+		return tools.Errorf("run tf_plan first; tf_apply only applies a plan created in this session")
+	}
+	if _, err := os.Stat(p.PlanFile); err != nil {
+		return tools.Errorf("the saved plan is gone; run tf_plan again")
+	}
+	out, err := t.E.Runner.Run(ctx, dir, []string{"apply", "-input=false", "-no-color", p.PlanFile}, terraform.RunOptions{OnOutput: progressFn(env)})
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	t.E.RememberPlan(dir, nil)
+	_ = os.Remove(p.PlanFile)
+	t.E.Invalidate()
+	text := tools.StripANSI(out.Combined())
+	if out.ExitCode != 0 {
+		return &tools.Result{Content: env.Limit(text), IsError: true, Summary: "apply failed"}
+	}
+	return &tools.Result{Content: env.Limit(lastLines(text, 40)), Summary: "applied"}
+}

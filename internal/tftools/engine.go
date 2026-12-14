@@ -1,0 +1,157 @@
+// Package tftools exposes the Terraform engine to the agent: specialized
+// tools, checks after every file write and the quality gate.
+package tftools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+// Engine is the Terraform state of one session.
+type Engine struct {
+	Root     string
+	Home     string
+	Cfg      *config.Config
+	Runner   *terraform.Runner
+	Schemas  *terraform.SchemaStore
+	Registry *terraform.Registry
+
+	// Target returns the deployment target (sandbox, cloud or none).
+	Target func() string
+
+	mu    sync.Mutex
+	ws    *terraform.Workspace
+	dirty bool
+	plans map[string]*terraform.PlanResult
+}
+
+// RememberPlan stores the latest plan of a module for tf_apply.
+func (e *Engine) RememberPlan(dir string, p *terraform.PlanResult) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.plans == nil {
+		e.plans = map[string]*terraform.PlanResult{}
+	}
+	e.plans[dir] = p
+}
+
+// LastPlan returns the latest plan of a module.
+func (e *Engine) LastPlan(dir string) *terraform.PlanResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.plans[dir]
+}
+
+func (e *Engine) target() string {
+	if e.Target == nil {
+		return "sandbox"
+	}
+	return e.Target()
+}
+
+// NewEngine creates the engine. bin may be nil when Terraform is missing.
+func NewEngine(root, home string, cfg *config.Config, bin *terraform.Binary) *Engine {
+	timeout, _ := time.ParseDuration(cfg.Terraform.Timeout)
+	cacheDir := cfg.Terraform.PluginCacheDir
+	if cacheDir == "" && os.Getenv("TF_PLUGIN_CACHE_DIR") == "" {
+		cacheDir = filepath.Join(home, "cache", "plugins")
+	}
+	r := &terraform.Runner{Bin: bin, PluginCacheDir: cacheDir, Timeout: timeout}
+	return &Engine{
+		Root:     root,
+		Home:     home,
+		Cfg:      cfg,
+		Runner:   r,
+		Schemas:  terraform.NewSchemaStore(r, filepath.Join(home, "cache", "schemas")),
+		Registry: terraform.NewRegistry(filepath.Join(home, "cache"), tools.UserAgent()),
+		dirty:    true,
+	}
+}
+
+// Workspace returns the indexed workspace, rescanning after changes.
+func (e *Engine) Workspace() *terraform.Workspace {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ws == nil || e.dirty {
+		ws, err := terraform.Scan(e.Root)
+		if err != nil {
+			ws = &terraform.Workspace{Root: e.Root}
+		}
+		e.ws, e.dirty = ws, false
+	}
+	return e.ws
+}
+
+// Invalidate marks the workspace index stale.
+func (e *Engine) Invalidate() {
+	e.mu.Lock()
+	e.dirty = true
+	e.mu.Unlock()
+}
+
+// ErrNoTerraform explains a missing binary to the model.
+var ErrNoTerraform = errors.New("terraform (or tofu) is not installed, so this cannot run; say so to the user")
+
+// ModuleDir resolves a directory argument to a module with .tf files.
+func (e *Engine) ModuleDir(env *tools.Env, dir string) (string, *terraform.Module, error) {
+	abs, _ := env.Resolve(dir)
+	st, err := os.Stat(abs)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %v", env.Rel(abs), err)
+	}
+	if !st.IsDir() {
+		abs = filepath.Dir(abs)
+	}
+	m := e.Workspace().Find(abs)
+	if m == nil {
+		mm, err := terraform.ScanModule(abs)
+		if err != nil || len(mm.Files) == 0 {
+			return "", nil, fmt.Errorf("%s contains no .tf files; pass the directory of a Terraform module (use tf_map to find them)", env.Rel(abs))
+		}
+		m = mm
+	}
+	return abs, m, nil
+}
+
+// ScanEnv returns scanner settings.
+func (e *Engine) ScanEnv() scan.Env {
+	timeout, _ := time.ParseDuration(e.Cfg.Scanners.Timeout)
+	return scan.Env{CacheDir: filepath.Join(e.Home, "cache"), Timeout: timeout}
+}
+
+// ScanOptions returns the configured scanner selection.
+func (e *Engine) ScanOptions(only []string) scan.Options {
+	return scan.Options{Only: only, Enabled: e.Cfg.Scanners.Enabled, Disabled: e.Cfg.Scanners.Disabled, Env: e.ScanEnv()}
+}
+
+// SchemasFor returns schemas of a module from the cache, loading them from
+// an initialized module when possible (no downloads).
+func (e *Engine) SchemasFor(ctx context.Context, m *terraform.Module) map[string]terraform.Loaded {
+	loaded := e.Schemas.Cached(m)
+	if len(loaded) > 0 || e.Runner.Bin == nil {
+		return loaded
+	}
+	if m.Initialized {
+		if l, err := e.Schemas.Load(ctx, m, false, nil); err == nil {
+			return l
+		}
+	}
+	return loaded
+}
+
+func isTerraformFile(path string) bool {
+	return strings.HasSuffix(path, ".tf") || strings.HasSuffix(path, ".tftest.hcl") || strings.HasSuffix(path, ".tfvars") || strings.HasSuffix(path, ".tfquery.hcl")
+}
+
+func rel(env *tools.Env, abs string) string { return env.Rel(abs) }

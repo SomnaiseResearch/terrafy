@@ -61,6 +61,7 @@ var untrustedAllowed = map[string]bool{
 	"context":           true,
 	"cloud":             true,
 	"permissions":       true, // filtered further: only stricter rules survive
+	"target":            true, // filtered further: may not unlock real clouds
 	"terraform":         true, // filtered further: no binary override
 }
 
@@ -186,6 +187,10 @@ func Load(opts Options) (*Result, error) {
 	cfg.Permissions.ProtectedPaths = dedupe(append(base.Permissions.ProtectedPaths, lists["permissions.protected_paths"]...))
 
 	applyEnv(cfg)
+	// The legacy switch maps onto the target.
+	if cfg.Permissions.AllowApply && cfg.Target == "sandbox" {
+		cfg.Target = "cloud"
+	}
 	res.Config = cfg
 	return res, nil
 }
@@ -211,6 +216,10 @@ func filterUntrusted(m map[string]any) []string {
 				delete(p, k)
 			}
 		}
+	}
+	if v, ok := m["target"].(string); ok && v == "cloud" {
+		dropped = append(dropped, "target")
+		delete(m, "target")
 	}
 	if t, ok := m["terraform"].(map[string]any); ok {
 		for _, k := range []string{"binary", "plugin_cache_dir"} {
@@ -293,6 +302,9 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv(brand.EnvVar("THEME")); v != "" {
 		cfg.UI.Theme = v
+	}
+	if v := os.Getenv(brand.EnvVar("TARGET")); v != "" {
+		cfg.Target = v
 	}
 	if v := os.Getenv(brand.EnvVar("TERRAFORM_BINARY")); v != "" {
 		cfg.Terraform.Binary = v

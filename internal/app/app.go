@@ -37,6 +37,8 @@ type Options struct {
 	MaxTurns           int
 	// ContextMode overrides context.management.
 	ContextMode string
+	// Target overrides the deployment target: sandbox, cloud or none.
+	Target string
 	// Interactive is true for the TUI (enables the ask_user tool).
 	Interactive bool
 }
@@ -124,6 +126,12 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	if o.ContextMode != "" {
 		cfg.Context.Management = o.ContextMode
 	}
+	if o.Target != "" {
+		cfg.Target = o.Target
+	}
+	if err := ValidTarget(cfg.Target); err != nil {
+		return nil, err
+	}
 
 	// Model and provider.
 	modelKey := o.Model
@@ -180,7 +188,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	a.Tools = tools.NewRegistry(
 		tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{},
 		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},
-		tools.BashTool{AllowApply: cfg.Permissions.AllowApply},
+		tools.BashTool{AllowApply: cfg.Target == "cloud"},
 		tools.TodoTool{},
 		tools.WebFetchTool{},
 		tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL},
@@ -207,6 +215,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		Extra:              o.AppendSystemPrompt,
 		Trusted:            a.Trusted,
 		SelfManagedContext: contextMode(cfg) == agent.ContextSelf,
+		Target:             cfg.Target,
 	}
 	if a.Facts.Terraform != nil {
 		in.TerraformBinary = a.Facts.Terraform.Name
@@ -361,6 +370,42 @@ func (a *App) openSession(o Options) error {
 	}
 	a.Session = s
 	return nil
+}
+
+// ValidTarget checks a deployment target name.
+func ValidTarget(t string) error {
+	switch t {
+	case "sandbox", "cloud", "none":
+		return nil
+	}
+	return fmt.Errorf("unknown target %q: use sandbox (local emulator only), cloud (real accounts, every apply confirmed) or none (plan only)", t)
+}
+
+// Target returns the deployment target.
+func (a *App) Target() string { return a.Cfg.Target }
+
+// SetTarget switches the deployment target for the rest of the session.
+func (a *App) SetTarget(t string) error {
+	if err := ValidTarget(t); err != nil {
+		return err
+	}
+	a.Cfg.Target = t
+	a.Tools.Add(tools.BashTool{AllowApply: t == "cloud"})
+	if a.Agent != nil {
+		a.Agent.Remind(TargetDescription(t))
+	}
+	return nil
+}
+
+// TargetDescription explains a target to the model.
+func TargetDescription(t string) string {
+	switch t {
+	case "cloud":
+		return "Deployment target is now cloud: real applies are possible with tf_apply after tf_plan, only when the user asked for them, and the user confirms every apply."
+	case "none":
+		return "Deployment target is now none: plan only. Do not apply anything, not even to the sandbox."
+	}
+	return "Deployment target is now sandbox: applies go only to the local cloud emulator with sandbox_apply; real clouds are never changed."
 }
 
 // SetGate installs the quality gate (done by the Terraform extension).
