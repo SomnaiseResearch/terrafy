@@ -51,6 +51,9 @@ func (g *Gate) deployStage(ctx context.Context, dir string, m *terraform.Module,
 	if missing := sandbox.MissingVariables(dir, m); len(missing) > 0 {
 		return skip("required variables without values: " + strings.Join(missing, ", "))
 	}
+	if m.Imports > 0 {
+		return skip("import blocks: the objects to import do not exist in the sandbox")
+	}
 	for _, c := range terraform.ExecConstructs(dir) {
 		if c.Phase == "apply" || c.Phase == "plan" {
 			return skip("the configuration runs local programs (" + c.String() + "); deploy it with sandbox_apply, which asks first")

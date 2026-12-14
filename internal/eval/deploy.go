@@ -62,6 +62,10 @@ func (d *Deployer) Check(ctx context.Context, t Task, dir string, c *Checks) {
 			c.Deploy, c.DeployNote = DeploySkip, "required variables without values: "+strings.Join(missing, ", ")
 			return
 		}
+		if m.Imports > 0 {
+			c.Deploy, c.DeployNote = DeploySkip, "imports objects that do not exist in the sandbox"
+			return
+		}
 		for _, x := range terraform.ExecConstructs(root) {
 			if x.Phase == "apply" || x.Phase == "plan" {
 				c.Deploy, c.DeployNote = DeploySkip, "runs local programs ("+x.String()+")"
