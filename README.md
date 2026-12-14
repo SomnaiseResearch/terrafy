@@ -41,7 +41,9 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **A quality gate before every answer.** When a turn changed `.tf` files, Terrafy checks them with:
   - the provider schema and `terraform validate`;
   - structure checks: version pins, typed and documented variables and outputs, no providers in child modules, naming;
-  - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request).
+  - an offline plan with mocked providers, which needs no credentials and works for every cloud;
+  - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request);
+  - optionally a deployment of AWS root modules in the local sandbox, applied and destroyed again (`gate.deploy`).
 
   The interface shows the stages live. Terrafy keeps working until blocking findings are fixed, for at most three rounds by default.
 - **Security that serves the goal.**
@@ -220,6 +222,8 @@ With the automatic engine choice, a configuration that hits a known gap of the A
 
 Azure and Google Cloud have no comparable emulators. For them, Terrafy relies on `terraform test` with mock providers, on plans and on the policy checks.
 
+With `deploy = "note"` or `"block"` in the `[gate]` section of your own configuration, the quality gate deploys changed AWS root modules this way by itself once every other stage passed, and caches the result per content. It finds what only an apply shows; a FIFO queue whose name lacks `.fifo`, for example, passes validate, the mocked plan and every scanner and fails here. Configurations that run local programs are never deployed automatically.
+
 ## Extend it
 
 - **Skills** are Markdown playbooks that the agent loads when a task matches. It has 18 built in, for example `aws-s3-secure`, `state-refactoring`, `import-existing`, `provider-upgrade` and `drift-remediation`. Add your own in `~/.terrafy/skills/<name>/SKILL.md` or, for a trusted project, in `.terrafy/skills`.
@@ -270,7 +274,9 @@ Project files can execute code or redirect credentials through hooks, MCP server
 
 ## Evaluation
 
-`terrafy eval` measures the agent on Terraform tasks for AWS, Azure and Google Cloud and compares it with a general coding agent that uses the same model and harness without the Terraform engine. The tasks range from secure greenfield builds and requests that say nothing about security to refactors with `moved` blocks, imports, provider upgrades, `terraform test` suites and large multi-service platforms. Each run is checked stage by stage on a fresh copy: syntax, `terraform validate`, intent checks written in Rego, high security findings and, where asked, `terraform test`. See `evals/tasks` and `internal/eval`.
+`terrafy eval` measures the agent on Terraform tasks for AWS, Azure and Google Cloud and compares it with a general coding agent that uses the same model and harness without the Terraform engine. The tasks range from secure greenfield builds and requests that say nothing about security to refactors with `moved` blocks, imports, provider upgrades, `terraform test` suites, large multi-service platforms and repositories with several modules and environments. Each run is checked stage by stage on a fresh copy: syntax, `terraform validate`, intent checks written in Rego, high security findings and, where asked, `terraform test`.
+
+Two checks use the local sandbox. `--deploy` applies every AWS result and destroys it again. State tasks start from real state: the harness deploys their start files once, gives every run the resulting `terraform.tfstate`, and then plans each result against it, so every object a refactor would destroy, replace or drop from the state fails the run. See `evals/tasks`, `internal/eval` and the results in `evals/results`.
 
 ## Status
 
