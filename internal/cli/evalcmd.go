@@ -85,5 +85,43 @@ func newEvalCmd() *cobra.Command {
 	cmd.Flags().IntVar(&maxTurns, "max-turns", 80, "model requests per run")
 	cmd.Flags().DurationVar(&timeout, "timeout", 20*time.Minute, "time limit per run")
 	cmd.Flags().StringVar(&out, "out", "", "results directory (default evals/results/<time>)")
+	cmd.AddCommand(newRescoreCmd())
+	return cmd
+}
+
+func newRescoreCmd() *cobra.Command {
+	var tasksDir string
+	cmd := &cobra.Command{
+		Use:   "rescore <results dir>",
+		Short: "Check the workspaces of an earlier run again with the current checks (no model calls)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tasks, err := eval.LoadTasks(tasksDir)
+			if err != nil {
+				return err
+			}
+			results, err := eval.ReadJSONL(filepath.Join(args[0], "results.jsonl"))
+			if err != nil {
+				return err
+			}
+			rescored := eval.Rescore(cmd.Context(), results, tasks)
+			path := filepath.Join(args[0], "results.rescored.jsonl")
+			_ = os.Remove(path)
+			if err := eval.WriteJSONL(path, rescored); err != nil {
+				return err
+			}
+			model := ""
+			if len(rescored) > 0 {
+				model = rescored[0].Model
+			}
+			report := eval.Markdown(rescored, model+" (rescored)", time.Now())
+			if err := os.WriteFile(filepath.Join(args[0], "report.rescored.md"), []byte(report), 0o644); err != nil {
+				return err
+			}
+			fmt.Println(report)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&tasksDir, "tasks", filepath.Join("evals", "tasks"), "directory with task YAML files")
 	return cmd
 }

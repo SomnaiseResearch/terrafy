@@ -194,3 +194,33 @@ findings contains f if {
 		t.Fatalf("http.send compiled: %v", err)
 	}
 }
+
+func TestChainedLocalsResolve(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+variable "owner" {
+  default = "acme"
+}
+
+locals {
+  repo    = "${var.owner}/infra"
+  subject = "repo:${local.repo}:*"
+  doc     = jsonencode({ Condition = { StringLike = { sub = local.subject } } })
+}
+
+resource "aws_iam_role" "deploy" {
+  assume_role_policy = local.doc
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, _ := in.Resources[0].Values["assume_role_policy"].(string)
+	if !strings.Contains(pol, "repo:acme/infra:*") {
+		t.Fatalf("policy not resolved: %q (unknown: %v)", pol, in.Resources[0].Unknown)
+	}
+}

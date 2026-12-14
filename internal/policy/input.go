@@ -106,6 +106,7 @@ func FromConfig(dir string) (*Input, error) {
 	// Evaluation context: variable defaults and literal locals.
 	vars := map[string]cty.Value{}
 	locals := map[string]cty.Value{}
+	pendingLocals := map[string]hclsyntax.Expression{}
 	for _, f := range files {
 		for _, b := range f.body.Blocks {
 			switch b.Type {
@@ -119,11 +120,25 @@ func FromConfig(dir string) (*Input, error) {
 				}
 			case "locals":
 				for name, a := range b.Body.Attributes {
-					if v, d := a.Expr.Value(nil); !d.HasErrors() && v.IsWhollyKnown() {
-						locals[name] = v
-					}
+					pendingLocals[name] = a.Expr
 				}
 			}
+		}
+	}
+	// Locals may build on variables and on each other: evaluate them in
+	// passes until nothing new resolves.
+	for pass := 0; pass < 8 && len(pendingLocals) > 0; pass++ {
+		lctx := &hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(vars), "local": cty.ObjectVal(locals)}, Functions: pureFunctions}
+		progress := false
+		for name, expr := range pendingLocals {
+			if v, d := expr.Value(lctx); !d.HasErrors() && v.IsWhollyKnown() {
+				locals[name] = v
+				delete(pendingLocals, name)
+				progress = true
+			}
+		}
+		if !progress {
+			break
 		}
 	}
 	ctx := &hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(vars), "local": cty.ObjectVal(locals)}, Functions: pureFunctions}

@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -195,4 +196,58 @@ func copyTerraform(src, dst string) error {
 		}
 		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
 	})
+}
+
+// Rescore checks the workspaces of earlier results again with the current
+// checks, without new model runs. Use it after fixing a check.
+func Rescore(ctx context.Context, results []Result, tasks []Task) []Result {
+	byID := map[string]Task{}
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	cfg := config.Defaults()
+	bin, _ := terraform.Detect(ctx, cfg.Terraform.Binary)
+	home := os.Getenv("TERRAFY_HOME")
+	if home == "" {
+		h, _ := os.UserHomeDir()
+		home = filepath.Join(h, ".terrafy")
+	}
+	var runner *terraform.Runner
+	if bin != nil {
+		runner = &terraform.Runner{Bin: bin, PluginCacheDir: filepath.Join(home, "cache", "plugins"), Timeout: 10 * time.Minute}
+	}
+	out := make([]Result, len(results))
+	for i, r := range results {
+		out[i] = r
+		t, ok := byID[r.Task]
+		if !ok || r.Workspace == "" {
+			continue
+		}
+		dir := r.Workspace + "-check"
+		if _, err := os.Stat(dir); err != nil {
+			dir = r.Workspace
+		}
+		out[i].Checks = Check(ctx, t, dir, runner)
+	}
+	return out
+}
+
+// ReadJSONL reads results written by WriteJSONL.
+func ReadJSONL(path string) ([]Result, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []Result
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var r Result
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
