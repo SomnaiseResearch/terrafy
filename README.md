@@ -1,4 +1,4 @@
-# TerraKiln
+# Terra
 
 A Terraform coding agent for the terminal, by Somnaise Research.
 
