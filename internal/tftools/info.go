@@ -236,6 +236,8 @@ func (t SchemaTool) Run(ctx context.Context, env *tools.Env, input json.RawMessa
 		return tools.Errorf("%s", msg)
 	}
 	text := terraform.RenderSchema(res, terraform.RenderOptions{Computed: in.Computed})
+	text += fmt.Sprintf("\n(Schema of %s %s. It stays valid for this session, also after tf_init with the same constraint, so there is no need to fetch it again.)",
+		strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)
 	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%s %s)", kind, in.Type, strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)}
 }
 

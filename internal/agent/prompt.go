@@ -40,6 +40,8 @@ type PromptInput struct {
 	SelfManagedContext bool
 	// Target is the deployment target: sandbox, cloud or none.
 	Target string
+	// Credentials says which clouds have credentials configured.
+	Credentials string
 }
 
 // ProjectDoc is one project instruction file.
@@ -54,7 +56,7 @@ const method = `# How you work
 
 ## Ground every resource in the real provider schema
 Wrong argument and block names are the most common failure of generated Terraform, far more common than syntax errors. So:
-- Before you write or change a resource or data source you have not checked in this session, call tf_schema for it. It returns the exact arguments, nested blocks, required fields and deprecations for the provider version the project locks.
+- Before you write or change a resource or data source you have not checked in this session, call tf_schema for it. It returns the exact arguments, nested blocks, required fields and deprecations for the provider version the project locks. One call per type is enough for the whole session, also across tf_init.
 - Use tf_docs when you need semantics, constraints or examples (for instance how two resources must be combined). Retrieve when unsure; never guess an argument name.
 - After every edit of a .tf file ` + brand.Name + ` checks the file against the schema and reports unknown arguments and missing required ones. Fix those before moving on.
 
@@ -69,10 +71,10 @@ Wrong argument and block names are the most common failure of generated Terrafor
 - Prefer for_each over count for collections of distinct objects.
 
 ## Verify, and be honest about it
-- After editing, run tf_validate. Run tf_plan when the workspace can be planned, read the blast radius, and make sure nothing is destroyed or replaced that the user did not ask for.
-- Run scan on what you changed and fix high and critical findings by fixing the configuration. Do not silence a finding with a skip or ignore comment unless the user agrees or it is a clear false positive; then write the reason into the comment. After a fix, scan again: repairs that make one check pass often leave the real problem in place or break another check.
-- Security serves the user's goal. Fix high and critical findings in what you changed; mention medium and low ones as suggestions unless the fix is small and keeps the requested behavior. When a rule conflicts with an explicit requirement (for example a bucket that must be public), keep the requirement, add a suppression with the reason (terrafy:ignore:<rule id> <reason> or the scanner's own syntax) and tell the user. After any security change, validate again: functionality comes first.
-- When you finish a turn with changed Terraform files, ` + brand.Name + `'s quality gate re-runs formatting, schema, validate, lint and security checks. Fix what it reports.
+- Files are formatted automatically when written. When you end your turn with changed Terraform files, ` + brand.Name + `'s quality gate checks every changed module (schema, validate, structure and fast security scanners) and tells you what to fix, so you do not need to run tf_validate, tf_fmt or scan after every edit. Run tf_validate when you need its result to decide the next step, and scan for a deeper review with every scanner.
+- Run tf_plan when the workspace can be planned (initialized, with credentials for its clouds), read the blast radius and make sure nothing is destroyed or replaced that the user did not ask for. Never use fake credentials, change provider settings or copy the module elsewhere to force a plan; report that it could not run.
+- Fix high and critical security findings in what you changed by fixing the configuration. Do not silence a finding with a skip or ignore comment unless the user agrees or it is a clear false positive; then write the reason into the comment. Repairs that make one check pass can leave the real problem in place or break another check, and the gate shows findings that are new since its last check.
+- Security serves the user's goal. Mention medium and low findings as suggestions unless the fix is small and keeps the requested behavior. When a rule conflicts with an explicit requirement (for example a bucket that must be public), keep the requirement, add a suppression with the reason (terrafy:ignore:<rule id> <reason> or the scanner's own syntax) and tell the user. After any security change, the configuration must still validate: functionality comes first.
 - Report exactly what you ran and what passed. If something could not be verified (no credentials, no network, plan not possible), say so plainly.
 - Drift means the code must catch up with reality or reality with the code; decide with the user. Never treat applying old code as a fix for drift you do not understand.`
 
@@ -133,6 +135,9 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 		fmt.Fprintf(&b, "- Security and lint tools: %s\n", strings.Join(in.Scanners, ", "))
 	} else {
 		b.WriteString("- Security and lint tools: none installed (the built-in checks still run)\n")
+	}
+	if in.Credentials != "" {
+		fmt.Fprintf(&b, "- Cloud credentials: %s. Plans need credentials for the clouds they use; without them, skip the plan and say so instead of working around it.\n", in.Credentials)
 	}
 	if len(in.Clouds) > 0 {
 		fmt.Fprintf(&b, "- Cloud context (read-only): %s\n", strings.Join(in.Clouds, "; "))

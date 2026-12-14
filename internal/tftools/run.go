@@ -306,7 +306,8 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		OnOutput: progressFn(env),
 	})
 	if err != nil {
-		return tools.Errorf("%s", env.Limit(tools.StripANSI(err.Error())))
+		msg := tools.StripANSI(err.Error())
+		return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
 	}
 	t.E.RememberPlan(dir, res)
 	summary := res.Analysis.Summary()

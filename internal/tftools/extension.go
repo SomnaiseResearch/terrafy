@@ -46,6 +46,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Env.PostWrite = e.PostWrite
 	a.SetGate(gate)
 	a.Facts.Scanners = scan.Installed()
+	in.Credentials = CredentialsLine()
 	ws := e.Workspace()
 	if len(ws.Modules) > 0 {
 		in.WorkspaceMap = ws.Map(a.Cfg.Context.MapBudget)
