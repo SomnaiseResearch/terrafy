@@ -45,6 +45,10 @@ func TestFilterUntrusted(t *testing.T) {
 	if g["security"] != true || g["max_rounds"] != int64(5) {
 		t.Errorf("gate settings that keep checks on were dropped: %v", g)
 	}
+	deploy := map[string]any{"gate": map[string]any{"deploy": "block", "deploy_timeout": "1h"}}
+	if d := filterUntrusted(deploy); !slices.Equal(d, []string{"gate.deploy", "gate.deploy_timeout"}) {
+		t.Errorf("an untrusted project turned sandbox deployments on: dropped %v", d)
+	}
 	off := map[string]any{"policy": map[string]any{"profile": "off"}}
 	if d := filterUntrusted(off); !slices.Equal(d, []string{"policy.profile"}) {
 		t.Errorf("policy off: dropped %v", d)

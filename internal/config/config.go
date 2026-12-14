@@ -141,6 +141,14 @@ type Gate struct {
 	// validate: "note" reports problems, "block" makes them blocking,
 	// "off" skips the stage.
 	MockPlan string `toml:"mock_plan" json:"mock_plan"`
+	// Deploy applies changed AWS root modules in the local sandbox and
+	// destroys them again, after every other stage passed: "off" (default),
+	// "note" reports failures, "block" makes them blocking. Configurations
+	// that run local programs (local-exec, external) are never deployed
+	// automatically. Needs Docker; results are cached per content.
+	Deploy string `toml:"deploy" json:"deploy"`
+	// DeployTimeout bounds one sandbox deployment, e.g. "5m".
+	DeployTimeout string `toml:"deploy_timeout" json:"deploy_timeout"`
 }
 
 // Scanners configures the security scanners.
@@ -274,15 +282,17 @@ func Defaults() *Config {
 		},
 		Terraform: Terraform{AutoFormat: true, Timeout: "15m"},
 		Gate: Gate{
-			Enabled:     true,
-			MaxRounds:   3,
-			Validate:    true,
-			Lint:        true,
-			Security:    true,
-			FailOn:      "high",
-			Scanners:    []string{"policy", "tflint", "trivy"},
-			ScanTimeout: "90s",
-			MockPlan:    "note",
+			Enabled:       true,
+			MaxRounds:     3,
+			Validate:      true,
+			Lint:          true,
+			Security:      true,
+			FailOn:        "high",
+			Scanners:      []string{"policy", "tflint", "trivy"},
+			ScanTimeout:   "90s",
+			MockPlan:      "note",
+			Deploy:        "off",
+			DeployTimeout: "5m",
 		},
 		Scanners:   Scanners{MinSeverity: "low", Timeout: "2m"},
 		Hooks:      map[string][]HookMatcher{},

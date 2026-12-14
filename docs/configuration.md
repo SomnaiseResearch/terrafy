@@ -120,6 +120,8 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 | `scanners` | `policy`, `tflint`, `trivy` | Scanners that run in the gate. The gate runs after every turn that changed `.tf` files, so it uses fast ones; add `checkov` or `kics` for more coverage at the cost of time. `/scan` and `terrafy scan` always use every installed scanner. |
 | `scan_timeout` | `90s` | Limit for one scanner run inside the gate |
 | `mock_plan` | `note` | After validate, plan changed modules offline with mocked providers (no credentials, any cloud): `note` reports problems, `block` makes them blocking, `off` skips the stage |
+| `deploy` | `off` | Last stage, only when nothing else blocks: apply changed AWS root modules in the local sandbox (Docker) and destroy them again. It catches what only an apply shows, such as a FIFO queue name without `.fifo`. `note` reports failures, `block` makes them blocking. Configurations that run local programs (`local-exec`, `external`) are never deployed automatically; results are cached per content. Only user configuration can turn it on. |
+| `deploy_timeout` | `5m` | Limit for one sandbox deployment inside the gate |
 
 ## `[scanners]`
 

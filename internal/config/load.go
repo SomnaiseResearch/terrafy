@@ -248,7 +248,8 @@ func filterUntrusted(m map[string]any) []string {
 			dropped = append(dropped, "gate.mock_plan")
 			delete(g, "mock_plan")
 		}
-		for _, k := range []string{"scanners", "scan_timeout"} {
+		// Deploying runs terraform apply and Docker: only trusted config.
+		for _, k := range []string{"scanners", "scan_timeout", "deploy", "deploy_timeout"} {
 			if _, ok := g[k]; ok {
 				dropped = append(dropped, "gate."+k)
 				delete(g, k)

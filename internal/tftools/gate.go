@@ -89,6 +89,7 @@ type Gate struct {
 	mu        sync.Mutex
 	prev      map[string]map[string]bool // module dir -> scanner finding keys of the last check
 	prevFiles map[string]map[string]bool // module dir -> files the last check covered (nil: all)
+	deployed  map[string]deployOutcome   // module dir + content hash -> deploy stage result
 }
 
 // compareRound records this round's scanner findings for dir and returns
@@ -492,6 +493,23 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			blockingCount++
 		}
 	}
+
+	// 6. Deployability in the local AWS sandbox, last and only when nothing
+	// else blocks: an apply that fails in an emulator for a broken
+	// configuration would only repeat what the earlier stages said.
+	if (cfg.Deploy == "note" || cfg.Deploy == "block") && m != nil && blockingCount == 0 && ctx.Err() == nil {
+		d := g.deployStage(ctx, dir, m, cfg.Deploy == "block", stage)
+		stage("deploy", d.status, d.detail)
+		if d.passed != "" {
+			passed = append(passed, d.passed)
+		}
+		for _, f := range d.findings {
+			found = append(found, f)
+			if f.blocking {
+				blockingCount++
+			}
+		}
+	}
 	if blockingCount > 0 {
 		stage("done", "fail", fmt.Sprintf("%d to fix in %s", blockingCount, rel))
 	} else {
@@ -499,7 +517,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	}
 	var b strings.Builder
 	if len(found) > 0 {
-		b.WriteString("Priorities: first fix functional errors (schema, validate), then MUST FIX security findings in what you changed. " +
+		b.WriteString("Priorities: first fix functional errors (schema, validate, plan, deploy), then MUST FIX security findings in what you changed. " +
 			"Notes are suggestions: mention them to the user and change code only when the fix is small and keeps the requested behavior. " +
 			"If a rule conflicts with an explicit requirement, keep the requirement and accept the finding with a comment directly above the resource: " +
 			"# terrafy:ignore:<any of its rule ids> <reason>. One such comment covers every scanner that reported the problem; then tell the user.\n")

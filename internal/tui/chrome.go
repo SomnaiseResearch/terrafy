@@ -77,7 +77,7 @@ func gradientWord(word string) string {
 	return b.String()
 }
 
-var gateOrder = []string{"schema", "validate", "plan", "structure", "scan"}
+var gateOrder = []string{"schema", "validate", "plan", "structure", "scan", "deploy"}
 
 func stageMark(status string, spin string) string {
 	t := ui.Current()
@@ -105,6 +105,9 @@ func stageChips(stages []gateStageView, spin string) string {
 	var chips []string
 	for _, name := range gateOrder {
 		s, ok := byName[name]
+		if !ok && name == "deploy" {
+			continue // optional stage, off by default
+		}
 		label := name
 		if ok && s.status == "running" && s.detail != "" && name == "scan" {
 			label += " " + t.Faint.Render("("+s.detail+")")

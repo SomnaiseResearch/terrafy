@@ -94,13 +94,14 @@ The analysis is rule-based, so the model can explain the plan but cannot misclas
 
 ## The quality gate
 
-The gate runs on every module with changed `.tf` files, limited to the changed files. It has five stages:
+The gate runs on every module with changed `.tf` files, limited to the changed files. It has five stages and an optional sixth:
 
 1. **Schema.** Syntax and the provider schema check, plus resources declared twice.
 2. **Validate.** `terraform validate`, initializing without a backend when needed. If init rejects the configuration itself, the stage fails; network and registry problems skip it.
 3. **Plan.** An offline plan with mocked providers when validate passed. Terrafy copies the project, writes a throwaway `terraform test` with a `mock_provider` per provider and placeholder values for required variables, and plans. This catches problems `validate` cannot see, such as `for_each` over unknown values, index errors and preconditions, for every cloud and without credentials. It reports notes by default (`[gate] mock_plan`).
 4. **Structure.** Version pins, typed and documented variables and outputs, providers in child modules, naming and legacy syntax. These are suggestions.
 5. **Scan.** The fast scanners: the policy pack, TFLint with the cloud rulesets and Trivy. Findings are merged by file, resource and topic, so one problem reported by three tools appears once.
+6. **Deploy** (optional, `gate.deploy`). When nothing else blocks, AWS root modules are applied in the local sandbox and destroyed again. Results are cached by content hash, and configurations that run local programs are left to `sandbox_apply`, which asks first.
 
 A finding blocks at or above `gate.fail_on` only when the evidence is strong:
 

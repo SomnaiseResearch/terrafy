@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/SomnaiseResearch/terra/internal/sandbox"
@@ -84,65 +85,21 @@ func (t SandboxApplyTool) Run(ctx context.Context, env *tools.Env, input json.Ra
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
-	providers := map[string]bool{}
-	for _, b := range append(append([]terraform.Block{}, m.Resources...), m.DataSources...) {
-		_, src := m.ProviderFor(b.Type, b.Provider)
-		providers[src] = true
-	}
-	var other []string
-	for p := range providers {
-		if p != "hashicorp/aws" && !strings.HasPrefix(p, "hashicorp/random") && !strings.HasPrefix(p, "hashicorp/null") &&
-			!strings.HasPrefix(p, "hashicorp/local") && !strings.HasPrefix(p, "hashicorp/tls") && !strings.HasPrefix(p, "hashicorp/time") &&
-			!strings.HasPrefix(p, "hashicorp/archive") {
-			other = append(other, p)
-		}
-	}
-	if len(other) > 0 {
+	if other := nonAWSProviders(m); len(other) > 0 {
 		return tools.Errorf("the sandbox emulates AWS only, but this module uses %s. For these providers write terraform tests with mock_provider and run tf_test", strings.Join(other, ", "))
 	}
 	if len(m.ModuleCalls) == 0 && len(m.Resources) == 0 {
 		return tools.Errorf("the module has no resources to apply")
 	}
-	name := in.Engine
-	if name == "" {
-		name = t.E.Cfg.Sandbox.Engine
-	}
-	eng, err := sandbox.Resolve(name)
-	if err != nil {
-		return tools.Errorf("%v", err)
-	}
 	progress := progressFn(env)
-	apply := func(eng sandbox.Engine) (*sandbox.Result, error) {
-		inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
-		if err != nil {
-			return nil, fmt.Errorf("could not start the %s sandbox: %v", eng.Name, err)
-		}
-		return sandbox.Apply(ctx, t.E.Runner, inst, sandbox.ApplyOptions{
-			Root:      env.Root,
-			ModuleDir: dir,
-			Vars:      in.Vars,
-			VarFiles:  in.VarFiles,
-			Keep:      in.Keep,
-			Verify:    in.Verify,
-			WorkDir:   filepath.Join(t.E.Home, "sandbox", sanitize(env.Root)),
-			Progress:  progress,
-		}), nil
-	}
-	res, err := apply(eng)
+	res, eng, prefix, err := t.E.sandboxDeploy(ctx, env.Root, dir, in.Engine, sandbox.ApplyOptions{
+		Vars:     in.Vars,
+		VarFiles: in.VarFiles,
+		Keep:     in.Keep,
+		Verify:   in.Verify,
+	}, progress)
 	if err != nil {
 		return tools.Errorf("%v", err)
-	}
-	prefix := ""
-	// With the automatic engine choice, an emulator gap is not the user's
-	// problem: retry once on Floci, which covers what the AWS Emulator lacks.
-	if !res.Applied && len(res.KnownIssues) > 0 && (name == "" || name == "auto") && eng.Name != "floci" {
-		if fl, ferr := sandbox.Resolve("floci"); ferr == nil {
-			progress("The " + eng.Name + " hit a known emulator gap; retrying on floci.\n")
-			if res2, err := apply(fl); err == nil {
-				prefix = "The " + eng.Name + " could not run this configuration (" + strings.Join(res.KnownIssues, " ") + "), so Terrafy retried on floci.\n\n"
-				res, eng = res2, fl
-			}
-		}
 	}
 	summary := fmt.Sprintf("sandbox apply on %s: %d resources", eng.Name, len(res.Resources))
 	if !res.Applied {
@@ -221,4 +178,75 @@ func (t SandboxTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 		fmt.Fprintf(&b, "Configured engine: %s\n", name)
 		return &tools.Result{Content: b.String(), Summary: "sandbox status"}
 	}
+}
+
+// nonAWSProviders lists the providers of a module that the AWS sandbox
+// cannot serve (helpers such as random or tls run anywhere).
+func nonAWSProviders(m *terraform.Module) []string {
+	providers := map[string]bool{}
+	for _, b := range append(append([]terraform.Block{}, m.Resources...), m.DataSources...) {
+		_, src := m.ProviderFor(b.Type, b.Provider)
+		providers[src] = true
+	}
+	var other []string
+	for p := range providers {
+		if p == "hashicorp/aws" {
+			continue
+		}
+		helper := false
+		for _, h := range []string{"hashicorp/random", "hashicorp/null", "hashicorp/local", "hashicorp/tls", "hashicorp/time", "hashicorp/archive"} {
+			if strings.HasPrefix(p, h) {
+				helper = true
+			}
+		}
+		if !helper {
+			other = append(other, p)
+		}
+	}
+	sort.Strings(other)
+	return other
+}
+
+// sandboxDeploy starts the engine and applies the module in a copy of the
+// project. With the automatic engine choice, a known emulator gap is
+// retried once on Floci, which covers what the AWS Emulator lacks; prefix
+// then says so.
+func (e *Engine) sandboxDeploy(ctx context.Context, root, dir, engineName string, o sandbox.ApplyOptions, progress func(string)) (res *sandbox.Result, eng sandbox.Engine, prefix string, err error) {
+	name := engineName
+	if name == "" {
+		name = e.Cfg.Sandbox.Engine
+	}
+	eng, err = sandbox.Resolve(name)
+	if err != nil {
+		return nil, eng, "", err
+	}
+	if progress == nil {
+		progress = func(string) {}
+	}
+	apply := func(eng sandbox.Engine) (*sandbox.Result, error) {
+		inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
+		if err != nil {
+			return nil, fmt.Errorf("could not start the %s sandbox: %v", eng.Name, err)
+		}
+		opts := o
+		opts.Root = root
+		opts.ModuleDir = dir
+		opts.WorkDir = filepath.Join(e.Home, "sandbox", sanitize(root))
+		opts.Progress = progress
+		return sandbox.Apply(ctx, e.Runner, inst, opts), nil
+	}
+	res, err = apply(eng)
+	if err != nil {
+		return nil, eng, "", err
+	}
+	if !res.Applied && len(res.KnownIssues) > 0 && (name == "" || name == "auto") && eng.Name != "floci" {
+		if fl, ferr := sandbox.Resolve("floci"); ferr == nil {
+			progress("The " + eng.Name + " hit a known emulator gap; retrying on floci.\n")
+			if res2, err2 := apply(fl); err2 == nil {
+				prefix = "The " + eng.Name + " could not run this configuration (" + strings.Join(res.KnownIssues, " ") + "), so Terrafy retried on floci.\n\n"
+				res, eng = res2, fl
+			}
+		}
+	}
+	return res, eng, prefix, nil
 }
