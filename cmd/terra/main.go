@@ -30,7 +30,8 @@ Usage
   terra [-C DIR] inspect                Show HCL map and locked providers
   terra [-C DIR] [-json] check          Audit HCL without a model
   terra [-C DIR] review test|tflint|trivy Check the proposal with external tools
-  terra [-C DIR] verify                 Run Terraform fmt and validate
+  terra [-C DIR] verify [fresh]         Check the proposal, optionally initialize a copy
+  terra [-C DIR] draft PROVIDER TYPE NAME  Generate HCL from a local schema
   terra [-C DIR] rename TYPE.OLD NEW    Preview a resource migration
   terra [-C DIR] schema PROVIDER TYPE   Inspect installed schema
   terra [-C DIR] docs PROVIDER TYPE [VERSION]
@@ -259,8 +260,14 @@ func (a *app) command(ctx context.Context, args []string) error {
 		}
 		return printResult(tf.Review(ctx, p, args[0]))
 	case "verify":
+		if len(args) == 1 && args[0] == "fresh" {
+			return printResult(k.VerifyFresh(ctx))
+		}
+		if len(args) > 0 {
+			return errors.New("usage: verify [fresh]")
+		}
 		return printResult(k.Verify(ctx))
-	case "docs", "schema":
+	case "docs", "schema", "draft":
 		if len(args) < 2 || len(args) > 3 || cmd == "schema" && len(args) != 2 {
 			return errors.New("supply a provider and type, e.g. hashicorp/random random_pet")
 		}
@@ -268,6 +275,12 @@ func (a *app) command(ctx context.Context, args []string) error {
 		if strings.HasPrefix(name, "data.") {
 			kind = "data"
 			name = strings.TrimPrefix(name, "data.")
+		}
+		if cmd == "draft" {
+			if len(args) != 3 {
+				return errors.New("usage: draft hashicorp/random random_integer port")
+			}
+			return printResult(tf.Draft(ctx, p, args[0], kind, name, args[2]))
 		}
 		if cmd == "schema" {
 			return printResult(tf.Schema(ctx, p, args[0], kind, name))

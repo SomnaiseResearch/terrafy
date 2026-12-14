@@ -26,9 +26,11 @@ var Definitions = []Definition{
 	{"stage", "Stage a unique exact text replacement. For a new file old must be empty. Use complete valid HCL. Changes wait for user review.", "path old new"},
 	{"rename_resource", "Rename a root managed resource and rewrite references. Adds a moved block. Supply from=type.name and new=bare_name.", "from new"},
 	{"diff", "Show current proposal as a unified diff.", ""},
+	{"draft", "Generate typed HCL from required fields of an installed schema. Choose a short local label. Adapt to existing inputs and security requirements, then stage.", "provider kind name label"},
 	{"schema", "Query installed provider schema. provider=hashicorp/aws, kind=resource or data, name=aws_s3_bucket.", "provider kind name"},
 	{"docs", "Find versioned HashiCorp provider docs. Uses project lock or an explicit exact version when unlocked. Use full type name. Optional anchor selects a section.", "provider kind name version? anchor?"},
 	{"review", "Run one check against the proposed HCL. Choose tool=test for explicit plan-only Terraform tests, tflint for quality or trivy for security.", "tool"},
+	{"verify_fresh", "For an uninitialized proposal, download dependencies using terraform init with the backend disabled, then verify in a disposable copy.", ""},
 	{"verify", "Run terraform fmt -check and validate -json in a temporary copy of the proposed root. May execute provider plugins.", ""},
 	{"web_search", "Search the public web with Brave. Use only public terms.", "query"},
 	{"cloud", "Inspect active CLI context. provider is aws, azure or gcp.", "provider"},
@@ -182,6 +184,13 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 			return "", denied
 		}
 		return tf.Review(ctx, p, a["tool"])
+	case "verify_fresh":
+		k.Checked = k.Revision
+		if !k.ask("Initialize and verify a temporary copy", "Downloads modules and runs provider code. Review the dependency sources first.\n"+k.SafeDiff()) {
+			k.Verdict = "Verification declined"
+			return "", denied
+		}
+		return k.VerifyFresh(ctx)
 	case "verify":
 		k.Checked = k.Revision
 		if !k.ask("Verify proposed Terraform", "Run fmt and validate on a temporary copy. Installed plugins may execute.") {
@@ -189,11 +198,14 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 			return "", denied
 		}
 		return k.Verify(ctx)
-	case "docs", "schema":
+	case "docs", "schema", "draft":
 		detail := a["provider"] + " " + a["kind"] + " " + a["name"]
-		if name == "schema" {
+		if name == "schema" || name == "draft" {
 			if !k.ask("Inspect installed provider plugins", detail+" · terraform providers schema -json") {
 				return "", denied
+			}
+			if name == "draft" {
+				return tf.Draft(ctx, p, a["provider"], a["kind"], a["name"], a["label"])
 			}
 			return tf.Schema(ctx, p, a["provider"], a["kind"], a["name"])
 		}
@@ -316,8 +328,13 @@ func (k *Kit) Edit(name string, a map[string]string) (string, error) {
 }
 
 func (k *Kit) Verify(ctx context.Context) (string, error) {
+	return k.record(tf.Validate(ctx, k.Project))
+}
+func (k *Kit) VerifyFresh(ctx context.Context) (string, error) {
+	return k.record(tf.ValidateFresh(ctx, k.Project))
+}
+func (k *Kit) record(result string, err error) (string, error) {
 	k.Checked = k.Revision
-	result, err := tf.Validate(ctx, k.Project)
 	if err != nil {
 		k.Verdict = "Verification failed"
 		return "", err

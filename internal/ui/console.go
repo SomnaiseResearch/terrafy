@@ -24,7 +24,7 @@ const (
 	bold   = "1"
 )
 
-var Commands = []string{"help", "doctor", "inspect", "check", "review", "verify", "schema", "docs", "plan", "web", "cloud", "rename", "diff", "save", "discard", "clear", "status", "exit"}
+var Commands = []string{"help", "doctor", "inspect", "check", "review", "verify", "draft", "schema", "docs", "plan", "web", "cloud", "rename", "diff", "save", "discard", "clear", "status", "exit"}
 
 type Console struct {
 	tty   *term.Terminal
@@ -172,7 +172,8 @@ func (c *Console) Help() {
 		{"inspect", "Map modules, provider locks and references"},
 		{"check", "Review code quality and security locally"},
 		{"review test|tflint|trivy", "Check the proposed files with external tools"},
-		{"verify", "Run fmt and validate on a temporary copy"},
+		{"verify [fresh]", "Validate a copy, fresh downloads dependencies"},
+		{"draft PROVIDER TYPE NAME", "Generate typed HCL from installed schema"},
 		{"rename TYPE.OLD NEW", "Stage references and a moved block"},
 		{"schema PROVIDER TYPE", "Show installed arguments and nested blocks"},
 		{"docs PROVIDER TYPE [VER]", "Read release-matched documentation"},

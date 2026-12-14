@@ -29,6 +29,18 @@ func TestLiveProvider(t *testing.T) {
 	if _, err := Validate(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
+	draft, err := Draft(t.Context(), p, "hashicorp/random", "resource", "random_integer", "port")
+	if err != nil || !strings.Contains(draft, "max = var.port_max") || strings.Contains(draft, "result =") {
+		t.Fatal(draft, err)
+	}
+	proposal, err := p.Propose("port.tf", "", draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Pending["port.tf"] = proposal
+	if _, err := Validate(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
 	c, err := p.Propose("main.tf", "length = 2", "imaginary_argument = 1")
 	if err != nil {
 		t.Fatal(err)

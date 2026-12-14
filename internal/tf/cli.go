@@ -19,6 +19,15 @@ import (
 // Validate the proposal without writing staged files into the working tree.
 // Reuse this root's initialized providers. This runs third-party plugin code.
 func Validate(ctx context.Context, p *project.Project) (string, error) {
+	return validate(ctx, p, false)
+}
+
+// ValidateFresh resolves dependencies only in the temporary proposal directory.
+// The caller must obtain explicit permission for downloads and plugin execution.
+func ValidateFresh(ctx context.Context, p *project.Project) (string, error) {
+	return validate(ctx, p, true)
+}
+func validate(ctx context.Context, p *project.Project, fresh bool) (string, error) {
 	dir, err := os.MkdirTemp("", "terra-check-*")
 	if err != nil {
 		return "", err
@@ -28,6 +37,16 @@ func Validate(ctx context.Context, p *project.Project) (string, error) {
 		return "", err
 	}
 	env := terraformEnv(p)
+	if fresh {
+		env = []string{"TF_INPUT=0", "CHECKPOINT_DISABLE=1"}
+		flags := []string{"init", "-backend=false", "-input=false", "-no-color"}
+		if _, err := os.Stat(filepath.Join(dir, ".terraform.lock.hcl")); err == nil {
+			flags = append(flags, "-lockfile=readonly")
+		}
+		if _, err := runner.Run(ctx, dir, env, 1<<20, "terraform", flags...); err != nil {
+			return "", fmt.Errorf("temporary terraform init failed, check provider constraints, modules and lock file: %w", err)
+		}
+	}
 	if b, err := runner.Run(ctx, dir, env, 65536, "terraform", "fmt", "-check", "-recursive", "-no-color"); err != nil {
 		return "", fmt.Errorf("terraform fmt -check: %w %s", err, b)
 	}
@@ -115,26 +134,39 @@ func (b schemaBlock) render(sb *strings.Builder, prefix string) {
 }
 
 func Schema(ctx context.Context, p *project.Project, provider, kind, name string) (string, error) {
-	if kind != "data" && kind != "resource" {
-		return "", errors.New("kind must be data or resource")
-	}
-	locks, err := Locks(p)
+	block, version, err := loadBlock(ctx, p, provider, kind, name)
 	if err != nil {
 		return "", err
 	}
+	if version == "" {
+		version = "unknown"
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s @ %s · %s %s\n", provider, version, kind, name)
+	block.render(&sb, "")
+	return sb.String(), nil
+}
+func loadBlock(ctx context.Context, p *project.Project, provider, kind, name string) (*schemaBlock, string, error) {
+	if kind != "data" && kind != "resource" {
+		return nil, "", errors.New("kind must be data or resource")
+	}
+	locks, err := Locks(p)
+	if err != nil {
+		return nil, "", err
+	}
 	raw, err := runner.Run(ctx, p.Root.Name(), []string{"TF_INPUT=0", "CHECKPOINT_DISABLE=1"}, 192<<20, "terraform", "providers", "schema", "-json")
 	if err != nil {
-		return "", fmt.Errorf("schema unavailable, check initialization in a trusted root: %w", err)
+		return nil, "", fmt.Errorf("schema unavailable, check initialization in a trusted root: %w", err)
 	}
 	return selectSchema(raw, provider, kind, name, locks[provider])
 }
-func selectSchema(raw []byte, provider, kind, name, version string) (string, error) {
+func selectSchema(raw []byte, provider, kind, name, version string) (*schemaBlock, string, error) {
 	var catalog struct {
 		Format    string                                `json:"format_version"`
 		Providers map[string]map[string]json.RawMessage `json:"provider_schemas"`
 	}
 	if json.Unmarshal(raw, &catalog) != nil || !strings.HasPrefix(catalog.Format, "1.") {
-		return "", errors.New("invalid provider schema format")
+		return nil, "", errors.New("invalid provider schema format")
 	}
 	key := "resource_schemas"
 	if kind == "data" {
@@ -146,19 +178,13 @@ func selectSchema(raw []byte, provider, kind, name, version string) (string, err
 	}
 	var entries map[string]json.RawMessage
 	if json.Unmarshal(catalog.Providers[id][key], &entries) != nil {
-		return "", fmt.Errorf("provider %s or schema kind missing", id)
+		return nil, "", fmt.Errorf("provider %s or schema kind missing", id)
 	}
 	var item struct{ Block *schemaBlock }
 	if json.Unmarshal(entries[name], &item) != nil || item.Block == nil {
-		return "", fmt.Errorf("unknown %s %s for %s", kind, name, id)
+		return nil, "", fmt.Errorf("unknown %s %s for %s", kind, name, id)
 	}
-	if version == "" {
-		version = "unknown"
-	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s @ %s · %s %s\n", id, version, kind, name)
-	item.Block.render(&sb, "")
-	return sb.String(), nil
+	return item.Block, version, nil
 }
 
 func snapshot(p *project.Project, dir string) error {
