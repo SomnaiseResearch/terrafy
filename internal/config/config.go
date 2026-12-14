@@ -28,6 +28,15 @@ type Config struct {
 	Cloud       Cloud                    `toml:"cloud" json:"cloud"`
 	UI          UI                       `toml:"ui" json:"ui"`
 	Context     Context                  `toml:"context" json:"context"`
+	Web         Web                      `toml:"web" json:"web"`
+}
+
+// Web configures web search.
+type Web struct {
+	// Search is "auto", "brave", "tavily", "exa", "searxng" or "duckduckgo".
+	Search string `toml:"search" json:"search"`
+	// SearxURL is the base URL of a SearXNG instance.
+	SearxURL string `toml:"searx_url" json:"searx_url,omitempty"`
 }
 
 // Provider configures one model provider.
@@ -195,6 +204,9 @@ type UI struct {
 
 // Context configures what is put into the model context.
 type Context struct {
+	// Management is "self" (the model manages its context, as in the
+	// Freehand harness), "auto" (compaction at CompactAt) or "off".
+	Management string `toml:"management" json:"management"`
 	// ProjectFiles are read from the project root into every session.
 	ProjectFiles []string `toml:"project_files" json:"project_files"`
 	// MapBudget is the size in bytes of the workspace map in the system prompt.
@@ -244,7 +256,9 @@ func Defaults() *Config {
 		MCPServers: map[string]MCPServer{},
 		Sandbox:    Sandbox{Engine: "auto", Port: 4566},
 		UI:         UI{Theme: "auto", ShowThinking: true},
+		Web:        Web{Search: "auto"},
 		Context: Context{
+			Management:      "self",
 			ProjectFiles:    []string{"TERRA.md", "AGENTS.md", "CLAUDE.md"},
 			MapBudget:       12000,
 			CompactAt:       0.8,

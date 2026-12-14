@@ -9,6 +9,8 @@ require (
 	charm.land/bubbletea/v2 v2.3.0 // indirect
 	charm.land/glamour/v2 v2.1.0 // indirect
 	charm.land/lipgloss/v2 v2.1.1 // indirect
+	github.com/JohannesKaufmann/dom v0.3.1 // indirect
+	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2 // indirect
 	github.com/agext/levenshtein v1.2.1 // indirect
 	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
 	github.com/anthropics/anthropic-sdk-go/v2 v2.21.0 // indirect

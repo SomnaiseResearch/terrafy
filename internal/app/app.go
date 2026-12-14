@@ -1,0 +1,415 @@
+// Package app wires configuration, model provider, tools, permissions,
+// hooks and the agent into one session.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/hooks"
+	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/llm/providers"
+	"github.com/SomnaiseResearch/terra/internal/permission"
+	"github.com/SomnaiseResearch/terra/internal/secrets"
+	"github.com/SomnaiseResearch/terra/internal/session"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+// Options are the command-line choices for a session.
+type Options struct {
+	Cwd                string
+	Model              string
+	Effort             string
+	Mode               string
+	Trust              bool
+	Continue           bool
+	Resume             string
+	AppendSystemPrompt string
+	MaxTurns           int
+	// ContextMode overrides context.management.
+	ContextMode string
+	// Interactive is true for the TUI (enables the ask_user tool).
+	Interactive bool
+}
+
+// Facts are discovered once per session.
+type Facts struct {
+	Terraform *terraform.Binary
+	GitBranch string
+	Scanners  []string
+}
+
+// App is one running session.
+type App struct {
+	Opts     Options
+	Loaded   *config.Result
+	Cfg      *config.Config
+	Home     string
+	Root     string
+	WorkDir  string
+	Trusted  bool
+	ModelKey string
+	Model    llm.ModelInfo
+	Provider llm.Provider
+	Perms    *permission.Engine
+	Tools    *tools.Registry
+	Env      *tools.Env
+	Agent    *agent.Agent
+	Session  *session.Session
+	Hooks    *hooks.Runner
+	Facts    Facts
+	Started  time.Time
+
+	extensions []Extension
+	resumed    []llm.Message
+	gateImpl   agent.Gate
+}
+
+// Extension adds tools or prompt sections to a session (Terraform engine,
+// skills, MCP servers, sandbox, cloud context). Extensions are registered
+// by their packages in init functions.
+type Extension interface {
+	Name() string
+	// Setup runs before the agent is created.
+	Setup(ctx context.Context, a *App, in *agent.PromptInput) error
+	// Close releases resources at the end of the session.
+	Close() error
+}
+
+var registry []func() Extension
+
+// Register adds an extension constructor.
+func Register(fn func() Extension) { registry = append(registry, fn) }
+
+// New builds a session.
+func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
+	cwd := o.Cwd
+	if cwd == "" {
+		var err error
+		if cwd, err = os.Getwd(); err != nil {
+			return nil, err
+		}
+	}
+	cwd, _ = filepath.Abs(cwd)
+	loaded, err := config.Load(config.Options{Cwd: cwd, TrustProject: o.Trust})
+	if err != nil {
+		return nil, err
+	}
+	cfg := loaded.Config
+	a := &App{
+		Opts:    o,
+		Loaded:  loaded,
+		Cfg:     cfg,
+		Home:    loaded.HomeDir,
+		Root:    loaded.ProjectRoot,
+		WorkDir: cwd,
+		Trusted: o.Trust || config.IsTrusted(loaded.HomeDir, loaded.ProjectRoot),
+		Started: time.Now(),
+	}
+	if o.Effort != "" {
+		cfg.Effort = o.Effort
+	}
+	if o.MaxTurns > 0 {
+		cfg.MaxTurns = o.MaxTurns
+	}
+	if o.ContextMode != "" {
+		cfg.Context.Management = o.ContextMode
+	}
+
+	// Model and provider.
+	modelKey := o.Model
+	if modelKey == "" {
+		if modelKey, err = providers.DefaultModel(cfg); err != nil {
+			return nil, err
+		}
+	}
+	if err := a.SetModel(modelKey); err != nil {
+		return nil, err
+	}
+
+	// Permissions.
+	modeName := cfg.Permissions.Mode
+	if o.Mode != "" {
+		modeName = o.Mode
+	}
+	mode, err := permission.ParseMode(modeName)
+	if err != nil {
+		return nil, err
+	}
+	a.Perms, err = permission.New(permission.Config{
+		Mode:           mode,
+		Allow:          cfg.Permissions.Allow,
+		Ask:            cfg.Permissions.Ask,
+		Deny:           cfg.Permissions.Deny,
+		ProtectedPaths: cfg.Permissions.ProtectedPaths,
+		Root:           a.Root,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("permissions: %w", err)
+	}
+
+	// Facts.
+	a.Facts.Terraform, _ = terraform.Detect(ctx, cfg.Terraform.Binary)
+	a.Facts.GitBranch = gitBranch(a.Root)
+
+	// Tool environment and base tools.
+	extraEnv := []string{}
+	if dir := pluginCacheDir(cfg, a.Home); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		extraEnv = append(extraEnv, "TF_PLUGIN_CACHE_DIR="+dir)
+	}
+	a.Env = &tools.Env{
+		Root:        a.Root,
+		WorkDir:     cwd,
+		Files:       tools.NewFileTracker(),
+		Checkpoints: tools.NewCheckpoints(),
+		Todos:       &tools.TodoList{},
+		ExtraEnv:    extraEnv,
+		OutputLimit: cfg.Context.ToolOutputLimit,
+		Redact:      secrets.Redact,
+	}
+	a.Tools = tools.NewRegistry(
+		tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{},
+		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},
+		tools.BashTool{AllowApply: cfg.Permissions.AllowApply},
+		tools.TodoTool{},
+		tools.WebFetchTool{},
+		tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL},
+	)
+	if o.Interactive {
+		a.Tools.Add(tools.AskTool{})
+	}
+
+	// Session.
+	if err := a.openSession(o); err != nil {
+		return nil, err
+	}
+
+	// Hooks only from trusted configuration (project hooks are dropped by
+	// the loader when the project is not trusted).
+	a.Hooks = hooks.New(cfg.Hooks, a.Session.ID, a.Session.Path, a.Root, func() string { return string(a.Perms.Mode()) })
+
+	// Prompt input and extensions.
+	in := &agent.PromptInput{
+		Root:               a.Root,
+		WorkDir:            cwd,
+		Date:               time.Now(),
+		GitBranch:          a.Facts.GitBranch,
+		Extra:              o.AppendSystemPrompt,
+		Trusted:            a.Trusted,
+		SelfManagedContext: contextMode(cfg) == agent.ContextSelf,
+	}
+	if a.Facts.Terraform != nil {
+		in.TerraformBinary = a.Facts.Terraform.Name
+		in.TerraformVersion = a.Facts.Terraform.Version
+	}
+	in.ProjectDocs = readProjectDocs(a.Root, cfg.Context.ProjectFiles)
+	for _, fn := range registry {
+		ext := fn()
+		if err := ext.Setup(ctx, a, in); err != nil {
+			emitNotice(emit, fmt.Sprintf("%s unavailable: %v", ext.Name(), err))
+			continue
+		}
+		a.extensions = append(a.extensions, ext)
+	}
+	in.Scanners = a.Facts.Scanners
+
+	var hk agent.Hooks
+	if a.Hooks != nil {
+		hk = a.Hooks
+	}
+	a.Agent = agent.New(agent.Options{
+		Provider:        a.Provider,
+		Model:           a.Model,
+		Tools:           a.Tools,
+		Perms:           a.Perms,
+		Hooks:           hk,
+		Gate:            a.gate(),
+		Recorder:        a.Session,
+		Env:             a.Env,
+		System:          agent.BuildSystem(*in),
+		Effort:          cfg.Effort,
+		ShowThinking:    cfg.UI.ShowThinking,
+		MaxTurns:        cfg.MaxTurns,
+		MaxOutputTokens: cfg.MaxOutputTokens,
+		CompactAt:       cfg.Context.CompactAt,
+		GateRounds:      cfg.Gate.MaxRounds,
+		SessionID:       a.Session.ID,
+		ContextMode:     contextMode(cfg),
+	}, emit)
+	if contextMode(cfg) == agent.ContextSelf {
+		a.Tools.Add(a.Agent.ContextTool())
+	}
+	if a.resumed != nil {
+		a.Agent.SetHistory(a.resumed)
+	}
+	if a.Hooks != nil {
+		hr := a.Hooks.SessionStart(ctx, a.sessionSource())
+		for _, m := range hr.Messages {
+			emitNotice(emit, m)
+		}
+	}
+	return a, nil
+}
+
+func contextMode(cfg *config.Config) string {
+	switch cfg.Context.Management {
+	case agent.ContextAuto, agent.ContextOff, agent.ContextSelf:
+		return cfg.Context.Management
+	}
+	return agent.ContextSelf
+}
+
+func emitNotice(emit func(agent.Event), text string) {
+	if emit != nil {
+		emit(agent.Event{Kind: agent.EvNotice, Level: agent.LevelWarn, Text: text})
+	}
+}
+
+// SetModel switches to "provider/model".
+func (a *App) SetModel(key string) error {
+	provID, modelID := llm.SplitModel(key)
+	if provID == "" {
+		return fmt.Errorf("model %q: write it as provider/model, e.g. anthropic/claude-opus-5-5 or deepseek/deepseek-flash", key)
+	}
+	if modelID == "" {
+		if p, ok := llm.Presets[provID]; ok && p.DefaultModel != "" {
+			modelID = p.DefaultModel
+		} else {
+			return fmt.Errorf("model %q: missing model id", key)
+		}
+	}
+	prov, err := providers.Build(a.Cfg, provID)
+	if err != nil {
+		return err
+	}
+	info := llm.LookupModel(provID, modelID)
+	if ov, ok := a.Cfg.Models[provID+"/"+modelID]; ok {
+		applyOverride(&info, ov)
+	}
+	a.Provider, a.Model, a.ModelKey = prov, info, provID+"/"+modelID
+	if a.Agent != nil {
+		a.Agent.SetModel(prov, info)
+	}
+	return nil
+}
+
+func applyOverride(m *llm.ModelInfo, o config.ModelOverride) {
+	if o.ContextWindow > 0 {
+		m.ContextWindow = o.ContextWindow
+	}
+	if o.MaxOutput > 0 {
+		m.MaxOutput = o.MaxOutput
+	}
+	if o.InputPrice > 0 || o.OutputPrice > 0 {
+		m.InputPrice, m.OutputPrice = o.InputPrice, o.OutputPrice
+		m.CacheReadPrice, m.CacheWritePrice = o.CacheReadPrice, o.CacheWritePrice
+		m.PriceKnown = true
+	}
+	if o.Reasoning != nil {
+		m.Reasoning = *o.Reasoning
+	}
+}
+
+func (a *App) sessionSource() string {
+	if a.Opts.Continue || a.Opts.Resume != "" {
+		return "resume"
+	}
+	return "startup"
+}
+
+func (a *App) openSession(o Options) error {
+	var path string
+	switch {
+	case o.Resume != "":
+		info, err := session.Find(a.Home, a.Root, o.Resume)
+		if err != nil {
+			return err
+		}
+		path = info.Path
+	case o.Continue:
+		list, err := session.List(a.Home, a.Root)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			return errors.New("no previous session in this project to continue")
+		}
+		path = list[0].Path
+	}
+	if path != "" {
+		s, history, err := session.Open(path)
+		if err != nil {
+			return err
+		}
+		a.Session = s
+		a.resumed = history
+		return nil
+	}
+	s, err := session.Create(a.Home, a.Root, a.ModelKey)
+	if err != nil {
+		return err
+	}
+	a.Session = s
+	return nil
+}
+
+// SetGate installs the quality gate (done by the Terraform extension).
+func (a *App) SetGate(g agent.Gate) { a.gateImpl = g }
+
+func (a *App) gate() agent.Gate {
+	if !a.Cfg.Gate.Enabled {
+		return nil
+	}
+	return a.gateImpl
+}
+
+// Close ends the session.
+func (a *App) Close() {
+	for _, e := range a.extensions {
+		_ = e.Close()
+	}
+	if a.Session != nil {
+		_ = a.Session.Close()
+	}
+}
+
+func pluginCacheDir(cfg *config.Config, home string) string {
+	if cfg.Terraform.PluginCacheDir != "" {
+		return cfg.Terraform.PluginCacheDir
+	}
+	if os.Getenv("TF_PLUGIN_CACHE_DIR") != "" {
+		return ""
+	}
+	return filepath.Join(home, "cache", "plugins")
+}
+
+func gitBranch(root string) string {
+	cmd := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func readProjectDocs(root string, names []string) []agent.ProjectDoc {
+	var docs []agent.ProjectDoc
+	for _, n := range names {
+		data, err := os.ReadFile(filepath.Join(root, n))
+		if err != nil {
+			continue
+		}
+		docs = append(docs, agent.ProjectDoc{Name: n, Content: string(data)})
+	}
+	return docs
+}

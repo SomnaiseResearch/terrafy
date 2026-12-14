@@ -2,13 +2,13 @@ package agent
 
 import (
 	"fmt"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/textsafe"
 )
 
 // PromptInput is everything the system prompt is built from. It is computed
@@ -168,21 +168,6 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 	}
 }
 
-var (
-	htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
-	invisible   = regexp.MustCompile(`[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]`)
-)
-
 // SanitizeInstructions removes content that is invisible to a human reader
-// but visible to a model: HTML comments and zero-width or bidirectional
-// control characters. Hidden text is a known prompt injection vector.
-func SanitizeInstructions(s string) string {
-	s = htmlComment.ReplaceAllString(s, "")
-	return invisible.ReplaceAllString(s, "")
-}
-
-// HasHiddenContent reports whether text contains hidden comments or
-// invisible characters.
-func HasHiddenContent(s string) bool {
-	return htmlComment.MatchString(s) || invisible.MatchString(s)
-}
+// but visible to a model. Hidden text is a known prompt injection vector.
+func SanitizeInstructions(s string) string { return textsafe.StripHidden(s) }

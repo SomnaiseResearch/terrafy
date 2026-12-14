@@ -1,0 +1,197 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/app"
+	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/ui"
+)
+
+type headless struct {
+	format   string
+	out, err io.Writer
+	mu       sync.Mutex
+	lastText strings.Builder
+	final    string
+	errText  string
+	stop     llm.StopReason
+	midLine  bool
+}
+
+func (h *headless) emit(e agent.Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.format == "stream-json" {
+		h.streamJSON(e)
+		return
+	}
+	t := ui.Current()
+	switch e.Kind {
+	case agent.EvTurnStart:
+		h.lastText.Reset()
+	case agent.EvTextDelta:
+		h.lastText.WriteString(e.Text)
+		if h.format == "text" {
+			fmt.Fprint(h.out, e.Text)
+			h.midLine = !strings.HasSuffix(e.Text, "\n")
+		}
+	case agent.EvAssistantDone:
+		if e.Message != nil {
+			if txt := e.Message.Text(); strings.TrimSpace(txt) != "" {
+				h.final = txt
+			}
+		}
+		h.stop = e.StopReason
+		if h.format == "text" && h.midLine {
+			fmt.Fprintln(h.out)
+			h.midLine = false
+		}
+	case agent.EvToolStart:
+		if h.format == "text" {
+			label := e.ToolName
+			if e.Action != nil && e.Action.Summary != "" {
+				label = e.Action.Summary
+			}
+			lipgloss.Fprintln(h.err, t.Fg(t.Primary).Render("  ▸ ")+t.Fg(t.Muted).Render(e.ToolName+"  ")+label)
+		}
+	case agent.EvToolEnd:
+		if h.format == "text" && e.Result != nil {
+			mark, color := "✓", t.Success
+			if e.Result.IsError {
+				mark, color = "✗", t.Error
+			}
+			lipgloss.Fprintln(h.err, "    "+t.Fg(color).Render(mark)+" "+t.Faint.Render(oneLine(e.Result.Summary)))
+		}
+	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
+		if h.format == "text" {
+			lipgloss.Fprintln(h.err, t.Fg(t.Accent).Render("  ! ")+e.Text)
+		}
+	case agent.EvError:
+		h.errText = e.Text
+		if h.format == "text" {
+			lipgloss.Fprintln(h.err, t.Fg(t.Error).Render("  error: ")+e.Text)
+		}
+	}
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 160 {
+		s = s[:157] + "..."
+	}
+	return s
+}
+
+func (h *headless) streamJSON(e agent.Event) {
+	m := map[string]any{}
+	switch e.Kind {
+	case agent.EvTextDelta:
+		m["type"], m["text"] = "text_delta", e.Text
+	case agent.EvThinkingDelta:
+		m["type"], m["text"] = "thinking_delta", e.Text
+	case agent.EvAssistantDone:
+		m["type"], m["message"], m["stop_reason"] = "assistant", e.Message, e.StopReason
+	case agent.EvToolStart:
+		m["type"], m["id"], m["tool"], m["input"] = "tool_start", e.CallID, e.ToolName, e.Input
+		if e.Action != nil {
+			m["summary"], m["risk"] = e.Action.Summary, e.Action.Risk.String()
+		}
+	case agent.EvToolEnd:
+		m["type"], m["id"], m["tool"] = "tool_end", e.CallID, e.ToolName
+		if e.Result != nil {
+			m["is_error"], m["summary"], m["content"] = e.Result.IsError, e.Result.Summary, e.Result.Content
+		}
+	case agent.EvUsage:
+		m["type"], m["usage"], m["total"], m["cost_usd"], m["context_tokens"] = "usage", e.Usage, e.Total, e.Cost, e.ContextTokens
+	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
+		m["type"], m["text"] = "notice", e.Text
+	case agent.EvError:
+		m["type"], m["error"] = "error", e.Text
+	case agent.EvTurnEnd:
+		m["type"], m["stop_reason"] = "turn_end", e.StopReason
+	default:
+		return
+	}
+	data, _ := json.Marshal(m)
+	fmt.Fprintln(h.out, string(data))
+}
+
+func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
+	if f.theme != "" {
+		ui.SetTheme(f.theme)
+	}
+	switch f.outputFormat {
+	case "text", "json", "stream-json":
+	default:
+		return fmt.Errorf("unknown output format %q", f.outputFormat)
+	}
+	h := &headless{format: f.outputFormat, out: os.Stdout, err: os.Stderr}
+	a, err := app.New(ctx, appOptions(f, false), h.emit)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	for _, r := range f.allow {
+		if err := a.Perms.AllowForSession(r); err != nil {
+			return err
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+	go func() {
+		select {
+		case <-sig:
+			cancel()
+		case <-runCtx.Done():
+		}
+	}()
+
+	runErr := a.Agent.Run(runCtx, prompt)
+	total, cost, _ := a.Agent.Usage()
+	switch f.outputFormat {
+	case "json":
+		res := map[string]any{
+			"result":      h.final,
+			"session_id":  a.Session.ID,
+			"model":       a.ModelKey,
+			"stop_reason": h.stop,
+			"usage":       total,
+			"is_error":    runErr != nil || h.errText != "",
+		}
+		if a.Model.PriceKnown {
+			res["cost_usd"] = cost
+		}
+		if h.errText != "" {
+			res["error"] = h.errText
+		}
+		data, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(data))
+	case "text":
+		t := ui.Current()
+		in := total.InputTokens + total.CacheReadTokens + total.CacheWriteTokens
+		costText := ""
+		if a.Model.PriceKnown {
+			costText = fmt.Sprintf("  ·  $%.4f", cost)
+		}
+		lipgloss.Fprintln(os.Stderr, t.Faint.Render(fmt.Sprintf("\n%s  ·  in %d (cached %d)  ·  out %d%s  ·  session %s",
+			a.ModelKey, in, total.CacheReadTokens, total.OutputTokens, costText, a.Session.ID)))
+	}
+	if runErr != nil || h.errText != "" {
+		return exitError{code: 1}
+	}
+	return nil
+}

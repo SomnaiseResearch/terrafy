@@ -1,0 +1,145 @@
+// Package cli implements the terra command line.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/SomnaiseResearch/terra/internal/app"
+	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/buildinfo"
+)
+
+type rootFlags struct {
+	print        string
+	printSet     bool
+	outputFormat string
+	model        string
+	effort       string
+	mode         string
+	maxTurns     int
+	trust        bool
+	cont         bool
+	resume       string
+	appendSystem string
+	cwd          string
+	contextMode  string
+	allow        []string
+	theme        string
+}
+
+// exitError carries a process exit code.
+type exitError struct{ code int }
+
+func (e exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
+
+// Execute runs the CLI and returns the process exit code.
+func Execute() int {
+	cmd := newRoot()
+	if err := cmd.Execute(); err != nil {
+		var ee exitError
+		if errors.As(err, &ee) {
+			return ee.code
+		}
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+func newRoot() *cobra.Command {
+	f := &rootFlags{}
+	cmd := &cobra.Command{
+		Use:   brand.Binary + " [prompt]",
+		Short: brand.Name + ", " + brand.Tagline,
+		Long: brand.Name + " is a coding agent specialized in Terraform and OpenTofu for AWS, Azure and Google Cloud.\n" +
+			"It grounds code in real provider schemas, verifies it with validate, plan, lint and security scanners,\n" +
+			"and never applies to real clouds unless you unlock it.",
+		Args:          cobra.ArbitraryArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Version:       buildinfo.Get().String(),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			f.printSet = cmd.Flags().Changed("print")
+			prompt := strings.Join(args, " ")
+			if f.printSet {
+				if f.print != "" {
+					prompt = strings.TrimSpace(f.print + " " + prompt)
+				}
+				if prompt == "" || prompt == "-" {
+					data, err := io.ReadAll(os.Stdin)
+					if err != nil {
+						return err
+					}
+					prompt = strings.TrimSpace(string(data))
+				}
+				if prompt == "" {
+					return errors.New("no prompt given: pass it as an argument, with -p, or on stdin")
+				}
+				return runHeadless(cmd.Context(), f, prompt)
+			}
+			return runInteractive(cmd.Context(), f, prompt)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVarP(&f.print, "print", "p", "", "run one prompt without the interface and print the result")
+	fl.Lookup("print").NoOptDefVal = ""
+	fl.StringVar(&f.outputFormat, "output-format", "text", "headless output: text, json or stream-json")
+	fl.StringVarP(&f.model, "model", "m", "", "model as provider/model, e.g. anthropic/claude-opus-5-5 or deepseek/deepseek-flash")
+	fl.StringVar(&f.effort, "effort", "", "reasoning effort: low, medium, high, xhigh or max")
+	fl.StringVar(&f.mode, "mode", "", "permission mode: default, accept-edits, plan or auto")
+	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum model requests per prompt")
+	fl.BoolVar(&f.trust, "trust", false, "trust this project's configuration (hooks, MCP servers, allow rules)")
+	fl.BoolVarP(&f.cont, "continue", "c", false, "continue the most recent session in this project")
+	fl.StringVarP(&f.resume, "resume", "r", "", "resume a session by id")
+	fl.StringVar(&f.appendSystem, "append-system-prompt", "", "text appended to the system prompt")
+	fl.StringVar(&f.cwd, "cwd", "", "working directory")
+	fl.StringVar(&f.contextMode, "context", "", "context management: self, auto or off")
+	fl.StringSliceVar(&f.allow, "allow", nil, "extra allow rule, e.g. 'bash(terraform plan*)' (repeatable)")
+	fl.StringVar(&f.theme, "theme", "", "color theme: auto, dark or light")
+
+	cmd.AddCommand(newDoctorCmd(), newVersionCmd(), newSessionsCmd(), newConfigCmd())
+	for _, fn := range extraCommands {
+		cmd.AddCommand(fn())
+	}
+	cmd.SetContext(signalContext())
+	return cmd
+}
+
+// extraCommands are registered by other files of this package.
+var extraCommands []func() *cobra.Command
+
+func signalContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGTERM)
+	go func() {
+		<-ch
+		cancel()
+	}()
+	return ctx
+}
+
+func appOptions(f *rootFlags, interactive bool) app.Options {
+	return app.Options{
+		Cwd:                f.cwd,
+		Model:              f.model,
+		Effort:             f.effort,
+		Mode:               f.mode,
+		Trust:              f.trust,
+		Continue:           f.cont,
+		Resume:             f.resume,
+		AppendSystemPrompt: f.appendSystem,
+		MaxTurns:           f.maxTurns,
+		ContextMode:        f.contextMode,
+		Interactive:        interactive,
+	}
+}

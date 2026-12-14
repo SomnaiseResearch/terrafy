@@ -72,12 +72,12 @@ func matches(pattern, tool string) bool {
 }
 
 type output struct {
-	Continue       *bool  `json:"continue"`
-	StopReason     string `json:"stopReason"`
-	SystemMessage  string `json:"systemMessage"`
-	Decision       string `json:"decision"`
-	Reason         string `json:"reason"`
-	HookSpecific   *struct {
+	Continue      *bool  `json:"continue"`
+	StopReason    string `json:"stopReason"`
+	SystemMessage string `json:"systemMessage"`
+	Decision      string `json:"decision"`
+	Reason        string `json:"reason"`
+	HookSpecific  *struct {
 		PermissionDecision       string          `json:"permissionDecision"`
 		PermissionDecisionReason string          `json:"permissionDecisionReason"`
 		UpdatedInput             json.RawMessage `json:"updatedInput"`
