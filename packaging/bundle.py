@@ -87,6 +87,13 @@ def install_checkov(dest, cache):
     root = python_home / "cpython-3.12.16-macos-aarch64-none"
     support = dest / "support"
     shutil.copytree(root, support / "python", symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    for config in (support / "python/lib/python3.12").glob("_sysconfigdata_*.py"):
+        data = config.read_text().replace(str(root), "@TERRA_PYTHON@")
+        data += """
+import sys
+build_time_vars = {k: v.replace('@TERRA_PYTHON@', sys.prefix) if isinstance(v, str) else v for k, v in build_time_vars.items()}
+"""
+        config.write_text(data)
     target = support / "checkov"
     run("uv", "pip", "install", "--python", root / "bin/python3.12", "--target", target,
         "--link-mode", "copy", "--requirement", ROOT / "packaging/checkov.lock")

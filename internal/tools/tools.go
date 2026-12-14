@@ -26,6 +26,7 @@ var Definitions = []Definition{
 	{"grep", "Find literal text in visible source files.", "query"},
 	{"stage", "Stage a unique exact text replacement. For a new file old must be empty. Use complete valid HCL. Changes wait for user review.", "path old new"},
 	{"rename_resource", "Rename a root managed resource and rewrite references. Adds a moved block. Supply from=type.name and new=bare_name.", "from new"},
+	{"impact", "Compare proposed address removals, moves and count or for_each transitions against the original project.", ""},
 	{"diff", "Show current proposal as a unified diff.", ""},
 	{"draft", "Generate typed HCL from required fields of an installed schema. Choose a short local label. Adapt to existing inputs and security requirements, then stage.", "provider kind name label"},
 	{"schema", "Query installed provider schema. provider=hashicorp/aws, kind=resource or data, name=aws_s3_bucket.", "provider kind name"},
@@ -178,6 +179,8 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 		return excerpt(src, a["anchor"])
 	case "stage", "rename_resource":
 		return k.Edit(name, a)
+	case "impact":
+		return tf.Impact(p)
 	case "diff":
 		return k.SafeDiff(), nil
 	case "review":
@@ -326,10 +329,14 @@ func (k *Kit) Edit(name string, a map[string]string) (string, error) {
 			}
 		}
 	}
+	impact, err := tf.Impact(&next)
+	if err != nil {
+		impact = err.Error()
+	}
 	k.Project.Pending = next.Pending
 	k.Revision++
 	k.Verdict = "Unverified changes"
-	return msg + "\n" + Report(warnings), nil
+	return msg + "\n" + Report(warnings) + "\n" + impact, nil
 }
 
 func (k *Kit) Verify(ctx context.Context) (string, error) {

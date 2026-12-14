@@ -204,6 +204,8 @@ func (a *app) command(ctx context.Context, args []string) error {
 	case "clear":
 		a.session.Clear()
 		a.Notice("Conversation cleared. Pending edits kept.")
+	case "impact":
+		return printResult(tf.Impact(p))
 	case "diff":
 		a.Diff(p.Diff())
 	case "discard":
@@ -217,6 +219,11 @@ func (a *app) command(ctx context.Context, args []string) error {
 			return errors.New("no changes to save")
 		}
 		a.Diff(p.Diff())
+		if impact, err := tf.Impact(p); err == nil {
+			a.Line(impact)
+		} else {
+			a.Fail(err)
+		}
 		if a.Confirm("Write the reviewed files to disk?", k.Verdict+" · "+strings.Join(p.Names(), ", ")) {
 			if err := p.Save(); err != nil {
 				return err
