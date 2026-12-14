@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 func trimErr(stderr string) string {
@@ -304,7 +305,13 @@ func kicsQueries(bin string) string {
 	return ""
 }
 
+// kicsMu serializes KICS runs: several instances at once were seen to
+// hang without using CPU until their timeout.
+var kicsMu sync.Mutex
+
 func (KICS) Scan(ctx context.Context, bin, dir string, env Env) ([]Finding, error) {
+	kicsMu.Lock()
+	defer kicsMu.Unlock()
 	outDir, err := os.MkdirTemp("", "terrafy-kics-")
 	if err != nil {
 		return nil, err

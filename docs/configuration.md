@@ -127,7 +127,7 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 | `enabled` | all installed | Limit scanning to these tools: `policy`, `trivy`, `checkov`, `tflint`, `kics`, `tfsec`, `terrascan` |
 | `disabled` | none | Remove tools. `tfsec` and `terrascan` are off by default: tfsec is part of Trivy now, and terrascan is archived. |
 | `min_severity` | `low` | Hide findings below this severity in reports |
-| `timeout` | `5m` | Limit for one scanner run |
+| `timeout` | `2m` | Limit for one scanner run |
 
 ## `[policy]`
 

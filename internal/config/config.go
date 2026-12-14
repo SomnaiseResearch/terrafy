@@ -279,7 +279,7 @@ func Defaults() *Config {
 			Scanners:    []string{"policy", "tflint", "trivy"},
 			ScanTimeout: "90s",
 		},
-		Scanners:   Scanners{MinSeverity: "low", Timeout: "5m"},
+		Scanners:   Scanners{MinSeverity: "low", Timeout: "2m"},
 		Hooks:      map[string][]HookMatcher{},
 		MCPServers: map[string]MCPServer{},
 		Sandbox:    Sandbox{Engine: "auto"},
