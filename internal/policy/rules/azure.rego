@@ -22,11 +22,31 @@ findings contains f if {
 	f := lib.finding("TFY-AZ-003", r, "high", "baseline", "Storage account allows public blob access", "Set allow_nested_items_to_be_public = false.")
 }
 
+# network_closed holds when public network access is off (azurerm 4 and 5
+# spell it differently) or the storage firewall denies by default.
+network_closed(r) if lib.known_false(r, "public_network_access_enabled")
+
+network_closed(r) if lib.val(r, "public_network_access", "") == "Disabled"
+
+network_closed(r) if {
+	rules := lib.first(r.values, "network_rules")
+	object.get(rules, "default_action", "") == "Deny"
+}
+
+network_closed(r) if {
+	some n in lib.resources("azurerm_storage_account_network_rules")
+	r.address in object.get(n.refs, "storage_account_id", [])
+	lib.val(n, "default_action", "") == "Deny"
+}
+
+network_closed(r) if lib.unknown(r, "public_network_access_enabled")
+
+network_closed(r) if lib.unknown(r, "network_rules")
+
 findings contains f if {
 	some r in lib.resources("azurerm_storage_account")
-	not lib.unknown(r, "public_network_access_enabled")
-	lib.val(r, "public_network_access_enabled", true) == true
-	f := lib.finding("TFY-AZ-004", r, "low", "cis", "Storage account is reachable from public networks", "Set public_network_access_enabled = false and use private endpoints, or restrict network_rules to known networks.")
+	not network_closed(r)
+	f := lib.finding("TFY-AZ-004", r, "low", "cis", "Storage account network access is not denied by default", "Add network_rules { default_action = \"Deny\" } with the networks that need access, or turn public network access off (public_network_access_enabled = false in azurerm 4, public_network_access = \"Disabled\" in azurerm 5) and use private endpoints.")
 }
 
 findings contains f if {
@@ -78,6 +98,13 @@ findings contains f if {
 	not lib.unknown(r, "public_network_access_enabled")
 	lib.val(r, "public_network_access_enabled", true) == true
 	f := lib.finding("TFY-AZ-007", r, "medium", "cis", "SQL server is reachable from public networks", "Set public_network_access_enabled = false and use private endpoints.")
+}
+
+findings contains f if {
+	some r in lib.resources("azurerm_mssql_firewall_rule")
+	lib.val(r, "start_ip_address", "") == "0.0.0.0"
+	lib.val(r, "end_ip_address", "") == "255.255.255.255"
+	f := lib.finding("TFY-AZ-012", r, "high", "baseline", "SQL firewall rule admits every internet address", "Allow only the address ranges that need access, or use private endpoints.")
 }
 
 findings contains f if {

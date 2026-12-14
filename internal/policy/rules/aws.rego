@@ -55,15 +55,27 @@ findings contains f if {
 
 findings contains f if {
 	some r in lib.resources("aws_vpc")
+	not lib.referenced(r.address, "aws_default_security_group", "vpc_id")
+	f := lib.finding("TFY-AWS-002", r, "low", "cis", "The VPC's default security group keeps the AWS default rules", "Add aws_default_security_group with vpc_id set to this VPC and no ingress or egress blocks; Terraform then removes all its rules.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_vpc")
 	not lib.referenced(r.address, "aws_flow_log", "vpc_id")
 	f := lib.finding("TFY-AWS-003", r, "low", "cis", "VPC has no flow log", "Add an aws_flow_log for the VPC (to CloudWatch Logs or S3) for network forensics.")
+}
+
+findings contains f if {
+	some r in lib.resources("aws_ebs_encryption_by_default")
+	lib.known_false(r, "enabled")
+	f := lib.finding("TFY-AWS-020", r, "medium", "cis", "EBS encryption by default is turned off", "Set enabled = true (one aws_ebs_encryption_by_default per region).")
 }
 
 findings contains f if {
 	some r in lib.resources("aws_ebs_volume")
 	not lib.unknown(r, "encrypted")
 	lib.val(r, "encrypted", false) == false
-	f := lib.finding("TFY-AWS-004", r, "medium", "cis", "EBS volume is not encrypted", "Set encrypted = true (and kms_key_id for a customer managed key), or enable aws_ebs_encryption_by_default for the account.")
+	f := lib.finding("TFY-AWS-004", r, "medium", "baseline", "EBS volume is not encrypted", "Set encrypted = true (and kms_key_id for a customer managed key), or enable aws_ebs_encryption_by_default for the account.")
 }
 
 findings contains f if {
@@ -96,16 +108,40 @@ findings contains f if {
 	f := lib.finding("TFY-AWS-008", r, "high", "baseline", sprintf("S3 public access block disables %s", [k]), "Set all four public access block settings to true unless the bucket must be public, and then document why.")
 }
 
-findings contains f if {
-	some r in lib.resources("aws_s3_bucket")
-	not lib.referenced(r.address, "aws_s3_bucket_policy", "bucket")
-	f := lib.finding("TFY-AWS-009", r, "low", "cis", "S3 bucket has no policy that denies requests without TLS", "Add an aws_s3_bucket_policy with a Deny statement on aws:SecureTransport = false.")
+bucket_policies(addr) := [p | some p in lib.resources("aws_s3_bucket_policy"); addr in object.get(p.refs, "bucket", [])]
+
+# tls_enforced holds when a policy of the bucket mentions aws:SecureTransport,
+# directly or through an aws_iam_policy_document, or cannot be read statically.
+tls_enforced(addr) if {
+	some p in bucket_policies(addr)
+	contains(lib.val(p, "policy", ""), "aws:SecureTransport")
+}
+
+tls_enforced(addr) if {
+	some p in bucket_policies(addr)
+	some doc in object.get(p.refs, "policy", [])
+	some d in lib.datas("aws_iam_policy_document")
+	d.address == doc
+	some st in object.get(d.values, "statement", [])
+	some c in object.get(st, "condition", [])
+	object.get(c, "variable", "") == "aws:SecureTransport"
+}
+
+tls_enforced(addr) if {
+	some p in bucket_policies(addr)
+	lib.unknown(p, "policy")
+	not policy_from_document(p)
+}
+
+policy_from_document(p) if {
+	some doc in object.get(p.refs, "policy", [])
+	startswith(doc, "data.aws_iam_policy_document.")
 }
 
 findings contains f if {
 	some r in lib.resources("aws_s3_bucket")
-	not lib.referenced(r.address, "aws_s3_bucket_versioning", "bucket")
-	f := lib.finding("TFY-AWS-010", r, "low", "cis", "S3 bucket versioning is not configured", "Add aws_s3_bucket_versioning with status Enabled for data that must survive deletes and overwrites.")
+	not tls_enforced(r.address)
+	f := lib.finding("TFY-AWS-009", r, "low", "cis", "S3 bucket policy does not deny requests without TLS", "Add an aws_s3_bucket_policy with a Deny statement for all principals when aws:SecureTransport is false.")
 }
 
 findings contains f if {
@@ -202,7 +238,6 @@ findings contains f if {
 
 findings contains f if {
 	some r in lib.resources("aws_efs_file_system")
-	not lib.unknown(r, "encrypted")
-	lib.val(r, "encrypted", false) == false
+	lib.known_false(r, "encrypted")
 	f := lib.finding("TFY-AWS-019", r, "medium", "cis", "EFS file system is not encrypted at rest", "Set encrypted = true (optionally with kms_key_id).")
 }

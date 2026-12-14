@@ -136,7 +136,9 @@ func (e *Engine) Eval(ctx context.Context, in *Input, profile string) ([]Finding
 					return
 				}
 				seen[key] = true
-				f.Reference = References[f.ID]
+				if ref, ok := References[f.ID]; ok {
+					f.Reference = ref
+				}
 				out = append(out, f)
 			})
 		}
@@ -191,6 +193,55 @@ func sandboxed() *ast.Capabilities {
 	return caps
 }
 
-// References maps rule ids to the benchmark controls they follow. Only
-// verified mappings are listed.
-var References = map[string]string{}
+// References maps rule ids to the CIS Foundations Benchmark controls they
+// implement. Each provider is pinned to the newest version whose numbering
+// two independent sources confirm: AWS 5.0.0 (AWS Security Hub and the
+// Prowler compliance mapping), Azure 2.0.0 (Microsoft Learn and Prowler)
+// and GCP 3.0 (Security Command Center and Prowler). Exceptions name their
+// version and are confirmed by Prowler alone; docs/policies.md lists the
+// IDs of newer benchmark versions and the sources. Rules without an entry
+// are good practice that no verified CIS control covers.
+var References = map[string]string{
+	"TFY-AWS-001": "CIS AWS 5.0.0 5.3, 5.4",
+	"TFY-AWS-002": "CIS AWS 5.0.0 5.5",
+	"TFY-AWS-003": "CIS AWS 5.0.0 3.7",
+	"TFY-AWS-005": "CIS AWS 5.0.0 2.2.1",
+	"TFY-AWS-006": "CIS AWS 5.0.0 2.2.3",
+	"TFY-AWS-007": "CIS AWS 5.0.0 2.1.4",
+	"TFY-AWS-008": "CIS AWS 5.0.0 2.1.4",
+	"TFY-AWS-009": "CIS AWS 5.0.0 2.1.1",
+	"TFY-AWS-011": "CIS AWS 5.0.0 3.1",
+	"TFY-AWS-012": "CIS AWS 5.0.0 3.2",
+	"TFY-AWS-013": "CIS AWS 5.0.0 3.5",
+	"TFY-AWS-014": "CIS AWS 5.0.0 3.6",
+	"TFY-AWS-015": "CIS AWS 5.0.0 1.7",
+	"TFY-AWS-016": "CIS AWS 5.0.0 1.8",
+	"TFY-AWS-017": "CIS AWS 5.0.0 1.15",
+	"TFY-AWS-018": "CIS AWS 5.0.0 5.7",
+	"TFY-AWS-019": "CIS AWS 5.0.0 2.3.1",
+	"TFY-AWS-020": "CIS AWS 5.0.0 5.1.1",
+	"TFY-AZ-001":  "CIS Azure 2.0.0 3.1",
+	"TFY-AZ-002":  "CIS Azure 2.0.0 3.15",
+	"TFY-AZ-003":  "CIS Azure 2.0.0 3.7",
+	"TFY-AZ-004":  "CIS Azure 2.0.0 3.8",
+	"TFY-AZ-005":  "CIS Azure 2.0.0 8.5",
+	"TFY-AZ-006":  "CIS Azure 2.0.0 6.1, 6.2",
+	"TFY-AZ-007":  "CIS Azure 2.0.0 4.1.2",
+	"TFY-AZ-009":  "CIS Azure 2.0.0 9.2",
+	"TFY-AZ-010":  "CIS Azure 2.0.0 9.3",
+	"TFY-AZ-011":  "CIS Azure 3.0.0 5.2.1",
+	"TFY-AZ-012":  "CIS Azure 2.0.0 4.1.2",
+	"TFY-GCP-001": "CIS GCP 3.0 5.2",
+	"TFY-GCP-002": "CIS GCP 3.0 5.1 (prevention)",
+	"TFY-GCP-003": "CIS GCP 3.0 5.1",
+	"TFY-GCP-004": "CIS GCP 3.0 3.6, 3.7",
+	"TFY-GCP-005": "CIS GCP 3.0 6.5",
+	"TFY-GCP-006": "CIS GCP 3.0 6.4",
+	"TFY-GCP-007": "CIS GCP 3.0 4.2",
+	"TFY-GCP-008": "CIS GCP 3.0 4.4",
+	"TFY-GCP-009": "CIS GCP 3.0 4.8",
+	"TFY-GCP-010": "CIS GCP 3.0 1.10",
+	"TFY-GCP-011": "CIS GCP 3.0 3.8",
+	"TFY-GCP-012": "CIS GCP 3.0 7.1",
+	"TFY-GCP-013": "CIS GCP 3.0 6.6",
+}

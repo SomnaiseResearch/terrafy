@@ -23,26 +23,35 @@ findings contains f if {
 	f := lib.finding("TFY-GCP-002", r, "low", "cis", "Bucket does not enforce public access prevention", "Set public_access_prevention = \"enforced\" unless the bucket must be public.")
 }
 
-findings contains f if {
-	some t in ["google_storage_bucket_iam_member", "google_bigquery_dataset_iam_member", "google_project_iam_member"]
-	some r in lib.resources(t)
-	public_member(lib.val(r, "member", ""))
-	f := lib.finding("TFY-GCP-003", r, "high", "baseline", "Resource is granted to allUsers or allAuthenticatedUsers", "Grant roles to specific principals; public access needs an explicit decision by the user.")
+# grants_public holds for IAM member and binding resources that name
+# allUsers or allAuthenticatedUsers.
+grants_public(r) if public_member(lib.val(r, "member", ""))
+
+grants_public(r) if {
+	some m in lib.val(r, "members", [])
+	public_member(m)
 }
 
 findings contains f if {
-	some t in ["google_storage_bucket_iam_binding", "google_bigquery_dataset_iam_binding"]
+	some t in ["google_storage_bucket_iam_member", "google_storage_bucket_iam_binding"]
 	some r in lib.resources(t)
-	some m in lib.val(r, "members", [])
-	public_member(m)
-	f := lib.finding("TFY-GCP-003", r, "high", "baseline", "Resource is granted to allUsers or allAuthenticatedUsers", "Grant roles to specific principals; public access needs an explicit decision by the user.")
+	grants_public(r)
+	f := lib.finding("TFY-GCP-003", r, "high", "baseline", "Bucket is granted to allUsers or allAuthenticatedUsers", "Grant roles to specific principals; a public bucket needs an explicit decision by the user.")
+}
+
+findings contains f if {
+	some t in ["google_bigquery_dataset_iam_member", "google_bigquery_dataset_iam_binding"]
+	some r in lib.resources(t)
+	grants_public(r)
+	f := lib.finding("TFY-GCP-012", r, "high", "baseline", "BigQuery dataset is granted to allUsers or allAuthenticatedUsers", "Grant dataset roles to specific principals.")
 }
 
 findings contains f if {
 	some r in lib.resources("google_bigquery_dataset")
 	some a in object.get(r.values, "access", [])
-	public_member(object.get(a, "special_group", ""))
-	f := lib.finding("TFY-GCP-003", r, "high", "baseline", "BigQuery dataset is accessible to allUsers or allAuthenticatedUsers", "Remove the public access entry.")
+	some k in ["special_group", "iam_member"]
+	public_member(object.get(a, k, ""))
+	f := lib.finding("TFY-GCP-012", r, "high", "baseline", "BigQuery dataset is granted to allUsers or allAuthenticatedUsers", "Remove the public access entry.")
 }
 
 port_covers(spec, port) if to_number(spec) == port
@@ -90,6 +99,15 @@ findings contains f if {
 	not lib.unknown(r, "settings")
 	s := lib.first(r.values, "settings")
 	ip := lib.first(s, "ip_configuration")
+	object.get(ip, "ipv4_enabled", true) != false
+	f := lib.finding("TFY-GCP-013", r, "low", "cis", "Cloud SQL instance has a public IP address", "Set settings.ip_configuration.ipv4_enabled = false and connect through private_network (private services access) or Private Service Connect.")
+}
+
+findings contains f if {
+	some r in lib.resources("google_sql_database_instance")
+	not lib.unknown(r, "settings")
+	s := lib.first(r.values, "settings")
+	ip := lib.first(s, "ip_configuration")
 	not object.get(ip, "ssl_mode", "") in {"ENCRYPTED_ONLY", "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"}
 	object.get(ip, "require_ssl", false) != true
 	f := lib.finding("TFY-GCP-006", r, "medium", "cis", "Cloud SQL does not require SSL", "Set settings.ip_configuration.ssl_mode = \"ENCRYPTED_ONLY\" (or TRUSTED_CLIENT_CERTIFICATE_REQUIRED).")
@@ -112,11 +130,12 @@ findings contains f if {
 }
 
 findings contains f if {
-	some r in lib.resources("google_compute_instance")
-	not lib.unknown(r, "shielded_instance_config")
+	some t in ["google_compute_instance", "google_compute_instance_template", "google_compute_region_instance_template"]
+	some r in lib.resources(t)
 	sh := lib.first(r.values, "shielded_instance_config")
-	object.get(sh, "enable_secure_boot", false) != true
-	f := lib.finding("TFY-GCP-009", r, "low", "cis", "Shielded VM secure boot is off", "Add shielded_instance_config { enable_secure_boot = true } (needs a Shielded VM compatible image).")
+	some k in ["enable_vtpm", "enable_integrity_monitoring"]
+	object.get(sh, k, true) == false
+	f := lib.finding("TFY-GCP-009", r, "medium", "cis", sprintf("Shielded VM protection %s is turned off", [k]), "Keep enable_vtpm and enable_integrity_monitoring at their default true (and use enable_secure_boot where the image supports it).")
 }
 
 rotation_seconds(p) := to_number(trim_suffix(p, "s"))
@@ -145,4 +164,18 @@ findings contains f if {
 	not lib.unknown(r, "log_config")
 	count(object.get(r.values, "log_config", [])) == 0
 	f := lib.finding("TFY-GCP-011", r, "low", "cis", "Subnet has no VPC flow logs", "Add a log_config block to the subnetwork.")
+}
+
+findings contains f if {
+	some r in lib.resources("google_compute_subnetwork")
+	lc := lib.first(r.values, "log_config")
+	count(lc) > 0
+	not cis_flow_settings(lc)
+	f := lib.finding("TFY-GCP-011", r, "low", "cis", "Subnet flow logs do not capture everything the benchmark asks for", "In log_config set aggregation_interval = \"INTERVAL_5_SEC\", flow_sampling = 1 and metadata = \"INCLUDE_ALL_METADATA\" (more logs cost more).")
+}
+
+cis_flow_settings(lc) if {
+	object.get(lc, "aggregation_interval", "INTERVAL_5_SEC") == "INTERVAL_5_SEC"
+	object.get(lc, "flow_sampling", 0.5) == 1
+	object.get(lc, "metadata", "INCLUDE_ALL_METADATA") == "INCLUDE_ALL_METADATA"
 }

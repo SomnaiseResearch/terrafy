@@ -64,3 +64,60 @@ func TestBuiltinRulesOnInsecureFixture(t *testing.T) {
 		}
 	}
 }
+
+func TestCISProfileRules(t *testing.T) {
+	in, err := FromConfig("testdata/cis")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := Default(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "cis")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		got[f.ID+" "+f.Address] = true
+		t.Logf("%s %s %s: %s [%s]", f.Severity, f.ID, f.Address, f.Title, f.Reference)
+		if f.Profile == "cis" && f.Reference == "" {
+			t.Errorf("%s is in the cis profile without a CIS reference", f.ID)
+		}
+	}
+	for _, w := range []string{
+		"TFY-AWS-002 aws_vpc.main",
+		"TFY-AWS-003 aws_vpc.main",
+		"TFY-AWS-020 aws_ebs_encryption_by_default.this",
+		"TFY-AWS-019 aws_efs_file_system.plain",
+		"TFY-AWS-009 aws_s3_bucket.weak",
+		"TFY-AZ-004 azurerm_storage_account.open",
+		"TFY-AZ-012 azurerm_mssql_firewall_rule.all",
+		"TFY-GCP-012 google_bigquery_dataset.public",
+		"TFY-GCP-009 google_compute_instance.no_vtpm",
+		"TFY-GCP-011 google_compute_subnetwork.sampled",
+		"TFY-GCP-005 google_sql_database_instance.db",
+		"TFY-GCP-006 google_sql_database_instance.db",
+		"TFY-GCP-013 google_sql_database_instance.db",
+	} {
+		if !got[w] {
+			t.Errorf("missing finding %s", w)
+		}
+	}
+	for _, n := range []string{
+		"TFY-AWS-002 aws_vpc.adopted",
+		"TFY-AWS-003 aws_vpc.adopted",
+		"TFY-AWS-019 aws_efs_file_system.default",
+		"TFY-AWS-009 aws_s3_bucket.tls",
+		"TFY-AWS-009 aws_s3_bucket.doc",
+		"TFY-AZ-004 azurerm_storage_account.firewalled",
+		"TFY-AZ-004 azurerm_storage_account.v5_private",
+		"TFY-GCP-009 google_compute_instance.defaults",
+		"TFY-GCP-011 google_compute_subnetwork.full",
+	} {
+		if got[n] {
+			t.Errorf("unexpected finding %s", n)
+		}
+	}
+}
