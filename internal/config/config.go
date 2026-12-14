@@ -137,6 +137,10 @@ type Gate struct {
 	Scanners []string `toml:"scanners" json:"scanners"`
 	// ScanTimeout bounds one scanner run inside the gate, e.g. "90s".
 	ScanTimeout string `toml:"scan_timeout" json:"scan_timeout"`
+	// MockPlan plans changed modules offline with mocked providers after
+	// validate: "note" reports problems, "block" makes them blocking,
+	// "off" skips the stage.
+	MockPlan string `toml:"mock_plan" json:"mock_plan"`
 }
 
 // Scanners configures the security scanners.
@@ -278,6 +282,7 @@ func Defaults() *Config {
 			FailOn:      "high",
 			Scanners:    []string{"policy", "tflint", "trivy"},
 			ScanTimeout: "90s",
+			MockPlan:    "note",
 		},
 		Scanners:   Scanners{MinSeverity: "low", Timeout: "2m"},
 		Hooks:      map[string][]HookMatcher{},

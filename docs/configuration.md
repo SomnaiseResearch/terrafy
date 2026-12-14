@@ -119,6 +119,7 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 | `fail_on` | `high` | Lowest severity that blocks: `critical`, `high`, `medium` or `low` |
 | `scanners` | `policy`, `tflint`, `trivy` | Scanners that run in the gate. The gate runs after every turn that changed `.tf` files, so it uses fast ones; add `checkov` or `kics` for more coverage at the cost of time. `/scan` and `terrafy scan` always use every installed scanner. |
 | `scan_timeout` | `90s` | Limit for one scanner run inside the gate |
+| `mock_plan` | `note` | After validate, plan changed modules offline with mocked providers (no credentials, any cloud): `note` reports problems, `block` makes them blocking, `off` skips the stage |
 
 ## `[scanners]`
 

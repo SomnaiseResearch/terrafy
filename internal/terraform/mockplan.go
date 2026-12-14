@@ -1,0 +1,312 @@
+package terraform
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// MockPlanResult is the outcome of a plan with mocked providers.
+type MockPlanResult struct {
+	// Ran is false when the plan could not be attempted (init failed or
+	// a required variable needs a real value).
+	Ran    bool
+	Passed bool
+	// Errors are the Terraform errors of a failed plan.
+	Errors []string
+	// Skipped explains why the plan did not run.
+	Skipped string
+}
+
+const mockTestFile = "zz_terrafy_mock_plan.tftest.hcl"
+
+// MockPlan plans a module offline: every provider is replaced by a
+// mock_provider in a generated terraform test, so no credentials and no
+// cloud are needed. It runs on a copy of the project; required variables
+// get placeholder values that fit their type and name.
+func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *Module) MockPlanResult {
+	work, err := os.MkdirTemp("", "terrafy-mockplan-")
+	if err != nil {
+		return MockPlanResult{Skipped: err.Error()}
+	}
+	defer os.RemoveAll(work)
+	if err := copyConfig(projectRoot, work); err != nil {
+		return MockPlanResult{Skipped: "copy: " + err.Error()}
+	}
+	rel, err := filepath.Rel(projectRoot, moduleDir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		rel = "."
+	}
+	dir := filepath.Join(work, rel)
+	test, err := mockTest(m)
+	if err != nil {
+		return MockPlanResult{Skipped: err.Error()}
+	}
+	if err := os.WriteFile(filepath.Join(dir, mockTestFile), []byte(test), 0o644); err != nil {
+		return MockPlanResult{Skipped: err.Error()}
+	}
+	if out, err := r.Init(ctx, dir, false, false, nil); err != nil || out.ExitCode != 0 {
+		msg := "init failed"
+		if out != nil {
+			msg += ": " + firstErrorLine(out.Combined())
+		}
+		return MockPlanResult{Skipped: msg}
+	}
+	out, err := r.Run(ctx, dir, []string{"test", "-no-color", "-filter=" + mockTestFile}, RunOptions{})
+	if err != nil && out == nil {
+		return MockPlanResult{Skipped: err.Error()}
+	}
+	text := out.Combined()
+	res := MockPlanResult{Ran: true}
+	if out.ExitCode == 0 && strings.Contains(text, "1 passed, 0 failed") {
+		res.Passed = true
+		return res
+	}
+	res.Errors = errorBlocks(text)
+	// A placeholder that a variable's validation rejects says nothing
+	// about the configuration.
+	for _, e := range res.Errors {
+		if strings.Contains(e, "Invalid value for variable") {
+			return MockPlanResult{Skipped: "a required variable needs a real value: " + oneLineOf(e, 160)}
+		}
+	}
+	if len(res.Errors) == 0 {
+		res.Errors = []string{oneLineOf(lastLinesOf(text, 4), 300)}
+	}
+	return res
+}
+
+// mockTest renders the generated test file.
+func mockTest(m *Module) (string, error) {
+	var b strings.Builder
+	b.WriteString("# Written by Terrafy for an offline plan with mocked providers.\n")
+	providers := map[string]bool{}
+	for _, src := range moduleProviders(m) {
+		local := src[strings.LastIndex(src, "/")+1:]
+		for name, req := range m.RequiredProviders {
+			if FullAddress(req.Source) == src {
+				local = name
+			}
+		}
+		providers[local] = true
+	}
+	var names []string
+	for p := range providers {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	for _, p := range names {
+		fmt.Fprintf(&b, "mock_provider %q {}\n", p)
+	}
+	for _, cfg := range m.ProviderConfigs {
+		if i := strings.IndexByte(cfg, '.'); i > 0 && providers[cfg[:i]] {
+			fmt.Fprintf(&b, "mock_provider %q {\n  alias = %q\n}\n", cfg[:i], cfg[i+1:])
+		}
+	}
+	b.WriteString("\nrun \"terrafy_mock_plan\" {\n  command = plan\n")
+	var required []Variable
+	for _, v := range m.Variables {
+		if !v.HasDefault {
+			required = append(required, v)
+		}
+	}
+	if len(required) > 0 {
+		b.WriteString("  variables {\n")
+		for _, v := range required {
+			fmt.Fprintf(&b, "    %s = %s\n", v.Name, placeholder(v.Name, v.Type))
+		}
+		b.WriteString("  }\n")
+	}
+	b.WriteString("}\n")
+	return b.String(), nil
+}
+
+// placeholder returns an HCL value that fits a variable's type and,
+// where the name says what it holds, looks like a real value.
+func placeholder(name, typ string) string {
+	t := cty.DynamicPseudoType
+	if typ != "" {
+		if expr, diags := hclsyntax.ParseExpression([]byte(typ), "type.hcl", hcl.Pos{Line: 1, Column: 1}); !diags.HasErrors() {
+			if ty, diags := typeexpr.TypeConstraint(expr); !diags.HasErrors() {
+				t = ty
+			}
+		}
+	}
+	return valueFor(strings.ToLower(name), t)
+}
+
+func valueFor(name string, t cty.Type) string {
+	switch {
+	case t == cty.Number:
+		return "1"
+	case t == cty.Bool:
+		return "false"
+	case t.IsListType() || t.IsSetType() || t.IsTupleType():
+		elem := cty.String
+		if t.IsListType() || t.IsSetType() {
+			elem = t.ElementType()
+		}
+		return "[" + valueFor(singular(name), elem) + "]"
+	case t.IsMapType():
+		return "{ mock = " + valueFor(name, t.ElementType()) + " }"
+	case t.IsObjectType():
+		attrs := t.AttributeTypes()
+		var keys []string
+		for k := range attrs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var parts []string
+		for _, k := range keys {
+			parts = append(parts, k+" = "+valueFor(strings.ToLower(k), attrs[k]))
+		}
+		return "{ " + strings.Join(parts, ", ") + " }"
+	}
+	return fmt.Sprintf("%q", stringFor(name))
+}
+
+var nameHints = []struct {
+	re    *regexp.Regexp
+	value string
+}{
+	{regexp.MustCompile(`cidr`), "10.0.0.0/16"},
+	{regexp.MustCompile(`ssh.*key|public_key`), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMockMockMockMockMockMockMockMock terrafy"},
+	{regexp.MustCompile(`email`), "mock@example.com"},
+	{regexp.MustCompile(`arn`), "arn:aws:iam::123456789012:role/mock"},
+	{regexp.MustCompile(`vpc_id`), "vpc-0123456789abcdef0"},
+	{regexp.MustCompile(`subnet`), "subnet-0123456789abcdef0"},
+	{regexp.MustCompile(`security_group|sg_id`), "sg-0123456789abcdef0"},
+	{regexp.MustCompile(`ami`), "ami-0123456789abcdef0"},
+	{regexp.MustCompile(`account_id`), "123456789012"},
+	{regexp.MustCompile(`project`), "mock-project-123456"},
+	{regexp.MustCompile(`subscription`), "00000000-0000-0000-0000-000000000000"},
+	{regexp.MustCompile(`tenant`), "00000000-0000-0000-0000-000000000000"},
+	{regexp.MustCompile(`location`), "westeurope"},
+	{regexp.MustCompile(`zone`), "europe-west3-a"},
+	{regexp.MustCompile(`region`), "eu-central-1"},
+	{regexp.MustCompile(`domain|hostname|fqdn`), "mock.example.com"},
+	{regexp.MustCompile(`url|endpoint`), "https://mock.example.com"},
+	{regexp.MustCompile(`image`), "registry.example.com/mock:1.0"},
+	{regexp.MustCompile(`env`), "dev"},
+}
+
+func stringFor(name string) string {
+	for _, h := range nameHints {
+		if h.re.MatchString(name) {
+			return h.value
+		}
+	}
+	return "mock"
+}
+
+func singular(name string) string {
+	switch {
+	case strings.HasSuffix(name, "ies"):
+		return strings.TrimSuffix(name, "ies") + "y"
+	case strings.HasSuffix(name, "s"):
+		return strings.TrimSuffix(name, "s")
+	}
+	return name
+}
+
+// copyConfig copies the Terraform files of a project (no state, caches or
+// VCS data) so local module calls keep working.
+func copyConfig(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, path)
+		if d.IsDir() {
+			switch d.Name() {
+			case ".terraform", ".git", ".terrafy", "node_modules", ".terragrunt-cache":
+				if path != src {
+					return filepath.SkipDir
+				}
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		name := d.Name()
+		keep := strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") || strings.HasSuffix(name, ".tfvars") ||
+			name == ".terraform.lock.hcl" || strings.HasSuffix(name, ".tpl") || strings.HasSuffix(name, ".json") ||
+			strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".py")
+		if !keep || strings.Contains(name, ".tfstate") {
+			return nil
+		}
+		if info, err := d.Info(); err != nil || info.Size() > 5<<20 {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+	})
+}
+
+var errorStartRE = regexp.MustCompile(`(?m)^│?\s*Error: `)
+
+// errorBlocks extracts "Error: ..." summaries with their first detail line.
+func errorBlocks(text string) []string {
+	var out []string
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if !errorStartRE.MatchString(l) {
+			continue
+		}
+		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(l, "│")), "Error: "))
+		for j := i + 1; j < len(lines) && j < i+8; j++ {
+			d := strings.TrimSpace(strings.TrimPrefix(lines[j], "│"))
+			if d == "" || strings.HasPrefix(d, "on ") || strings.HasPrefix(d, "with ") || strings.HasPrefix(d, "─") {
+				continue
+			}
+			if strings.HasPrefix(d, "Error:") {
+				break
+			}
+			msg += ": " + d
+			break
+		}
+		for j := i + 1; j < len(lines) && j < i+4; j++ {
+			d := strings.TrimSpace(strings.TrimPrefix(lines[j], "│"))
+			if strings.HasPrefix(d, "on ") {
+				msg = strings.TrimSuffix(strings.TrimPrefix(d, "on "), ":") + ": " + msg
+				break
+			}
+		}
+		out = append(out, oneLineOf(msg, 300))
+	}
+	return out
+}
+
+func firstErrorLine(text string) string {
+	if es := errorBlocks(text); len(es) > 0 {
+		return es[0]
+	}
+	return oneLineOf(lastLinesOf(text, 3), 200)
+}
+
+func oneLineOf(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		s = s[:n] + "…"
+	}
+	return s
+}
+
+func lastLinesOf(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}

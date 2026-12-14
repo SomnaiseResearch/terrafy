@@ -1,0 +1,80 @@
+package terraform
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPlaceholders(t *testing.T) {
+	cases := map[[2]string]string{
+		{"vpc_cidr", "string"}:                             `"10.0.0.0/16"`,
+		{"subnet_ids", "list(string)"}:                     `["subnet-0123456789abcdef0"]`,
+		{"replicas", "number"}:                             "1",
+		{"enabled", "bool"}:                                "false",
+		{"tags", "map(string)"}:                            `{ mock = "mock" }`,
+		{"db", "object({ name = string, port = number })"}: `{ name = "mock", port = 1 }`,
+		{"anything", ""}:                                   `"mock"`,
+	}
+	for in, want := range cases {
+		if got := placeholder(in[0], in[1]); got != want {
+			t.Errorf("%v: got %s, want %s", in, got, want)
+		}
+	}
+}
+
+// TestMockPlanFindsPlanTimeErrors runs terraform test with a mocked
+// provider; set TERRAFY_MOCKPLAN_IT=1 (needs terraform and the random
+// provider in the plugin cache or network).
+func TestMockPlanFindsPlanTimeErrors(t *testing.T) {
+	if os.Getenv("TERRAFY_MOCKPLAN_IT") == "" {
+		t.Skip("TERRAFY_MOCKPLAN_IT not set")
+	}
+	bin, err := Detect(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Bin: bin, PluginCacheDir: os.Getenv("TF_PLUGIN_CACHE_DIR")}
+	run := func(src string) MockPlanResult {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m, err := ScanModule(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return MockPlan(context.Background(), r, dir, dir, m)
+	}
+	good := run(`
+terraform {
+  required_providers {
+    random = { source = "hashicorp/random", version = "~> 3.0" }
+  }
+}
+variable "names" { type = list(string) }
+resource "random_pet" "p" {
+  for_each = toset(var.names)
+  prefix   = each.key
+}
+`)
+	if !good.Ran || !good.Passed {
+		t.Fatalf("good config: %+v", good)
+	}
+	bad := run(`
+terraform {
+  required_providers {
+    random = { source = "hashicorp/random", version = "~> 3.0" }
+  }
+}
+locals { names = ["a"] }
+resource "random_pet" "p" {
+  prefix = local.names[3]
+}
+`)
+	if !bad.Ran || bad.Passed || len(bad.Errors) == 0 || !strings.Contains(strings.Join(bad.Errors, " "), "index") {
+		t.Fatalf("bad config: %+v", bad)
+	}
+}

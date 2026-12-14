@@ -251,6 +251,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	}
 
 	// 2. terraform validate.
+	validated := false
 	if !cfg.Validate || g.E.Runner.Bin == nil {
 		stage("validate", "skip", "")
 	}
@@ -281,6 +282,32 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		default:
 			stage("validate", "pass", "")
 			passed = append(passed, "validate")
+			validated = true
+		}
+	}
+
+	// 2b. Offline plan with mocked providers: catches what validate cannot
+	// (for_each over unknown values, index errors, preconditions) without
+	// credentials. Runs only when validate passed.
+	if cfg.MockPlan != "off" && g.E.Runner.Bin != nil && m != nil && validated && ctx.Err() == nil {
+		stage("plan", "running", "mocked providers")
+		mp := terraform.MockPlan(ctx, g.E.Runner, g.E.Root, dir, m)
+		switch {
+		case !mp.Ran:
+			stage("plan", "skip", mp.Skipped)
+		case mp.Passed:
+			stage("plan", "pass", "")
+			passed = append(passed, "plan (mocked providers)")
+		default:
+			stage("plan", "fail", fmt.Sprintf("%d error(s)", len(mp.Errors)))
+			block := cfg.MockPlan == "block"
+			for _, e := range mp.Errors {
+				text := "plan (mocked providers): " + e
+				if !block {
+					text += " (an offline plan with mock values: check whether this is a real problem before changing code)"
+				}
+				found = append(found, gateFinding{block, text})
+			}
 		}
 	}
 
