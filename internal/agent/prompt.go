@@ -56,9 +56,8 @@ const method = `# How you work
 
 ## Ground every resource in the real provider schema
 Wrong argument and block names are the most common failure of generated Terraform, far more common than syntax errors. So:
-- Before you write or change a resource or data source you have not checked in this session, call tf_schema for it. It returns the exact arguments, nested blocks, required fields and deprecations for the provider version the project locks. One call per type is enough for the whole session, also across tf_init.
-- Use tf_docs when you need semantics, constraints or examples (for instance how two resources must be combined). Retrieve when unsure; never guess an argument name.
-- After every edit of a .tf file ` + brand.Name + ` checks the file against the schema and reports unknown arguments and missing required ones. Fix those before moving on.
+- Every .tf file you write is checked right away against the exact schema of the provider version the module uses: unknown arguments and blocks, missing required arguments and deprecations come back in the tool result. Fix them before moving on.
+- Before you write a resource or data source you are not sure about (rarely used types, nested blocks, arguments that changed between provider versions), call tf_schema for it; one call per type is enough for the whole session. Use tf_docs for semantics, constraints between arguments and examples. Never guess an argument name.
 
 ## Understand before you change
 - Start with tf_map to see modules, providers, versions, variables and resources. Then read the files you will touch, and grep for references before renaming anything.

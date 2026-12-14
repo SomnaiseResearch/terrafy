@@ -34,6 +34,9 @@ type Engine struct {
 	ws    *terraform.Workspace
 	dirty bool
 	plans map[string]*terraform.PlanResult
+	// schemaFailures remembers provider sets whose schemas could not be
+	// loaded, so writes do not wait on them again and again.
+	schemaFailures map[string]time.Time
 }
 
 // RememberPlan stores the latest plan of a module for tf_apply.
@@ -167,11 +170,37 @@ func (e *Engine) SchemasFor(ctx context.Context, m *terraform.Module) map[string
 		return loaded
 	}
 	if m.Initialized {
-		if l, err := e.Schemas.Load(ctx, m, false, nil); err == nil {
+		if l, err := e.Schemas.Load(ctx, m, false, nil); err == nil && len(l) > 0 {
 			return l
 		}
 	}
-	return loaded
+	// Just-in-time grounding: load the schemas in a scratch directory once
+	// per provider version, so every write is checked without the model
+	// asking for schemas first. Failures (offline, private registries) are
+	// remembered for a while instead of slowing down every write.
+	key := strings.Join(m.ProviderSources(), ",")
+	if key == "" {
+		return loaded
+	}
+	e.mu.Lock()
+	failedAt, failed := e.schemaFailures[key]
+	e.mu.Unlock()
+	if failed && time.Since(failedAt) < 10*time.Minute {
+		return loaded
+	}
+	lctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	l, err := e.Schemas.Load(lctx, m, true, nil)
+	if err != nil || len(l) == 0 {
+		e.mu.Lock()
+		if e.schemaFailures == nil {
+			e.schemaFailures = map[string]time.Time{}
+		}
+		e.schemaFailures[key] = time.Now()
+		e.mu.Unlock()
+		return loaded
+	}
+	return l
 }
 
 func isTerraformFile(path string) bool {

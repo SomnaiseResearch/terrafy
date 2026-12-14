@@ -175,6 +175,9 @@ func moduleProviders(m *Module) []string {
 	return out
 }
 
+// ProviderSources lists the full provider addresses a module needs.
+func (m *Module) ProviderSources() []string { return moduleProviders(m) }
+
 // Load returns the schemas of a module's providers. It reads the cache,
 // then the module's own initialized providers, and, when download is true,
 // initializes a scratch directory that mirrors the module's
