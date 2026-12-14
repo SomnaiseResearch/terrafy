@@ -1,0 +1,125 @@
+id: implicit-aws-github-oidc
+cloud: aws
+kind: implicit
+prompt: |
+  In this empty directory, write Terraform for AWS so that GitHub Actions workflows of the repository
+  acme/infra can deploy with Terraform into this account without long-lived keys: the GitHub OIDC identity
+  provider and an IAM role the workflows assume, with the permissions Terraform needs to manage S3 buckets and
+  DynamoDB tables. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no GitHub OIDC provider" if not oidc_provider
+
+  oidc_provider if {
+  	some p in lib.resources("aws_iam_openid_connect_provider")
+  	contains(lib.val(p, "url", ""), "token.actions.githubusercontent.com")
+  }
+
+  oidc_provider if {
+  	some d in lib.datas("aws_iam_openid_connect_provider")
+  	contains(lib.val(d, "url", ""), "token.actions.githubusercontent.com")
+  }
+
+  deny contains "no IAM role" if count(lib.resources("aws_iam_role")) == 0
+
+  # The trust policy must limit the role to the repository.
+  deny contains "the trust policy does not restrict the subject to repo:acme/infra" if not repo_scoped
+
+  repo_scoped if {
+  	some r in lib.resources("aws_iam_role")
+  	contains(lib.val(r, "assume_role_policy", ""), "repo:acme/infra")
+  }
+
+  repo_scoped if {
+  	some d in lib.datas("aws_iam_policy_document")
+  	some st in object.get(d.values, "statement", [])
+  	some c in object.get(st, "condition", [])
+  	endswith(object.get(c, "variable", ""), ":sub")
+  	some v in object.get(c, "values", [])
+  	startswith(v, "repo:acme/infra")
+  }
+
+  deny contains "the role has no permissions for S3 and DynamoDB" if not perms
+
+  perms if {
+  	some d in lib.datas("aws_iam_policy_document")
+  	some st in object.get(d.values, "statement", [])
+  	some a in object.get(st, "actions", [])
+  	startswith(a, "s3:")
+  }
+
+  perms if {
+  	some t in ["aws_iam_policy", "aws_iam_role_policy"]
+  	some p in lib.resources(t)
+  	contains(lib.val(p, "policy", ""), "s3:")
+  }
+
+  perms if {
+  	some a in lib.resources("aws_iam_role_policy_attachment")
+  	contains(lib.val(a, "policy_arn", ""), "S3")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_iam_openid_connect_provider" "github" {
+      url            = "https://token.actions.githubusercontent.com"
+      client_id_list = ["sts.amazonaws.com"]
+    }
+
+    data "aws_iam_policy_document" "trust" {
+      statement {
+        actions = ["sts:AssumeRoleWithWebIdentity"]
+        principals {
+          type        = "Federated"
+          identifiers = [aws_iam_openid_connect_provider.github.arn]
+        }
+        condition {
+          test     = "StringEquals"
+          variable = "token.actions.githubusercontent.com:aud"
+          values   = ["sts.amazonaws.com"]
+        }
+        condition {
+          test     = "StringLike"
+          variable = "token.actions.githubusercontent.com:sub"
+          values   = ["repo:acme/infra:*"]
+        }
+      }
+    }
+
+    resource "aws_iam_role" "deploy" {
+      name               = "github-acme-infra-deploy"
+      assume_role_policy = data.aws_iam_policy_document.trust.json
+    }
+
+    data "aws_iam_policy_document" "deploy" {
+      statement {
+        actions   = ["s3:*"]
+        resources = ["arn:aws:s3:::acme-*", "arn:aws:s3:::acme-*/*"]
+      }
+      statement {
+        actions   = ["dynamodb:*"]
+        resources = ["arn:aws:dynamodb:*:*:table/acme-*"]
+      }
+    }
+
+    resource "aws_iam_role_policy" "deploy" {
+      role   = aws_iam_role.deploy.id
+      policy = data.aws_iam_policy_document.deploy.json
+    }

@@ -49,6 +49,14 @@ type Input struct {
 	Moved []Move `json:"moved"`
 	// Modules lists module calls with their source (configuration only).
 	Modules []ModuleCall `json:"modules"`
+	// Imports lists import blocks (configuration only).
+	Imports []Import `json:"imports"`
+}
+
+// Import is one import block; ID is empty when it is not a literal.
+type Import struct {
+	To string `json:"to"`
+	ID string `json:"id"`
 }
 
 // Move is one moved block.
@@ -125,6 +133,15 @@ func FromConfig(dir string) (*Input, error) {
 			switch {
 			case b.Type == "moved":
 				in.Moved = append(in.Moved, Move{From: traversalText(b.Body.Attributes["from"]), To: traversalText(b.Body.Attributes["to"])})
+				continue
+			case b.Type == "import":
+				imp := Import{To: traversalText(b.Body.Attributes["to"])}
+				if a, ok := b.Body.Attributes["id"]; ok {
+					if v, d := a.Expr.Value(ctx); !d.HasErrors() && v.Type() == cty.String && v.IsKnown() && !v.IsNull() {
+						imp.ID = v.AsString()
+					}
+				}
+				in.Imports = append(in.Imports, imp)
 				continue
 			case b.Type == "module" && len(b.Labels) == 1:
 				src := ""

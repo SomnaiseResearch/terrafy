@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,8 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/policy"
 	"github.com/SomnaiseResearch/terra/internal/terraform"
 )
+
+var testCountRE = regexp.MustCompile(`(\d+) passed, (\d+) failed`)
 
 //go:embed evallib.rego
 var evalLib string
@@ -46,6 +50,9 @@ type Task struct {
 	// Solution is a reference implementation; tests check that the intent
 	// passes on it and fails on an empty workspace.
 	Solution map[string]string `yaml:"solution" json:"-"`
+	// MinTests > 0 runs terraform test after validate and requires at least
+	// this many passing run blocks and no failures.
+	MinTests int `yaml:"min_tests" json:"min_tests,omitempty"`
 }
 
 // LoadTasks reads every *.yaml task in dir.
@@ -105,6 +112,7 @@ type Checks struct {
 	HighFindings   []string `json:"high_findings,omitempty"`
 	Suppressions   int      `json:"suppressions"`
 	MissingFiles   []string `json:"missing_files,omitempty"`
+	TestsPassed    int      `json:"tests_passed,omitempty"`
 	// Pass: syntax, validate, intent and security all hold.
 	Pass bool `json:"pass"`
 }
@@ -161,6 +169,30 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 		c.ValidateErrors = append(c.ValidateErrors, "terraform not available")
 	}
 
+	// terraform test, when the task asks for tests.
+	testsOK := true
+	if t.MinTests > 0 {
+		testsOK = false
+		if c.Validate && runner != nil {
+			out, err := runner.Run(ctx, dir, []string{"test", "-no-color"}, terraform.RunOptions{})
+			text := ""
+			if out != nil {
+				text = out.Combined()
+			}
+			if m := testCountRE.FindStringSubmatch(text); m != nil {
+				passed, _ := strconv.Atoi(m[1])
+				failed, _ := strconv.Atoi(m[2])
+				c.TestsPassed = passed
+				testsOK = err == nil && out.ExitCode == 0 && failed == 0 && passed >= t.MinTests
+			}
+			if !testsOK {
+				c.IntentFailures = append(c.IntentFailures, fmt.Sprintf("terraform test: %d passed, need %d without failures: %s", c.TestsPassed, t.MinTests, lastLines(text, 3)))
+			}
+		} else {
+			c.IntentFailures = append(c.IntentFailures, "terraform test not run (validate failed)")
+		}
+	}
+
 	// Intent and security over the static resource model.
 	in, err := policy.FromConfig(dir)
 	if err == nil && c.Syntax {
@@ -168,7 +200,7 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 		if err != nil {
 			c.IntentFailures = []string{"intent check error: " + err.Error()}
 		} else {
-			c.IntentFailures = deny
+			c.IntentFailures = append(c.IntentFailures, deny...)
 			c.Intent = len(deny) == 0
 		}
 		if eng, err := policy.Default(ctx); err == nil {
@@ -199,6 +231,9 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
 			c.MissingFiles = append(c.MissingFiles, name)
 		}
+	}
+	if !testsOK {
+		c.Intent = false
 	}
 	if len(c.MissingFiles) > 0 {
 		c.Intent = false

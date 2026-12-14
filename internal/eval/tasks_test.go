@@ -51,7 +51,7 @@ func TestTaskIntentsHaveTeeth(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(deny) == 0 {
+			if len(deny) == 0 && task.MinTests == 0 {
 				t.Errorf("intent passes on the starting state")
 			}
 			sol := t.TempDir()
@@ -62,7 +62,14 @@ func TestTaskIntentsHaveTeeth(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := Check(context.Background(), task, sol, runner)
-			if !c.Syntax || !c.Intent {
+			intentOK := c.Intent
+			if task.MinTests > 0 && runner == nil {
+				// Tests run only with terraform; check the static intent alone.
+				in, _ := policy.FromConfig(sol)
+				deny, _ := policy.EvalDeny(context.Background(), in, evalLib, task.Intent)
+				intentOK = len(deny) == 0
+			}
+			if !c.Syntax || !intentOK {
 				t.Errorf("solution fails: syntax %v %v, intent %v", c.Syntax, c.SyntaxErrors, c.IntentFailures)
 			}
 			if !c.Secure {

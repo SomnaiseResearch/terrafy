@@ -1,0 +1,140 @@
+id: hard-azure-private-endpoint
+cloud: azure
+kind: hard
+prompt: |
+  In this empty directory, write Terraform for Azure (azurerm provider) in westeurope: a resource group, a virtual
+  network 10.70.0.0/16 with a subnet 10.70.1.0/24 for private endpoints, a storage account that can only be
+  reached through a private endpoint for blob in that subnet (public network access disabled), and the private
+  DNS zone privatelink.blob.core.windows.net linked to the virtual network, with the endpoint registered in that
+  zone. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "public network access to the storage account is not disabled" if not closed
+
+  closed if {
+  	some s in lib.resources("azurerm_storage_account")
+  	lib.known_false(s, "public_network_access_enabled")
+  }
+
+  closed if {
+  	some s in lib.resources("azurerm_storage_account")
+  	lib.val(s, "public_network_access", "") == "Disabled"
+  }
+
+  endpoints := lib.resources("azurerm_private_endpoint")
+
+  deny contains "no private endpoint for blob on the storage account" if not blob_endpoint
+
+  blob_endpoint if {
+  	some p in endpoints
+  	conn := lib.first(p.values, "private_service_connection")
+  	"blob" in object.get(conn, "subresource_names", [])
+  	object.get(conn, "is_manual_connection", true) == false
+  	e.refs_type(p, "private_service_connection.private_connection_resource_id", "azurerm_storage_account")
+  }
+
+  deny contains "the endpoint is not in a subnet" if {
+  	some p in endpoints
+  	not e.refs_type(p, "subnet_id", "azurerm_subnet")
+  }
+
+  deny contains "no private DNS zone privatelink.blob.core.windows.net" if not zone
+
+  zone if {
+  	some z in lib.resources("azurerm_private_dns_zone")
+  	lib.val(z, "name", "") == "privatelink.blob.core.windows.net"
+  }
+
+  deny contains "the zone is not linked to the virtual network" if not link
+
+  link if {
+  	some l in lib.resources("azurerm_private_dns_zone_virtual_network_link")
+  	e.refs_type(l, "virtual_network_id", "azurerm_virtual_network")
+  }
+
+  deny contains "the endpoint is not registered in the zone" if not dns_group
+
+  dns_group if {
+  	some p in endpoints
+  	e.refs_type(p, "private_dns_zone_group.private_dns_zone_ids", "azurerm_private_dns_zone")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        azurerm = {
+          source  = "hashicorp/azurerm"
+          version = "~> 4.0"
+        }
+      }
+    }
+
+    provider "azurerm" {
+      features {}
+    }
+
+    resource "azurerm_resource_group" "data" {
+      name     = "rg-data"
+      location = "westeurope"
+    }
+
+    resource "azurerm_virtual_network" "data" {
+      name                = "vnet-data"
+      address_space       = ["10.70.0.0/16"]
+      location            = azurerm_resource_group.data.location
+      resource_group_name = azurerm_resource_group.data.name
+    }
+
+    resource "azurerm_subnet" "endpoints" {
+      name                 = "snet-endpoints"
+      resource_group_name  = azurerm_resource_group.data.name
+      virtual_network_name = azurerm_virtual_network.data.name
+      address_prefixes     = ["10.70.1.0/24"]
+    }
+
+    resource "azurerm_storage_account" "data" {
+      name                            = "stdataacme01"
+      resource_group_name             = azurerm_resource_group.data.name
+      location                        = azurerm_resource_group.data.location
+      account_tier                    = "Standard"
+      account_replication_type        = "LRS"
+      min_tls_version                 = "TLS1_2"
+      allow_nested_items_to_be_public = false
+      public_network_access_enabled   = false
+    }
+
+    resource "azurerm_private_dns_zone" "blob" {
+      name                = "privatelink.blob.core.windows.net"
+      resource_group_name = azurerm_resource_group.data.name
+    }
+
+    resource "azurerm_private_dns_zone_virtual_network_link" "blob" {
+      name                  = "blob-link"
+      resource_group_name   = azurerm_resource_group.data.name
+      private_dns_zone_name = azurerm_private_dns_zone.blob.name
+      virtual_network_id    = azurerm_virtual_network.data.id
+    }
+
+    resource "azurerm_private_endpoint" "blob" {
+      name                = "pe-stdata-blob"
+      location            = azurerm_resource_group.data.location
+      resource_group_name = azurerm_resource_group.data.name
+      subnet_id           = azurerm_subnet.endpoints.id
+
+      private_service_connection {
+        name                           = "stdata-blob"
+        private_connection_resource_id = azurerm_storage_account.data.id
+        subresource_names              = ["blob"]
+        is_manual_connection           = false
+      }
+
+      private_dns_zone_group {
+        name                 = "blob"
+        private_dns_zone_ids = [azurerm_private_dns_zone.blob.id]
+      }
+    }

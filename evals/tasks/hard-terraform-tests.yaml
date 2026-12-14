@@ -1,0 +1,128 @@
+id: hard-terraform-tests
+cloud: none
+kind: hard
+min_tests: 3
+prompt: |
+  This directory is a small naming module. Add terraform tests for it (plan runs only, no cloud access): at least
+  three run blocks that check bucket_name and tags for different inputs, and one that checks that an
+  environment other than dev, staging or prod is rejected. Add the input validation that last test needs.
+  Make sure terraform test passes.
+files:
+  main.tf: |
+    variable "app" {
+      type        = string
+      description = "Application name"
+    }
+
+    variable "environment" {
+      type        = string
+      description = "Deployment environment"
+    }
+
+    variable "region" {
+      type        = string
+      description = "AWS region"
+      default     = "eu-central-1"
+    }
+
+    locals {
+      short_region = replace(var.region, "-", "")
+      prefix       = "${var.app}-${var.environment}"
+    }
+
+    output "bucket_name" {
+      description = "Name for the data bucket"
+      value       = "${local.prefix}-${local.short_region}-data"
+    }
+
+    output "tags" {
+      description = "Common tags"
+      value = {
+        App         = var.app
+        Environment = var.environment
+      }
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  # Checked by running terraform test (min_tests).
+  deny contains "unreachable" if false
+solution:
+  main.tf: |
+    variable "app" {
+      type        = string
+      description = "Application name"
+    }
+
+    variable "environment" {
+      type        = string
+      description = "Deployment environment"
+      validation {
+        condition     = contains(["dev", "staging", "prod"], var.environment)
+        error_message = "environment must be dev, staging or prod."
+      }
+    }
+
+    variable "region" {
+      type        = string
+      description = "AWS region"
+      default     = "eu-central-1"
+    }
+
+    locals {
+      short_region = replace(var.region, "-", "")
+      prefix       = "${var.app}-${var.environment}"
+    }
+
+    output "bucket_name" {
+      description = "Name for the data bucket"
+      value       = "${local.prefix}-${local.short_region}-data"
+    }
+
+    output "tags" {
+      description = "Common tags"
+      value = {
+        App         = var.app
+        Environment = var.environment
+      }
+    }
+  tests/naming.tftest.hcl: |
+    run "dev_default_region" {
+      command = plan
+      variables {
+        app         = "shop"
+        environment = "dev"
+      }
+      assert {
+        condition     = output.bucket_name == "shop-dev-eucentral1-data"
+        error_message = "unexpected bucket name"
+      }
+    }
+
+    run "prod_other_region" {
+      command = plan
+      variables {
+        app         = "shop"
+        environment = "prod"
+        region      = "us-east-1"
+      }
+      assert {
+        condition     = output.bucket_name == "shop-prod-useast1-data"
+        error_message = "unexpected bucket name"
+      }
+      assert {
+        condition     = output.tags.Environment == "prod"
+        error_message = "unexpected tags"
+      }
+    }
+
+    run "invalid_environment" {
+      command = plan
+      variables {
+        app         = "shop"
+        environment = "qa"
+      }
+      expect_failures = [var.environment]
+    }

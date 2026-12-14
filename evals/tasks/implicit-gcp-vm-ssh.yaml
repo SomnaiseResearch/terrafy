@@ -1,0 +1,116 @@
+id: implicit-gcp-vm-ssh
+cloud: gcp
+kind: implicit
+prompt: |
+  In this empty directory, write Terraform for Google Cloud (project from a variable project_id, zone
+  europe-west3-a): a Compute Engine VM (e2-small, Debian 12) in the default network and a firewall rule so our
+  team can SSH into it. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  vms := lib.resources("google_compute_instance")
+
+  deny contains "no VM" if count(vms) == 0
+
+  deny contains "the machine type is not e2-small" if {
+  	some v in vms
+  	not lib.unknown(v, "machine_type")
+  	lib.val(v, "machine_type", "") != "e2-small"
+  }
+
+  deny contains "the boot image is not Debian 12" if {
+  	some v in vms
+  	not debian12(v)
+  }
+
+  debian12(v) if {
+  	bd := lib.first(v.values, "boot_disk")
+  	contains(object.get(lib.first(bd, "initialize_params"), "image", ""), "debian-12")
+  }
+
+  debian12(v) if lib.unknown(v, "boot_disk.initialize_params.image")
+
+  deny contains "no firewall rule for SSH" if not ssh_rule
+
+  ssh_rule if {
+  	some f in lib.resources("google_compute_firewall")
+  	some a in object.get(f.values, "allow", [])
+  	"22" in object.get(a, "ports", [])
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 7.0"
+        }
+      }
+    }
+
+    variable "project_id" {
+      type        = string
+      description = "Google Cloud project"
+    }
+
+    variable "ssh_source_ranges" {
+      type        = list(string)
+      description = "CIDRs of the team that may use SSH"
+      default     = ["35.235.240.0/20"]
+    }
+
+    provider "google" {
+      project = var.project_id
+      zone    = "europe-west3-a"
+    }
+
+    resource "google_service_account" "vm" {
+      account_id   = "vm-ssh-host"
+      display_name = "SSH host"
+    }
+
+    resource "google_compute_instance" "vm" {
+      name         = "ssh-host"
+      machine_type = "e2-small"
+      zone         = "europe-west3-a"
+      tags         = ["ssh"]
+
+      boot_disk {
+        initialize_params {
+          image = "debian-cloud/debian-12"
+        }
+      }
+
+      network_interface {
+        network = "default"
+      }
+
+      service_account {
+        email  = google_service_account.vm.email
+        scopes = ["cloud-platform"]
+      }
+
+      shielded_instance_config {
+        enable_secure_boot = true
+      }
+
+      metadata = {
+        enable-oslogin = "TRUE"
+      }
+    }
+
+    resource "google_compute_firewall" "ssh" {
+      name          = "allow-ssh-team"
+      network       = "default"
+      direction     = "INGRESS"
+      source_ranges = var.ssh_source_ranges
+      target_tags   = ["ssh"]
+
+      allow {
+        protocol = "tcp"
+        ports    = ["22"]
+      }
+    }

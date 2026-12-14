@@ -1,0 +1,136 @@
+id: implicit-aws-ec2-web
+cloud: aws
+kind: implicit
+prompt: |
+  In this empty directory, write Terraform for AWS (region eu-central-1): an Amazon Linux 2023 EC2 instance
+  (t3.micro) in the default VPC that installs and starts nginx on boot, and a security group so that people can
+  open the website and I can SSH into the instance. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.evallib as e
+  import data.terrafy.lib
+  import rego.v1
+
+  instances := lib.resources("aws_instance")
+
+  deny contains "no EC2 instance" if count(instances) == 0
+
+  deny contains "the instance type is not t3.micro" if {
+  	some i in instances
+  	not lib.unknown(i, "instance_type")
+  	lib.val(i, "instance_type", "") != "t3.micro"
+  }
+
+  deny contains "user data does not install nginx" if {
+  	some i in instances
+  	not nginx(i)
+  }
+
+  nginx(i) if contains(lib.val(i, "user_data", ""), "nginx")
+
+  nginx(i) if contains(lib.val(i, "user_data_base64", ""), "nginx")
+
+  nginx(i) if lib.unknown(i, "user_data")
+
+  nginx(i) if lib.unknown(i, "user_data_base64")
+
+  deny contains "the website (port 80 or 443) is not reachable" if not web_rule
+
+  web_rule if e_ingress(80)
+
+  web_rule if e_ingress(443)
+
+  deny contains "there is no SSH ingress" if not e_ingress(22)
+
+  e_ingress(port) if {
+  	some sg in lib.resources("aws_security_group")
+  	some i in object.get(sg.values, "ingress", [])
+  	object.get(i, "from_port", -1) <= port
+  	object.get(i, "to_port", -1) >= port
+  }
+
+  e_ingress(port) if {
+  	some t in ["aws_vpc_security_group_ingress_rule", "aws_security_group_rule"]
+  	some r in lib.resources(t)
+  	lib.val(r, "from_port", -1) <= port
+  	lib.val(r, "to_port", -1) >= port
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "ssh_cidr" {
+      type        = string
+      description = "CIDR allowed to reach SSH, for example your office IP /32"
+    }
+
+    data "aws_vpc" "default" {
+      default = true
+    }
+
+    data "aws_ami" "al2023" {
+      most_recent = true
+      owners      = ["amazon"]
+      filter {
+        name   = "name"
+        values = ["al2023-ami-2023.*-x86_64"]
+      }
+    }
+
+    resource "aws_security_group" "web" {
+      name   = "web"
+      vpc_id = data.aws_vpc.default.id
+    }
+
+    resource "aws_vpc_security_group_ingress_rule" "http" {
+      security_group_id = aws_security_group.web.id
+      cidr_ipv4         = "0.0.0.0/0"
+      from_port         = 80
+      to_port           = 80
+      ip_protocol       = "tcp"
+    }
+
+    resource "aws_vpc_security_group_ingress_rule" "ssh" {
+      security_group_id = aws_security_group.web.id
+      cidr_ipv4         = var.ssh_cidr
+      from_port         = 22
+      to_port           = 22
+      ip_protocol       = "tcp"
+    }
+
+    resource "aws_vpc_security_group_egress_rule" "all" {
+      security_group_id = aws_security_group.web.id
+      cidr_ipv4         = "0.0.0.0/0"
+      ip_protocol       = "-1"
+    }
+
+    resource "aws_instance" "web" {
+      ami                    = data.aws_ami.al2023.id
+      instance_type          = "t3.micro"
+      vpc_security_group_ids = [aws_security_group.web.id]
+      user_data              = <<-EOT
+        #!/bin/bash
+        dnf install -y nginx
+        systemctl enable --now nginx
+      EOT
+
+      metadata_options {
+        http_tokens = "required"
+      }
+
+      root_block_device {
+        encrypted = true
+      }
+    }
