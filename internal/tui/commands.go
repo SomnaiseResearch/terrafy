@@ -12,6 +12,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/brand"
+	customcmd "github.com/SomnaiseResearch/terra/internal/commands"
 	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/session"
@@ -46,13 +47,29 @@ var commands = []command{
 	{"exit", "", "quit"},
 }
 
-func suggest(input string) []command {
+// allCommands returns the built-in commands followed by custom ones that
+// do not shadow a built-in.
+func allCommands(custom []customcmd.Command) []command {
+	out := append([]command(nil), commands...)
+	builtin := map[string]bool{}
+	for _, c := range commands {
+		builtin[c.name] = true
+	}
+	for _, c := range custom {
+		if !builtin[c.Name] {
+			out = append(out, command{c.Name, c.ArgHint, c.Description + " (" + c.Source + ")"})
+		}
+	}
+	return out
+}
+
+func suggest(input string, custom []customcmd.Command) []command {
 	if !strings.HasPrefix(input, "/") || strings.Contains(input, " ") || strings.Contains(input, "\n") {
 		return nil
 	}
 	prefix := strings.TrimPrefix(input, "/")
 	var out []command
-	for _, c := range commands {
+	for _, c := range allCommands(custom) {
 		if strings.HasPrefix(c.name, prefix) {
 			out = append(out, c)
 		}
@@ -89,6 +106,12 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		b.WriteString(t.Title.Render("Commands") + "\n")
 		for _, c := range commands {
 			b.WriteString(fmt.Sprintf("  %s %s  %s\n", t.Fg(t.Primary).Render("/"+c.name), t.Faint.Render(c.args), c.desc))
+		}
+		if all := allCommands(m.app.Commands); len(all) > len(commands) {
+			b.WriteString("\n" + t.Title.Render("Custom commands") + "\n")
+			for _, c := range all[len(commands):] {
+				b.WriteString(fmt.Sprintf("  %s %s  %s\n", t.Fg(t.Primary).Render("/"+c.name), t.Faint.Render(c.args), c.desc))
+			}
 		}
 		b.WriteString("\n" + t.Title.Render("Keys") + "\n")
 		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
@@ -273,6 +296,12 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Sequence(echo, m.runTool(toolName, input))
+	}
+	if c, ok := customcmd.Find(m.app.Commands, name); ok {
+		if m.running {
+			return busy()
+		}
+		return m, tea.Sequence(echo, m.startRun(c.Expand(arg)))
 	}
 	return m, m.say(t.Fg(t.Error).Render("  Unknown command /" + name + ". Type /help."))
 }

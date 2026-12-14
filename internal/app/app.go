@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/commands"
 	"github.com/SomnaiseResearch/terra/internal/config"
 	"github.com/SomnaiseResearch/terra/internal/hooks"
 	"github.com/SomnaiseResearch/terra/internal/llm"
@@ -70,6 +71,8 @@ type App struct {
 	Hooks    *hooks.Runner
 	Facts    Facts
 	Started  time.Time
+	// Commands are the custom slash commands.
+	Commands []commands.Command
 
 	extensions []Extension
 	resumed    []llm.Message
@@ -117,6 +120,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		Trusted: o.Trust || config.IsTrusted(loaded.HomeDir, loaded.ProjectRoot),
 		Started: time.Now(),
 	}
+	a.Commands, _ = commands.Load(a.Home, a.Root, a.Trusted)
 	if o.Effort != "" {
 		cfg.Effort = o.Effort
 	}

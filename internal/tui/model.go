@@ -374,7 +374,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	m.suggestion = suggest(m.input.Value())
+	m.suggestion = suggest(m.input.Value(), m.app.Commands)
 	return m, cmd
 }
 

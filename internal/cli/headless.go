@@ -14,6 +14,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/app"
+	"github.com/SomnaiseResearch/terra/internal/commands"
 	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/ui"
 )
@@ -160,6 +161,14 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 		}
 	}()
 
+	if strings.HasPrefix(prompt, "/") {
+		fields := strings.Fields(strings.TrimPrefix(prompt, "/"))
+		if len(fields) > 0 {
+			if c, ok := commands.Find(a.Commands, fields[0]); ok {
+				prompt = c.Expand(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(prompt, "/"), fields[0])))
+			}
+		}
+	}
 	runErr := a.Agent.Run(runCtx, prompt)
 	total, cost, _ := a.Agent.Usage()
 	switch f.outputFormat {
