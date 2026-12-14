@@ -6,7 +6,6 @@ variable "environment" {
   description = "Environment used to name the service."
   type        = string
   default     = "dev"
-  nullable    = false
 
   validation {
     condition     = contains(["dev", "stage", "prod"], var.environment)

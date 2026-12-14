@@ -54,6 +54,9 @@ func parse(name string, raw []byte) ([]Issue, error) {
 		if summary["failed"] == nil || number(summary, "parsing_errors") != 0 {
 			return nil, invalid
 		}
+		if summary["resource_count"] != nil && number(summary, "resource_count") == 0 && number(summary, "failed") == 0 && number(summary, "passed") == 0 {
+			return nil, errNoRules
+		}
 		for _, v := range list(child(root, "results"), "failed_checks") {
 			i, _ := v.(object)
 			var start float64
@@ -78,6 +81,9 @@ func parse(name string, raw []byte) ([]Issue, error) {
 		data := child(root, "results")
 		if child(data, "scan_summary") == nil || len(list(data, "errors")) > 0 || len(list(data, "scan_errors")) > 0 {
 			return nil, invalid
+		}
+		if summary := child(data, "scan_summary"); summary["policies_validated"] != nil && number(summary, "policies_validated") == 0 && len(list(data, "violations")) == 0 {
+			return nil, errNoRules
 		}
 		for _, v := range list(data, "violations") {
 			i, _ := v.(object)

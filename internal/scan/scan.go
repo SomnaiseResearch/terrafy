@@ -24,6 +24,8 @@ var policy []byte
 
 var Names = []string{"tflint", "trivy", "checkov", "tfsec", "terrascan", "kics", "gitleaks", "conftest"}
 
+var errNoRules = errors.New("no applicable rules reported")
+
 type Issue struct {
 	Rule     string `json:"rule"`
 	Severity string `json:"severity"`
@@ -62,6 +64,11 @@ func Run(ctx context.Context, p *project.Project, selection string) ([]Result, e
 				return
 			}
 			items, err := one(ctx, p, name)
+			if errors.Is(err, errNoRules) {
+				r.Status = "skipped"
+				r.Detail = err.Error()
+				return
+			}
 			if err != nil {
 				r.Status = "error"
 				r.Detail = tf.Redact(err.Error())
@@ -111,7 +118,7 @@ func one(ctx context.Context, p *project.Project, name string) ([]Issue, error) 
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return nil, err
 	}
-	if err := tf.Snapshot(p, dir); err != nil {
+	if err := tf.SnapshotForScan(p, dir, name != "terrascan"); err != nil {
 		return nil, err
 	}
 	var args []string

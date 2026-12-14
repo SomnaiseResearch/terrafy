@@ -189,6 +189,12 @@ func selectSchema(raw []byte, provider, kind, name, version string) (*schemaBloc
 
 // Snapshot copies native configuration and the dependency lock into a private directory.
 func Snapshot(p *project.Project, dir string) error {
+	return SnapshotForScan(p, dir, true)
+}
+
+// SnapshotForScan can omit test definitions for scanners that treat test
+// directories without resource declarations as invalid Terraform roots.
+func SnapshotForScan(p *project.Project, dir string, includeTests bool) error {
 	paths, err := p.Files(true)
 	if err != nil {
 		return err
@@ -198,6 +204,9 @@ func Snapshot(p *project.Project, dir string) error {
 	}
 	rootFiles, total := 0, 0
 	for _, path := range paths {
+		if !includeTests && strings.HasSuffix(path, ".tftest.hcl") {
+			continue
+		}
 		if filepath.Dir(path) == "." && strings.HasSuffix(path, ".tf") {
 			rootFiles++
 		}
