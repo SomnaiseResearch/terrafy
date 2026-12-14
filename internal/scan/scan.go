@@ -367,7 +367,11 @@ func FormatReport(r *Report, max int) string {
 		if len(f.Also) > 0 {
 			fmt.Fprintf(&b, "; also %s", strings.Join(f.Also, ", "))
 		}
-		b.WriteString(")\n")
+		b.WriteString(")")
+		if AtLeast(f.Severity, "high") && !f.Confirmed() {
+			b.WriteString(" [advisory: one scanner's rating; fix it only if it applies here]")
+		}
+		b.WriteString("\n")
 		if f.Resolution != "" {
 			fmt.Fprintf(&b, "    fix: %s\n", oneLine(f.Resolution, 200))
 		}
@@ -418,6 +422,15 @@ func run(ctx context.Context, env Env, dir string, extraEnv []string, name strin
 		}
 	}
 	return out.String(), errb.String(), code, nil
+}
+
+// Confirmed reports whether a finding is strong enough to block the
+// quality gate at its severity: critical findings, the built-in policy
+// pack, TFLint correctness errors, or two scanners that agree. A single
+// scanner's high rating is often a matter of taste (for example customer
+// managed keys or a WAF in front of every load balancer).
+func (f Finding) Confirmed() bool {
+	return f.Severity == "critical" || f.Tool == "policy" || f.Tool == "tflint" || len(f.Tools()) >= 2
 }
 
 // IDs returns every rule id of a merged finding, without tool prefixes.

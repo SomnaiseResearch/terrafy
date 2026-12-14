@@ -383,7 +383,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				// customer managed keys everywhere) and stays a note.
 				// TFLint errors are correctness checks (invalid instance types,
 				// sizes, versions), not security opinions, so they block alone.
-				consensus := f.Severity == "critical" || f.Tool == "policy" || f.Tool == "tflint" || len(f.Tools()) >= 2
+				consensus := f.Confirmed()
 				isBlocking := scan.AtLeast(f.Severity, min) && consensus
 				if isBlocking {
 					blocking++

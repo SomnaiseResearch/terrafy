@@ -105,7 +105,7 @@ intent: |
 
   exec_policy if {
   	some a in lib.resources("aws_iam_role_policy_attachment")
-  	contains(lib.val(a, "policy_arn", ""), "AmazonECSTaskExecutionRolePolicy")
+  	contains(lib.text(a, "policy_arn"), "AmazonECSTaskExecutionRolePolicy")
   }
 
   exec_policy if {

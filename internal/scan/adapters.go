@@ -188,13 +188,19 @@ func (Checkov) Scan(ctx context.Context, bin, dir string, env Env) ([]Finding, e
 // does not report a severity.
 func inferSeverity(title string) string {
 	t := strings.ToLower(title)
+	// Checkov reports no severity without its platform. Only a few kinds of
+	// checks are high on their own: open admin ports, secrets in code and
+	// full administrative IAM. Everything else is a matter of context, so
+	// the policy pack or a second scanner has to confirm it.
 	switch {
-	case strings.Contains(t, "0.0.0.0") || strings.Contains(t, "::/0") || strings.Contains(t, "public") ||
-		strings.Contains(t, "admin") || strings.Contains(t, "\"*\"") || strings.Contains(t, "wildcard") ||
-		strings.Contains(t, "hardcoded") || strings.Contains(t, "secret") || strings.Contains(t, "credential"):
+	case (strings.Contains(t, "0.0.0.0") || strings.Contains(t, "::/0")) && (strings.Contains(t, "22") || strings.Contains(t, "3389") || strings.Contains(t, "ssh") || strings.Contains(t, "rdp")):
 		return "high"
-	case strings.Contains(t, "encrypt") || strings.Contains(t, "tls") || strings.Contains(t, "https") ||
-		strings.Contains(t, "kms") || strings.Contains(t, "iam") || strings.Contains(t, "privilege"):
+	case strings.Contains(t, "hardcoded") || strings.Contains(t, "hard-coded") || strings.Contains(t, "secret") && strings.Contains(t, "plain"):
+		return "high"
+	case strings.Contains(t, "full administrative") || strings.Contains(t, "\"*:*\"") || strings.Contains(t, "admin privileges"):
+		return "high"
+	case strings.Contains(t, "public") || strings.Contains(t, "encrypt") || strings.Contains(t, "tls") || strings.Contains(t, "https") ||
+		strings.Contains(t, "kms") || strings.Contains(t, "iam") || strings.Contains(t, "privilege") || strings.Contains(t, "0.0.0.0"):
 		return "medium"
 	}
 	return "low"

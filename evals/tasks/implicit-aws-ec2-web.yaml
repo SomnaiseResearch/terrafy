@@ -27,9 +27,9 @@ intent: |
   	not nginx(i)
   }
 
-  nginx(i) if contains(lib.val(i, "user_data", ""), "nginx")
+  nginx(i) if contains(lib.text(i, "user_data"), "nginx")
 
-  nginx(i) if contains(lib.val(i, "user_data_base64", ""), "nginx")
+  nginx(i) if contains(lib.text(i, "user_data_base64"), "nginx")
 
   nginx(i) if lib.unknown(i, "user_data")
 

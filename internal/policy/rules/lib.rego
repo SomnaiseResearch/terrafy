@@ -17,6 +17,15 @@ val(r, key, default_value) := v if {
 	v != null
 } else := default_value
 
+# text returns an attribute as text: the value when it is known, else the
+# expression source (with its literal parts), else "".
+text(r, key) := v if {
+	v := r.values[key]
+	is_string(v)
+} else := s if {
+	s := object.get(object.get(r, "source", {}), key, "")
+} else := ""
+
 # known_false is true only when an attribute is explicitly false.
 known_false(r, key) if {
 	not unknown(r, key)

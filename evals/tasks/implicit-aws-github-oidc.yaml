@@ -17,12 +17,12 @@ intent: |
 
   oidc_provider if {
   	some p in lib.resources("aws_iam_openid_connect_provider")
-  	contains(lib.val(p, "url", ""), "token.actions.githubusercontent.com")
+  	contains(lib.text(p, "url"), "token.actions.githubusercontent.com")
   }
 
   oidc_provider if {
   	some d in lib.datas("aws_iam_openid_connect_provider")
-  	contains(lib.val(d, "url", ""), "token.actions.githubusercontent.com")
+  	contains(lib.text(d, "url"), "token.actions.githubusercontent.com")
   }
 
   deny contains "no IAM role" if count(lib.resources("aws_iam_role")) == 0
@@ -32,7 +32,7 @@ intent: |
 
   repo_scoped if {
   	some r in lib.resources("aws_iam_role")
-  	contains(lib.val(r, "assume_role_policy", ""), "repo:acme/infra")
+  	contains(lib.text(r, "assume_role_policy"), "repo:acme/infra")
   }
 
   repo_scoped if {
@@ -56,12 +56,12 @@ intent: |
   perms if {
   	some t in ["aws_iam_policy", "aws_iam_role_policy"]
   	some p in lib.resources(t)
-  	contains(lib.val(p, "policy", ""), "s3:")
+  	contains(lib.text(p, "policy"), "s3:")
   }
 
   perms if {
   	some a in lib.resources("aws_iam_role_policy_attachment")
-  	contains(lib.val(a, "policy_arn", ""), "S3")
+  	contains(lib.text(a, "policy_arn"), "S3")
   }
 solution:
   main.tf: |

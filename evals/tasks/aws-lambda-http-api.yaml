@@ -31,13 +31,13 @@ intent: |
 
   logs_ok if {
   	some a in lib.resources("aws_iam_role_policy_attachment")
-  	contains(lib.val(a, "policy_arn", ""), "AWSLambdaBasicExecutionRole")
+  	contains(lib.text(a, "policy_arn"), "AWSLambdaBasicExecutionRole")
   }
 
   logs_ok if {
   	some t in ["aws_iam_role_policy", "aws_iam_policy"]
   	some p in lib.resources(t)
-  	contains(lib.val(p, "policy", ""), "logs:")
+  	contains(lib.text(p, "policy"), "logs:")
   }
 
   logs_ok if {

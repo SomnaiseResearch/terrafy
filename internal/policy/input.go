@@ -39,6 +39,9 @@ type Resource struct {
 	Refs map[string][]string `json:"refs"`
 	// Ignored lists rule ids suppressed with terrafy:ignore comments.
 	Ignored []string `json:"ignored"`
+	// Source holds the expression text of attributes whose value is not
+	// known statically, so checks can still look at its literal parts.
+	Source map[string]string `json:"source,omitempty"`
 }
 
 // Input is the policy input document.
@@ -71,7 +74,7 @@ type ModuleCall struct {
 	Source string `json:"source"`
 }
 
-var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+)`)
+var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+(?:\s*,\s*[A-Za-z0-9_\-]+)*)`)
 
 // FromConfig builds the input from the .tf files of one module directory.
 func FromConfig(dir string) (*Input, error) {
@@ -186,10 +189,15 @@ func FromConfig(dir string) (*Input, error) {
 				r.Address = "data." + r.Address
 			}
 			r.Values, r.Unknown = bodyValues(b.Body, ctx, r.Refs, "")
+			r.Source = sourceOf(b.Body, f.src, r.Unknown, vars, locals)
 			start := leadingComments(f.src, b.Range().Start.Byte)
 			text := string(f.src[start:min(b.Range().End.Byte, len(f.src))])
 			for _, m := range ignoreRE.FindAllStringSubmatch(text, -1) {
-				r.Ignored = append(r.Ignored, m[1])
+				for _, id := range strings.Split(m[1], ",") {
+					if id = strings.TrimSpace(id); id != "" {
+						r.Ignored = append(r.Ignored, id)
+					}
+				}
 			}
 			in.Resources = append(in.Resources, r)
 		}
@@ -224,6 +232,56 @@ func traversalText(a *hclsyntax.Attribute) string {
 		}
 	}
 	return strings.Join(parts, ".")
+}
+
+// sourceOf returns the source text of the unknown attributes of a block.
+func sourceOf(body *hclsyntax.Body, src []byte, unknown []string, vars, locals map[string]cty.Value) map[string]string {
+	if len(unknown) == 0 {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, u := range unknown {
+		want[u] = true
+	}
+	out := map[string]string{}
+	var walk func(b *hclsyntax.Body, prefix string)
+	walk = func(b *hclsyntax.Body, prefix string) {
+		for name, a := range b.Attributes {
+			key := prefix + name
+			if !want[key] {
+				continue
+			}
+			r := a.Expr.Range()
+			if r.Start.Byte >= 0 && r.End.Byte <= len(src) && r.Start.Byte < r.End.Byte && r.End.Byte-r.Start.Byte < 4000 {
+				out[key] = substituteKnown(string(src[r.Start.Byte:r.End.Byte]), vars, locals)
+			}
+		}
+		for _, nb := range b.Blocks {
+			walk(nb.Body, prefix+nb.Type+".")
+		}
+	}
+	walk(body, "")
+	return out
+}
+
+var refRE = regexp.MustCompile(`\b(var|local)\.([A-Za-z_][A-Za-z0-9_-]*)\b`)
+
+// substituteKnown replaces var.x and local.x in expression source with
+// their values when those are known strings, so checks see the literal
+// text an interpolation produces ("repo:${local.repo}:*").
+func substituteKnown(src string, vars, locals map[string]cty.Value) string {
+	return refRE.ReplaceAllStringFunc(src, func(m string) string {
+		sm := refRE.FindStringSubmatch(m)
+		vals := locals
+		if sm[1] == "var" {
+			vals = vars
+		}
+		v, ok := vals[sm[2]]
+		if !ok || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+			return m
+		}
+		return v.AsString()
+	})
 }
 
 // leadingComments moves start back over the comment lines directly above a
