@@ -1,0 +1,497 @@
+// Package openai adapts any server that speaks the OpenAI Chat Completions
+// protocol (OpenAI, DeepSeek, OpenRouter, Gemini, Mistral, Groq, Ollama,
+// LM Studio, vLLM and many more) to the provider-neutral llm interface.
+package openai
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/llm"
+)
+
+// Options configures the adapter.
+type Options struct {
+	ID      string
+	BaseURL string
+	APIKey  string
+	Headers map[string]string
+	// MaxTokensField is "max_tokens" (default) or "max_completion_tokens".
+	MaxTokensField string
+	// ReasoningEffort sends the reasoning_effort field.
+	ReasoningEffort bool
+	// ReplayReasoning sends reasoning_content back on assistant messages.
+	ReplayReasoning bool
+	HTTPClient      *http.Client
+}
+
+// Provider is an OpenAI-compatible client.
+type Provider struct {
+	o    Options
+	http *http.Client
+}
+
+// New creates the adapter.
+func New(o Options) *Provider {
+	if o.MaxTokensField == "" {
+		o.MaxTokensField = "max_tokens"
+	}
+	o.BaseURL = strings.TrimRight(o.BaseURL, "/")
+	hc := o.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 0} // streams may run long; contexts bound them
+	}
+	return &Provider{o: o, http: hc}
+}
+
+// ID implements llm.Provider.
+func (p *Provider) ID() string { return p.o.ID }
+
+// wire types
+
+type wireMessage struct {
+	Role             string         `json:"role"`
+	Content          any            `json:"content"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	ToolCalls        []wireToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
+}
+
+type wireToolCall struct {
+	Index    *int   `json:"index,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name,omitempty"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type wireTool struct {
+	Type     string `json:"type"`
+	Function struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Parameters  json.RawMessage `json:"parameters"`
+	} `json:"function"`
+}
+
+type wireUsage struct {
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details,omitempty"`
+	// DeepSeek reports cache hits separately.
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens,omitempty"`
+}
+
+type wireChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content          string         `json:"content"`
+			ReasoningContent string         `json:"reasoning_content"`
+			Reasoning        string         `json:"reasoning"`
+			ToolCalls        []wireToolCall `json:"tool_calls"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *wireUsage `json:"usage"`
+	Model string     `json:"model"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// BuildBody converts a request to the JSON body. Exported for tests.
+func (p *Provider) BuildBody(req *llm.Request) ([]byte, error) {
+	body := map[string]any{
+		"model":          req.Model,
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+		"messages":       p.convertMessages(req),
+	}
+	if req.MaxTokens > 0 {
+		body[p.o.MaxTokensField] = req.MaxTokens
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]wireTool, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			var wt wireTool
+			wt.Type = "function"
+			wt.Function.Name = t.Name
+			wt.Function.Description = t.Description
+			wt.Function.Parameters = t.Schema
+			tools = append(tools, wt)
+		}
+		body["tools"] = tools
+	}
+	if p.o.ReasoningEffort && req.Effort != "" {
+		e := req.Effort
+		if e == "xhigh" || e == "max" {
+			e = "high"
+		}
+		body["reasoning_effort"] = e
+	}
+	return json.Marshal(body)
+}
+
+func (p *Provider) convertMessages(req *llm.Request) []wireMessage {
+	var out []wireMessage
+	var sys []string
+	for _, b := range req.System {
+		if strings.TrimSpace(b.Text) != "" {
+			sys = append(sys, b.Text)
+		}
+	}
+	if len(sys) > 0 {
+		out = append(out, wireMessage{Role: "system", Content: strings.Join(sys, "\n\n")})
+	}
+	for _, m := range req.Messages {
+		switch m.Role {
+		case llm.RoleAssistant:
+			wm := wireMessage{Role: "assistant"}
+			var text, reasoning strings.Builder
+			for _, part := range m.Parts {
+				switch part.Kind {
+				case llm.PartText:
+					text.WriteString(part.Text)
+				case llm.PartThinking:
+					if !part.Redacted && !strings.HasPrefix(part.Origin, "anthropic") {
+						reasoning.WriteString(part.Text)
+					}
+				case llm.PartToolCall:
+					var tc wireToolCall
+					tc.ID = part.ToolCallID
+					tc.Type = "function"
+					tc.Function.Name = part.ToolName
+					args := string(part.ToolInput)
+					if args == "" {
+						args = "{}"
+					}
+					tc.Function.Arguments = args
+					wm.ToolCalls = append(wm.ToolCalls, tc)
+				}
+			}
+			if text.Len() > 0 {
+				wm.Content = text.String()
+			}
+			if p.o.ReplayReasoning {
+				wm.ReasoningContent = reasoning.String()
+			}
+			if wm.Content == nil && len(wm.ToolCalls) == 0 {
+				continue
+			}
+			out = append(out, wm)
+		default:
+			// Tool results become role "tool" messages; text stays with the user.
+			var text strings.Builder
+			for _, part := range m.Parts {
+				switch part.Kind {
+				case llm.PartToolResult:
+					content := part.Text
+					if part.IsError {
+						content = "ERROR: " + content
+					}
+					out = append(out, wireMessage{Role: "tool", ToolCallID: part.ToolCallID, Content: content})
+				case llm.PartText:
+					if text.Len() > 0 {
+						text.WriteString("\n\n")
+					}
+					text.WriteString(part.Text)
+				}
+			}
+			if text.Len() > 0 {
+				out = append(out, wireMessage{Role: "user", Content: text.String()})
+			}
+		}
+	}
+	return out
+}
+
+// Stream implements llm.Provider.
+func (p *Provider) Stream(ctx context.Context, req *llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
+	body, err := p.BuildBody(req)
+	if err != nil {
+		return nil, err
+	}
+	const maxAttempts = 4
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		resp, emitted, err := p.streamOnce(ctx, req.Model, body, onEvent)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		var apiErr *llm.APIError
+		retry := errors.As(err, &apiErr) && apiErr.Retryable
+		if emitted || !retry || ctx.Err() != nil || attempt == maxAttempts {
+			break
+		}
+		wait := time.Duration(attempt*attempt) * time.Second
+		if apiErr != nil && apiErr.Status == 429 {
+			wait *= 2
+		}
+		onEvent(llm.Event{Kind: llm.EventRetry, Attempt: attempt, Wait: wait.String()})
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return nil, lastErr
+}
+
+type toolAcc struct {
+	id, name string
+	args     strings.Builder
+	started  bool
+}
+
+func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, onEvent func(llm.Event)) (*llm.Response, bool, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.o.BaseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, false, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	if p.o.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+p.o.APIKey)
+	}
+	for k, v := range p.o.Headers {
+		httpReq.Header.Set(k, v)
+	}
+	res, err := p.http.Do(httpReq)
+	if err != nil {
+		return nil, false, &llm.APIError{Provider: p.o.ID, Message: err.Error(), Retryable: ctx.Err() == nil}
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		return nil, false, &llm.APIError{
+			Provider:  p.o.ID,
+			Status:    res.StatusCode,
+			Message:   errorMessage(data),
+			Retryable: res.StatusCode == 429 || res.StatusCode >= 500,
+		}
+	}
+
+	var (
+		text, reasoning strings.Builder
+		tools           = map[int]*toolAcc{}
+		finish          string
+		usage           llm.Usage
+		respModel       = model
+		emitted         bool
+	)
+	sc := bufio.NewScanner(res.Body)
+	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var chunk wireChunk
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if chunk.Error != nil {
+			return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: chunk.Error.Message, Retryable: !emitted}
+		}
+		if chunk.Model != "" {
+			respModel = chunk.Model
+		}
+		if chunk.Usage != nil {
+			usage = convertUsage(chunk.Usage)
+			onEvent(llm.Event{Kind: llm.EventUsage, Usage: usage})
+		}
+		for _, ch := range chunk.Choices {
+			d := ch.Delta
+			if d.Content != "" {
+				emitted = true
+				text.WriteString(d.Content)
+				onEvent(llm.Event{Kind: llm.EventTextDelta, Text: d.Content})
+			}
+			if r := d.ReasoningContent + d.Reasoning; r != "" {
+				emitted = true
+				reasoning.WriteString(r)
+				onEvent(llm.Event{Kind: llm.EventThinkingDelta, Text: r})
+			}
+			for i, tc := range d.ToolCalls {
+				idx := i
+				if tc.Index != nil {
+					idx = *tc.Index
+				}
+				acc := tools[idx]
+				if acc == nil {
+					acc = &toolAcc{}
+					tools[idx] = acc
+				}
+				if tc.ID != "" {
+					acc.id = tc.ID
+				}
+				if tc.Function.Name != "" {
+					acc.name += tc.Function.Name
+				}
+				if !acc.started && acc.name != "" {
+					acc.started = true
+					emitted = true
+					if acc.id == "" {
+						acc.id = fmt.Sprintf("call_%d", idx)
+					}
+					onEvent(llm.Event{Kind: llm.EventToolCallStart, ToolCallID: acc.id, ToolName: acc.name})
+				}
+				if tc.Function.Arguments != "" {
+					acc.args.WriteString(tc.Function.Arguments)
+					onEvent(llm.Event{Kind: llm.EventToolCallDelta, ToolCallID: acc.id, Text: tc.Function.Arguments})
+				}
+			}
+			if ch.FinishReason != "" {
+				finish = ch.FinishReason
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: "stream: " + err.Error(), Retryable: !emitted}
+	}
+
+	resp := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}, Usage: usage, Model: respModel}
+	if reasoning.Len() > 0 {
+		resp.Message.Parts = append(resp.Message.Parts, llm.Part{Kind: llm.PartThinking, Text: reasoning.String(), Origin: p.o.ID + "/" + respModel})
+	}
+	if text.Len() > 0 {
+		resp.Message.Parts = append(resp.Message.Parts, llm.Part{Kind: llm.PartText, Text: text.String()})
+	}
+	idxs := make([]int, 0, len(tools))
+	for i := range tools {
+		idxs = append(idxs, i)
+	}
+	sort.Ints(idxs)
+	for _, i := range idxs {
+		acc := tools[i]
+		if acc.name == "" {
+			continue
+		}
+		onEvent(llm.Event{Kind: llm.EventToolCallEnd, ToolCallID: acc.id})
+		args := strings.TrimSpace(acc.args.String())
+		if args == "" {
+			args = "{}"
+		}
+		resp.Message.Parts = append(resp.Message.Parts, llm.Part{
+			Kind:       llm.PartToolCall,
+			ToolCallID: acc.id,
+			ToolName:   acc.name,
+			ToolInput:  json.RawMessage(args),
+		})
+	}
+	switch finish {
+	case "tool_calls", "function_call":
+		resp.StopReason = llm.StopToolUse
+	case "length":
+		resp.StopReason = llm.StopMaxTokens
+	case "content_filter":
+		resp.StopReason = llm.StopRefusal
+		resp.StopDetail = "content_filter"
+	default:
+		resp.StopReason = llm.StopEndTurn
+		if len(resp.Message.ToolCalls()) > 0 {
+			// Some servers report "stop" even when they emitted tool calls.
+			resp.StopReason = llm.StopToolUse
+		}
+	}
+	return resp, emitted, nil
+}
+
+func convertUsage(u *wireUsage) llm.Usage {
+	out := llm.Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}
+	cached := u.PromptCacheHitTokens
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > cached {
+		cached = u.PromptTokensDetails.CachedTokens
+	}
+	if cached > 0 && cached <= out.InputTokens {
+		out.InputTokens -= cached
+		out.CacheReadTokens = cached
+	}
+	if u.CompletionTokensDetails != nil {
+		out.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens
+	}
+	return out
+}
+
+func errorMessage(data []byte) string {
+	var e struct {
+		Error any `json:"error"`
+	}
+	if json.Unmarshal(data, &e) == nil && e.Error != nil {
+		switch v := e.Error.(type) {
+		case string:
+			return v
+		case map[string]any:
+			if m, ok := v["message"].(string); ok {
+				return m
+			}
+		}
+	}
+	s := strings.TrimSpace(string(data))
+	if len(s) > 500 {
+		s = s[:500] + "..."
+	}
+	if s == "" {
+		s = "empty error response"
+	}
+	return s
+}
+
+// ListModels queries GET /models, which most compatible servers implement.
+func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.o.BaseURL+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if p.o.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+p.o.APIKey)
+	}
+	for k, v := range p.o.Headers {
+		httpReq.Header.Set(k, v)
+	}
+	res, err := p.http.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 8<<10))
+		return nil, fmt.Errorf("HTTP %s: %s", strconv.Itoa(res.StatusCode), errorMessage(data))
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Data))
+	for _, d := range out.Data {
+		ids = append(ids, d.ID)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
