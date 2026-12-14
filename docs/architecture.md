@@ -94,14 +94,21 @@ The analysis is rule-based, so the model can explain the plan but cannot misclas
 
 ## The quality gate
 
-The gate runs on every module with changed `.tf` files, limited to the changed files:
+The gate runs on every module with changed `.tf` files, limited to the changed files. It has five stages:
 
-1. Syntax and schema check.
-2. `terraform validate`, when the module is initialized.
-3. The scanners: the policy pack, TFLint, Trivy, Checkov and KICS (whichever are installed). Findings are merged by file, resource and topic, so one problem reported by three tools appears once.
-4. An audit of new suppression comments: each one needs a reason, and every one is shown to the user.
+1. **Schema.** Syntax and the provider schema check, plus resources declared twice.
+2. **Validate.** `terraform validate`, initializing without a backend when needed. If init rejects the configuration itself, the stage fails; network and registry problems skip it.
+3. **Plan.** An offline plan with mocked providers when validate passed. Terrafy copies the project, writes a throwaway `terraform test` with a `mock_provider` per provider and placeholder values for required variables, and plans. This catches problems `validate` cannot see, such as `for_each` over unknown values, index errors and preconditions, for every cloud and without credentials. It reports notes by default (`[gate] mock_plan`).
+4. **Structure.** Version pins, typed and documented variables and outputs, providers in child modules, naming and legacy syntax. These are suggestions.
+5. **Scan.** The fast scanners: the policy pack, TFLint with the cloud rulesets and Trivy. Findings are merged by file, resource and topic, so one problem reported by three tools appears once.
 
-Findings at or above `gate.fail_on` block. Everything else is a note. The gate's message ranks the work: functional errors first, then blocking security findings, while notes stay suggestions. It also marks findings that appeared since the last check. The full reasoning is in [policies.md](policies.md#how-findings-are-used).
+A finding blocks at or above `gate.fail_on` only when the evidence is strong:
+
+- critical findings;
+- findings from the policy pack or TFLint;
+- findings two scanners agree on.
+
+A single scanner's high rating is a note. A new suppression needs a reason, and one `terrafy:ignore` comment covers every scanner that reported the problem. The gate's message ranks the work: functional errors first, then blocking security findings; notes stay suggestions. It also marks findings that appeared since its last check. `terrafy review` runs the same gate on the modules a branch changed.
 
 ## The policy engine
 
