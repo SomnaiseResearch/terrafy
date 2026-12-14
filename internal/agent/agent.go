@@ -1,0 +1,642 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/permission"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+// Options configures an agent.
+type Options struct {
+	Provider llm.Provider
+	Model    llm.ModelInfo
+	Tools    *tools.Registry
+	Perms    *permission.Engine
+	Approver Approver
+	Hooks    Hooks
+	Gate     Gate
+	Recorder Recorder
+	Env      *tools.Env
+
+	System          []llm.SystemBlock
+	Effort          string
+	ShowThinking    bool
+	MaxTurns        int
+	MaxOutputTokens int
+	// CompactAt is the share of the context window that triggers compaction.
+	CompactAt float64
+	// GateRounds bounds how often the gate sends the agent back.
+	GateRounds int
+	// ToolFilter limits the tools offered to the model (subagents).
+	ToolFilter func(tools.Tool) bool
+	SessionID  string
+	// ContextMode is ContextSelf, ContextAuto or ContextOff.
+	ContextMode string
+}
+
+// Agent is one conversation.
+type Agent struct {
+	opts Options
+	emit func(Event)
+
+	mu        sync.Mutex
+	history   []llm.Message
+	total     llm.Usage
+	cost      float64
+	lastCtx   int
+	running   bool
+	changed   map[string]bool
+	gateRound int
+	pending   []ContextEdit
+	requests  int
+	started   time.Time
+}
+
+// New creates an agent. emit receives every event; it must not block for long.
+func New(opts Options, emit func(Event)) *Agent {
+	if opts.MaxTurns <= 0 {
+		opts.MaxTurns = 200
+	}
+	if opts.CompactAt <= 0 || opts.CompactAt >= 1 {
+		opts.CompactAt = 0.8
+	}
+	if opts.GateRounds <= 0 {
+		opts.GateRounds = 3
+	}
+	if emit == nil {
+		emit = func(Event) {}
+	}
+	if opts.ContextMode == "" {
+		opts.ContextMode = ContextSelf
+	}
+	a := &Agent{opts: opts, emit: emit, changed: map[string]bool{}, started: time.Now()}
+	if opts.Env != nil {
+		env := *opts.Env
+		env.Emit = func(p tools.Progress) {
+			a.emit(Event{Kind: EvToolProgress, CallID: p.CallID, Text: p.Text})
+		}
+		a.opts.Env = &env
+	}
+	return a
+}
+
+// History returns a copy of the conversation.
+func (a *Agent) History() []llm.Message {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]llm.Message(nil), a.history...)
+}
+
+// SetHistory replaces the conversation (used when resuming a session).
+func (a *Agent) SetHistory(h []llm.Message) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.history = sanitize(h)
+}
+
+// Usage returns the total usage, cost and the size of the last context.
+func (a *Agent) Usage() (llm.Usage, float64, int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.total, a.cost, a.lastCtx
+}
+
+// Model returns the model metadata.
+func (a *Agent) Model() llm.ModelInfo { return a.opts.Model }
+
+// SetModel switches provider and model for the next request.
+func (a *Agent) SetModel(p llm.Provider, m llm.ModelInfo) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.opts.Provider = p
+	a.opts.Model = m
+}
+
+// SetEffort changes the reasoning effort.
+func (a *Agent) SetEffort(e string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.opts.Effort = e
+}
+
+// Effort returns the current effort.
+func (a *Agent) Effort() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts.Effort
+}
+
+// Env returns the tool environment.
+func (a *Agent) Env() *tools.Env { return a.opts.Env }
+
+// Clear starts a fresh conversation.
+func (a *Agent) Clear() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.history = nil
+	a.lastCtx = 0
+	a.changed = map[string]bool{}
+}
+
+// ErrBusy is returned when Run is called while the agent is running.
+var ErrBusy = errors.New("the agent is already working on a request")
+
+// Run processes one user message until the model finishes.
+func (a *Agent) Run(ctx context.Context, prompt string) error {
+	a.mu.Lock()
+	if a.running {
+		a.mu.Unlock()
+		return ErrBusy
+	}
+	a.running = true
+	a.gateRound = 0
+	a.changed = map[string]bool{}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.running = false
+		a.mu.Unlock()
+	}()
+
+	if a.opts.Env != nil && a.opts.Env.Checkpoints != nil {
+		a.opts.Env.Checkpoints.BeginTurn()
+	}
+	text := prompt
+	if a.opts.Hooks != nil {
+		hr := a.opts.Hooks.UserPromptSubmit(ctx, prompt)
+		a.showHookMessages(hr)
+		if hr.Decision == HookBlock || hr.Decision == HookDeny {
+			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "A hook blocked the prompt: " + hr.Reason})
+			a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
+			return nil
+		}
+		if hr.Context != "" {
+			text += "\n\n<hook-context>\n" + hr.Context + "\n</hook-context>"
+		}
+	}
+	a.append(llm.UserText(text))
+	return a.loop(ctx)
+}
+
+// Continue resumes the loop without a new user message, e.g. after an error.
+func (a *Agent) Continue(ctx context.Context) error {
+	a.mu.Lock()
+	if a.running {
+		a.mu.Unlock()
+		return ErrBusy
+	}
+	a.running = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.running = false
+		a.mu.Unlock()
+	}()
+	h := a.History()
+	if len(h) == 0 {
+		return nil
+	}
+	if h[len(h)-1].Role == llm.RoleAssistant {
+		a.append(llm.UserText("Continue."))
+	}
+	return a.loop(ctx)
+}
+
+func (a *Agent) append(m llm.Message) {
+	a.mu.Lock()
+	a.history = append(a.history, m)
+	a.mu.Unlock()
+	if a.opts.Recorder != nil {
+		_ = a.opts.Recorder.RecordMessage(m)
+	}
+}
+
+func (a *Agent) loop(ctx context.Context) error {
+	stopHookActive := false
+	for turn := 0; turn < a.opts.MaxTurns; turn++ {
+		if err := ctx.Err(); err != nil {
+			a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
+			return nil
+		}
+		if err := a.maybeCompact(ctx); err != nil {
+			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "Compaction failed: " + err.Error()})
+		}
+		a.emit(Event{Kind: EvTurnStart})
+		resp, err := a.request(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
+				return nil
+			}
+			a.emit(Event{Kind: EvError, Err: err, Text: err.Error()})
+			a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
+			return err
+		}
+		msg := resp.Message
+		a.append(msg)
+		a.emit(Event{Kind: EvAssistantDone, Message: &msg, StopReason: resp.StopReason})
+
+		calls := msg.ToolCalls()
+		switch resp.StopReason {
+		case llm.StopRefusal:
+			// Tool calls of a refused turn may be cut off: never run them.
+			if len(calls) > 0 {
+				a.append(a.failCalls(calls, "The response was stopped by a safety refusal; this tool call was not run."))
+			}
+			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "The model declined to continue (" + resp.StopDetail + ")."})
+			a.emit(Event{Kind: EvTurnEnd, StopReason: resp.StopReason})
+			return nil
+		case llm.StopMaxTokens:
+			if len(calls) > 0 {
+				a.append(a.failCalls(calls, "Your response hit the output token limit, so this tool call's input may be truncated and it was not run. Split the work into smaller steps (for example several smaller edits instead of one large write)."))
+				continue
+			}
+			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "The response hit the output token limit."})
+		case llm.StopPause:
+			a.append(llm.UserText("Continue."))
+			continue
+		}
+
+		if len(calls) == 0 {
+			if a.opts.Gate != nil && a.gateRound < a.opts.GateRounds {
+				if files := a.changedFiles(); len(files) > 0 {
+					a.gateRound++
+					report, pass := a.opts.Gate.Check(ctx, files, a.emit)
+					if ctx.Err() != nil {
+						a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
+						return nil
+					}
+					a.clearChanged()
+					if !pass {
+						a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Quality gate found issues (round %d of %d); Terra keeps working.", a.gateRound, a.opts.GateRounds)})
+						a.append(llm.UserText("<quality-gate>\n" + report + "\n</quality-gate>\nFix these findings before you finish. If a finding is intended or a false positive, add a short justification instead (for scanners, an inline skip comment with the reason)."))
+						continue
+					}
+					if report != "" {
+						a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: "Quality gate passed."})
+					}
+				}
+			}
+			if a.opts.Hooks != nil {
+				hr := a.opts.Hooks.Stop(ctx, stopHookActive)
+				a.showHookMessages(hr)
+				if hr.Decision == HookBlock && !stopHookActive {
+					stopHookActive = true
+					a.append(llm.UserText("<stop-hook>\n" + hr.Reason + "\n</stop-hook>"))
+					continue
+				}
+			}
+			a.emit(Event{Kind: EvTurnEnd, StopReason: resp.StopReason})
+			return nil
+		}
+
+		results := a.runTools(ctx, calls)
+		if a.opts.ContextMode == ContextSelf {
+			results = append(results, llm.Part{Kind: llm.PartText, Text: a.meterLine(results)})
+		}
+		a.append(llm.Message{Role: llm.RoleUser, Parts: results})
+		a.applyPendingEdits()
+		if ctx.Err() != nil {
+			a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
+			return nil
+		}
+	}
+	a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Stopped after %d model requests (max_turns).", a.opts.MaxTurns)})
+	a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
+	return nil
+}
+
+func (a *Agent) failCalls(calls []llm.Part, msg string) llm.Message {
+	m := llm.Message{Role: llm.RoleUser}
+	for _, c := range calls {
+		m.Parts = append(m.Parts, llm.Part{Kind: llm.PartToolResult, ToolCallID: c.ToolCallID, ToolName: c.ToolName, Text: msg, IsError: true})
+	}
+	return m
+}
+
+func (a *Agent) request(ctx context.Context) (*llm.Response, error) {
+	a.mu.Lock()
+	opts := a.opts
+	req := &llm.Request{
+		Model:        opts.Model.ID,
+		System:       opts.System,
+		Messages:     append([]llm.Message(nil), a.history...),
+		Tools:        opts.Tools.Specs(opts.ToolFilter),
+		MaxTokens:    opts.MaxOutputTokens,
+		Effort:       opts.Effort,
+		ShowThinking: opts.ShowThinking,
+		SessionID:    opts.SessionID,
+	}
+	a.mu.Unlock()
+
+	resp, err := opts.Provider.Stream(ctx, req, func(ev llm.Event) {
+		switch ev.Kind {
+		case llm.EventTextDelta:
+			a.emit(Event{Kind: EvTextDelta, Text: ev.Text})
+		case llm.EventThinkingDelta:
+			a.emit(Event{Kind: EvThinkingDelta, Text: ev.Text})
+		case llm.EventToolCallStart:
+			a.emit(Event{Kind: EvToolPending, CallID: ev.ToolCallID, ToolName: ev.ToolName})
+		case llm.EventRetry:
+			a.emit(Event{Kind: EvRetry, Text: fmt.Sprintf("Model API busy, retrying in %s (attempt %d).", ev.Wait, ev.Attempt)})
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	cost := llm.Cost(opts.Model, resp.Usage)
+	a.mu.Lock()
+	a.total.Add(resp.Usage)
+	a.cost += cost
+	a.lastCtx = resp.Usage.ContextTokens() + resp.Usage.OutputTokens
+	total, totalCost, lastCtx := a.total, a.cost, a.lastCtx
+	a.mu.Unlock()
+	if opts.Recorder != nil {
+		_ = opts.Recorder.RecordUsage(resp.Model, resp.Usage, cost)
+	}
+	a.emit(Event{Kind: EvUsage, Usage: resp.Usage, Total: total, Cost: totalCost, ContextTokens: lastCtx, ContextWindow: opts.Model.ContextWindow})
+	return resp, nil
+}
+
+type callResult struct {
+	part llm.Part
+}
+
+// runTools executes the calls of one response. Consecutive parallel-safe
+// calls run concurrently; everything else runs in order. Permission prompts
+// are always sequential.
+func (a *Agent) runTools(ctx context.Context, calls []llm.Part) []llm.Part {
+	results := make([]llm.Part, len(calls))
+	i := 0
+	for i < len(calls) {
+		if ctx.Err() != nil {
+			for j := i; j < len(calls); j++ {
+				results[j] = interrupted(calls[j])
+			}
+			break
+		}
+		t, ok := a.opts.Tools.Get(calls[i].ToolName)
+		ps, isPS := t.(tools.ParallelSafe)
+		if !ok || !isPS || !ps.ParallelSafe() {
+			results[i] = a.runOne(ctx, calls[i])
+			i++
+			continue
+		}
+		// Collect a batch of parallel-safe calls.
+		j := i
+		for j < len(calls) {
+			tj, ok := a.opts.Tools.Get(calls[j].ToolName)
+			psj, isPSj := tj.(tools.ParallelSafe)
+			if !ok || !isPSj || !psj.ParallelSafe() {
+				break
+			}
+			j++
+		}
+		type prepared struct {
+			idx   int
+			ready bool
+			res   llm.Part
+			input json.RawMessage
+			tool  tools.Tool
+		}
+		batch := make([]prepared, 0, j-i)
+		for k := i; k < j; k++ {
+			p := prepared{idx: k}
+			tool, input, denied := a.authorize(ctx, calls[k])
+			if denied != nil {
+				p.res = *denied
+			} else {
+				p.ready, p.tool, p.input = true, tool, input
+			}
+			batch = append(batch, p)
+		}
+		var wg sync.WaitGroup
+		for bi := range batch {
+			if !batch[bi].ready {
+				results[batch[bi].idx] = batch[bi].res
+				continue
+			}
+			wg.Add(1)
+			go func(p *prepared) {
+				defer wg.Done()
+				results[p.idx] = a.execute(ctx, calls[p.idx], p.tool, p.input)
+			}(&batch[bi])
+		}
+		wg.Wait()
+		i = j
+	}
+	return results
+}
+
+func interrupted(c llm.Part) llm.Part {
+	return llm.Part{Kind: llm.PartToolResult, ToolCallID: c.ToolCallID, ToolName: c.ToolName, Text: "Interrupted by the user before this tool ran.", IsError: true}
+}
+
+func (a *Agent) runOne(ctx context.Context, call llm.Part) llm.Part {
+	tool, input, denied := a.authorize(ctx, call)
+	if denied != nil {
+		return *denied
+	}
+	return a.execute(ctx, call, tool, input)
+}
+
+func errorPart(call llm.Part, msg string) *llm.Part {
+	return &llm.Part{Kind: llm.PartToolResult, ToolCallID: call.ToolCallID, ToolName: call.ToolName, Text: msg, IsError: true}
+}
+
+// authorize validates the call, runs pre-tool hooks and checks permissions.
+// It returns the tool and the (possibly hook-updated) input, or a result
+// part when the call must not run.
+func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.RawMessage, *llm.Part) {
+	tool, ok := a.opts.Tools.Get(call.ToolName)
+	if !ok || (a.opts.ToolFilter != nil && !a.opts.ToolFilter(tool)) {
+		p := errorPart(call, fmt.Sprintf("Unknown tool %q.", call.ToolName))
+		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: p.Text, IsError: true, Summary: "unknown tool"}})
+		return nil, nil, p
+	}
+	input := call.ToolInput
+	if len(input) == 0 {
+		input = json.RawMessage("{}")
+	}
+	if !json.Valid(input) {
+		msg := fmt.Sprintf(`{"INVALID_JSON": %q}`, string(input))
+		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: msg, IsError: true, Summary: "invalid input"}})
+		return nil, nil, errorPart(call, msg)
+	}
+	if a.opts.Hooks != nil {
+		hr := a.opts.Hooks.PreToolUse(ctx, call.ToolName, input)
+		a.showHookMessages(hr)
+		if len(hr.UpdatedInput) > 0 && json.Valid(hr.UpdatedInput) {
+			input = hr.UpdatedInput
+		}
+		switch hr.Decision {
+		case HookDeny, HookBlock:
+			msg := "Blocked by a hook: " + hr.Reason
+			a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: msg, IsError: true, Summary: "blocked by hook"}})
+			return nil, nil, errorPart(call, msg)
+		case HookAllow:
+			return tool, input, nil
+		}
+	}
+	env := a.opts.Env.WithCall(call.ToolCallID)
+	action, err := tool.Describe(env, input)
+	if err != nil {
+		msg := err.Error()
+		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Result: &tools.Result{Content: msg, IsError: true, Summary: "invalid input"}})
+		return nil, nil, errorPart(call, msg)
+	}
+	verdict := permission.Verdict{Decision: permission.Allow}
+	if a.opts.Perms != nil {
+		verdict = a.opts.Perms.Check(action)
+	}
+	switch verdict.Decision {
+	case permission.Deny:
+		msg := "Not allowed: " + verdict.Reason
+		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: &tools.Result{Content: msg, IsError: true, Summary: "denied"}})
+		return nil, nil, errorPart(call, msg)
+	case permission.Ask:
+		if a.opts.Approver == nil {
+			msg := "This action needs the user's approval, but no one can approve it in this non-interactive run. " +
+				"Explain what you wanted to do instead. (" + action.Summary + ")"
+			a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: &tools.Result{Content: msg, IsError: true, Summary: "needs approval"}})
+			return nil, nil, errorPart(call, msg)
+		}
+		resp, err := a.opts.Approver.Approve(ctx, ApprovalRequest{CallID: call.ToolCallID, Tool: call.ToolName, Input: input, Action: action, Reason: verdict.Reason})
+		if err != nil || !resp.Allow {
+			msg := "The user declined this action."
+			if resp.Feedback != "" {
+				msg += " Their instructions: " + resp.Feedback
+			} else {
+				msg += " Ask what they want instead, or choose another approach."
+			}
+			if ctx.Err() != nil {
+				msg = "Interrupted by the user."
+			}
+			a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: &tools.Result{Content: msg, IsError: true, Summary: "declined"}})
+			return nil, nil, errorPart(call, msg)
+		}
+		if resp.Always && action.RuleHint != "" && a.opts.Perms != nil {
+			_ = a.opts.Perms.AllowForSession(action.RuleHint)
+		}
+		if resp.AcceptEdits && a.opts.Perms != nil {
+			a.opts.Perms.SetMode(permission.ModeAcceptEdits)
+		}
+	}
+	return tool, input, nil
+}
+
+func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, input json.RawMessage) llm.Part {
+	env := a.opts.Env.WithCall(call.ToolCallID)
+	action, _ := tool.Describe(env, input)
+	a.emit(Event{Kind: EvToolStart, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action})
+	res := safeRun(ctx, tool, env, input)
+	for _, path := range res.Changed {
+		a.markChanged(path)
+	}
+	content := res.Content
+	if a.opts.Hooks != nil {
+		hr := a.opts.Hooks.PostToolUse(ctx, call.ToolName, input, res)
+		a.showHookMessages(hr)
+		if hr.Decision == HookBlock || hr.Decision == HookDeny {
+			content += "\n\n<post-tool-hook>\n" + hr.Reason + "\n</post-tool-hook>"
+		}
+		if hr.Context != "" {
+			content += "\n\n<post-tool-hook>\n" + hr.Context + "\n</post-tool-hook>"
+		}
+	}
+	a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: res})
+	if strings.TrimSpace(content) == "" {
+		content = "(no output)"
+	}
+	return llm.Part{Kind: llm.PartToolResult, ToolCallID: call.ToolCallID, ToolName: call.ToolName, Text: content, IsError: res.IsError}
+}
+
+// safeRun turns tool panics into error results.
+func safeRun(ctx context.Context, tool tools.Tool, env *tools.Env, input json.RawMessage) (res *tools.Result) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = tools.Errorf("internal error in %s: %v", tool.Name(), r)
+		}
+	}()
+	res = tool.Run(ctx, env, input)
+	if res == nil {
+		res = &tools.Result{Content: "(no result)"}
+	}
+	return res
+}
+
+func (a *Agent) markChanged(path string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.changed[path] = true
+}
+
+func (a *Agent) changedFiles() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]string, 0, len(a.changed))
+	for p := range a.changed {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (a *Agent) clearChanged() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.changed = map[string]bool{}
+}
+
+func (a *Agent) showHookMessages(hr HookResult) {
+	for _, m := range hr.Messages {
+		a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: m})
+	}
+}
+
+// sanitize repairs a history so every tool call has a result, which
+// providers require (e.g. after a crash mid-turn).
+func sanitize(h []llm.Message) []llm.Message {
+	var out []llm.Message
+	for i, m := range h {
+		out = append(out, m)
+		if m.Role != llm.RoleAssistant {
+			continue
+		}
+		calls := m.ToolCalls()
+		if len(calls) == 0 {
+			continue
+		}
+		answered := map[string]bool{}
+		if i+1 < len(h) && h[i+1].Role == llm.RoleUser {
+			for _, p := range h[i+1].Parts {
+				if p.Kind == llm.PartToolResult {
+					answered[p.ToolCallID] = true
+				}
+			}
+		}
+		var missing []llm.Part
+		for _, c := range calls {
+			if !answered[c.ToolCallID] {
+				missing = append(missing, llm.Part{Kind: llm.PartToolResult, ToolCallID: c.ToolCallID, ToolName: c.ToolName, Text: "This tool call did not complete (the session was interrupted).", IsError: true})
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		if i+1 < len(h) && h[i+1].Role == llm.RoleUser {
+			// Prepend the missing results to the next user message.
+			h[i+1].Parts = append(missing, h[i+1].Parts...)
+		} else {
+			out = append(out, llm.Message{Role: llm.RoleUser, Parts: missing})
+		}
+	}
+	return out
+}

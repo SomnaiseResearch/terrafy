@@ -1,0 +1,176 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/llm/mock"
+	"github.com/SomnaiseResearch/terra/internal/permission"
+	"github.com/SomnaiseResearch/terra/internal/tools"
+)
+
+func newTestAgent(t *testing.T, turns ...mock.Turn) (*Agent, *mock.Provider, string, *[]Event) {
+	t.Helper()
+	dir := t.TempDir()
+	p := mock.New(turns...)
+	perms, err := permission.New(permission.Config{Mode: permission.ModeAuto, Root: dir, ProtectedPaths: []string{"**/*.tfstate"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &tools.Env{
+		Root: dir, WorkDir: dir,
+		Files: tools.NewFileTracker(), Checkpoints: tools.NewCheckpoints(), Todos: &tools.TodoList{},
+		OutputLimit: 30000,
+	}
+	var events []Event
+	a := New(Options{
+		Provider: p,
+		Model:    llm.ModelInfo{ID: "scripted", ContextWindow: 100000},
+		Tools:    tools.NewRegistry(tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{}, tools.BashTool{}),
+		Perms:    perms,
+		Env:      env,
+	}, func(e Event) { events = append(events, e) })
+	a.opts.Tools.Add(a.ContextTool())
+	return a, p, dir, &events
+}
+
+func TestToolLoopReadsAndAnswers(t *testing.T) {
+	a, p, dir, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "read", Input: map[string]any{"path": "main.tf"}}}},
+		mock.Turn{Text: "The file defines a bucket."},
+	)
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("resource \"aws_s3_bucket\" \"b\" {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "what is in main.tf?"); err != nil {
+		t.Fatal(err)
+	}
+	h := a.History()
+	if len(h) != 4 {
+		t.Fatalf("history has %d messages, want 4", len(h))
+	}
+	res := h[2].Parts[0]
+	if res.Kind != llm.PartToolResult || !strings.Contains(res.Text, "aws_s3_bucket") {
+		t.Fatalf("unexpected tool result: %+v", res)
+	}
+	if last := h[2].Parts[len(h[2].Parts)-1]; !strings.HasPrefix(last.Text, "[terra] turn") {
+		t.Fatalf("missing context meter, got %q", last.Text)
+	}
+	if len(p.Requests) != 2 {
+		t.Fatalf("made %d requests, want 2", len(p.Requests))
+	}
+}
+
+func TestForbiddenApplyIsRefused(t *testing.T) {
+	a, _, _, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "bash", Input: map[string]any{"command": "terraform apply -auto-approve"}}}},
+		mock.Turn{Text: "ok"},
+	)
+	if err := a.Run(context.Background(), "apply it"); err != nil {
+		t.Fatal(err)
+	}
+	res := a.History()[2].Parts[0]
+	if !res.IsError || !strings.Contains(res.Text, "Not allowed") {
+		t.Fatalf("apply was not refused: %+v", res)
+	}
+}
+
+func TestContextPrune(t *testing.T) {
+	a, _, dir, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "read", Input: map[string]any{"path": "big.tf"}}}},
+		mock.Turn{Calls: []mock.Call{{Name: "context", Input: map[string]any{"op": "prune", "messages": []int{2}, "note": "big.tf has 400 variables"}}}},
+		mock.Turn{Text: "done"},
+	)
+	big := strings.Repeat("variable \"x\" {}\n", 400)
+	if err := os.WriteFile(filepath.Join(dir, "big.tf"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "look at big.tf"); err != nil {
+		t.Fatal(err)
+	}
+	h := a.History()
+	got := h[2].Parts[0].Text
+	if got != "[pruned: big.tf has 400 variables]" {
+		t.Fatalf("prune not applied, got %q", got)
+	}
+	if h[2].Parts[0].ToolCallID != h[1].Parts[0].ToolCallID {
+		t.Fatal("tool call pairing broken")
+	}
+}
+
+func TestContextSummarize(t *testing.T) {
+	a, p, dir, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "read", Input: map[string]any{"path": "a.tf"}}}},
+		mock.Turn{Calls: []mock.Call{{Name: "context", Input: map[string]any{"op": "summarize", "from": 1, "to": 2, "summary": "a.tf is empty"}}}},
+		mock.Turn{Text: "done"},
+	)
+	_ = os.WriteFile(filepath.Join(dir, "a.tf"), []byte("# empty\n"), 0o644)
+	if err := a.Run(context.Background(), "check a.tf"); err != nil {
+		t.Fatal(err)
+	}
+	// The request after the edit must have valid structure.
+	req := p.Requests[len(p.Requests)-1]
+	for i, m := range req.Messages {
+		if i > 0 && m.Role == req.Messages[i-1].Role {
+			t.Fatalf("roles do not alternate at %d", i)
+		}
+	}
+	joined := ""
+	for _, m := range req.Messages {
+		joined += m.Text()
+	}
+	if !strings.Contains(joined, "<context-summary>") {
+		t.Fatal("summary missing from the next request")
+	}
+}
+
+type failingGate struct{ calls int }
+
+func (g *failingGate) Check(ctx context.Context, changed []string, emit func(Event)) (string, bool) {
+	g.calls++
+	if g.calls == 1 {
+		return "main.tf: missing required argument", false
+	}
+	return "all checks passed", true
+}
+
+func TestGateSendsAgentBack(t *testing.T) {
+	a, _, _, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "write", Input: map[string]any{"path": "main.tf", "content": "resource \"x\" \"y\" {}\n"}}}},
+		mock.Turn{Text: "written"},
+		mock.Turn{Text: "fixed"},
+	)
+	g := &failingGate{}
+	a.opts.Gate = g
+	if err := a.Run(context.Background(), "write main.tf"); err != nil {
+		t.Fatal(err)
+	}
+	if g.calls != 1 {
+		t.Fatalf("gate ran %d times, want 1 (no new changes after the fix)", g.calls)
+	}
+	h := a.History()
+	found := false
+	for _, m := range h {
+		if strings.Contains(m.Text(), "<quality-gate>") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("gate report was not sent to the model")
+	}
+}
+
+func TestSanitizeAddsMissingResults(t *testing.T) {
+	h := []llm.Message{
+		llm.UserText("hi"),
+		{Role: llm.RoleAssistant, Parts: []llm.Part{{Kind: llm.PartToolCall, ToolCallID: "c1", ToolName: "read"}}},
+	}
+	out := sanitize(h)
+	if len(out) != 3 || out[2].Parts[0].ToolCallID != "c1" {
+		t.Fatalf("sanitize did not add the missing result: %+v", out)
+	}
+}

@@ -62,7 +62,7 @@ func (p *Provider) ID() string { return p.o.ID }
 type wireMessage struct {
 	Role             string         `json:"role"`
 	Content          any            `json:"content"`
-	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	ReasoningContent *string        `json:"reasoning_content,omitempty"`
 	ToolCalls        []wireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string         `json:"tool_call_id,omitempty"`
 }
@@ -140,9 +140,12 @@ func (p *Provider) BuildBody(req *llm.Request) ([]byte, error) {
 		body["tools"] = tools
 	}
 	if p.o.ReasoningEffort && req.Effort != "" {
-		e := req.Effort
-		if e == "xhigh" || e == "max" {
-			e = "high"
+		e := llm.ClampEffort(llm.LookupModel(p.o.ID, req.Model), req.Effort)
+		if e == "" {
+			e = req.Effort
+			if e == "xhigh" || e == "max" {
+				e = "high"
+			}
 		}
 		body["reasoning_effort"] = e
 	}
@@ -190,7 +193,10 @@ func (p *Provider) convertMessages(req *llm.Request) []wireMessage {
 				wm.Content = text.String()
 			}
 			if p.o.ReplayReasoning {
-				wm.ReasoningContent = reasoning.String()
+				// Some servers (DeepSeek in thinking mode) reject assistant
+				// turns without the field, so send it even when empty.
+				r := reasoning.String()
+				wm.ReasoningContent = &r
 			}
 			if wm.Content == nil && len(wm.ToolCalls) == 0 {
 				continue

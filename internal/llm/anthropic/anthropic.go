@@ -158,9 +158,16 @@ func (p *Provider) buildParams(req *llm.Request, info llm.ModelInfo) sdk.BetaMes
 		if req.ShowThinking {
 			display = sdk.BetaThinkingConfigAdaptiveDisplaySummarized
 		}
+		// Thinking blocks are bound to the conversation prefix. Terra's
+		// context self-management and compaction edit history, so failing
+		// blocks are dropped instead of failing the request.
 		params.Thinking = sdk.BetaThinkingConfigParamUnion{
-			OfAdaptive: &sdk.BetaThinkingConfigAdaptiveParam{Display: display},
+			OfAdaptive: &sdk.BetaThinkingConfigAdaptiveParam{
+				Display:      display,
+				BlockBinding: sdk.BetaThinkingBlockBindingParam{PrefixMismatchBehavior: sdk.BetaThinkingPrefixMismatchBehaviorDropBlock},
+			},
 		}
+		params.Betas = append(params.Betas, sdk.AnthropicBetaThinkingBindingControls2026_08_01)
 		if e := llm.ClampEffort(info, req.Effort); e != "" {
 			params.OutputConfig = sdk.BetaOutputConfigParam{Effort: sdk.BetaOutputConfigEffort(e)}
 		}

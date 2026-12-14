@@ -50,6 +50,13 @@ var anthropicModels = []ModelInfo{
 	{ID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", ContextWindow: 200_000, MaxOutput: 64_000, InputPrice: 1, OutputPrice: 5, CacheReadPrice: 0.10},
 }
 
+// deepseekModels as reported by GET https://api.deepseek.com/models
+// (checked 2026-12-14). Prices are not shipped.
+var deepseekModels = []ModelInfo{
+	{ID: "deepseek-flash", Name: "DeepSeek V4.1 Flash", ContextWindow: 1_048_576, MaxOutput: 393_216, Reasoning: true, EffortLevels: []string{"low", "high", "max"}},
+	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", ContextWindow: 1_048_576, MaxOutput: 393_216, Reasoning: true, EffortLevels: []string{"low", "high", "max"}},
+}
+
 // ProviderPreset is a built-in provider configuration.
 type ProviderPreset struct {
 	ID              string
@@ -70,7 +77,7 @@ type ProviderPreset struct {
 var Presets = map[string]ProviderPreset{
 	"anthropic":  {ID: "anthropic", Type: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY", DefaultModel: "claude-opus-5-5"},
 	"openai":     {ID: "openai", Type: "openai", BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", MaxTokensField: "max_completion_tokens", ReasoningEffort: true},
-	"deepseek":   {ID: "deepseek", Type: "openai", BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", DefaultModel: "deepseek-chat"},
+	"deepseek":   {ID: "deepseek", Type: "openai", BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", DefaultModel: "deepseek-flash", ReasoningEffort: true, ReplayReasoning: true},
 	"openrouter": {ID: "openrouter", Type: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY"},
 	"gemini":     {ID: "gemini", Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY"},
 	"mistral":    {ID: "mistral", Type: "openai", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: "MISTRAL_API_KEY"},
@@ -105,6 +112,14 @@ func LookupModel(provider, id string) ModelInfo {
 				if m.CacheWritePrice == 0 {
 					m.CacheWritePrice = m.InputPrice * 1.25
 				}
+				return m
+			}
+		}
+	}
+	if provider == "deepseek" {
+		for _, m := range deepseekModels {
+			if m.ID == id {
+				m.Provider = provider
 				return m
 			}
 		}
