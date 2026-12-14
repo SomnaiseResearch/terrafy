@@ -474,6 +474,8 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 		m.ctxTokens, m.window, m.cost, m.total = ev.ContextTokens, ev.ContextWindow, ev.Cost, ev.Total
 	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
 		return m, tea.Println(renderNotice(ev))
+	case agent.EvGoal:
+		return m, tea.Println(renderGoal(ev, m.width))
 	case agent.EvError:
 		return m, tea.Println(t.Fg(t.Error).Render("  ✗ " + ev.Text))
 	case agent.EvTurnEnd:
@@ -567,6 +569,9 @@ func (m model) statusLine(w int) string {
 	}
 	if len(m.queue) > 0 {
 		parts = append(parts, t.Fg(t.Accent).Render(fmt.Sprintf("%d queued", len(m.queue))))
+	}
+	if g := m.app.Agent.CurrentGoal(); g != nil {
+		parts = append([]string{t.Fg(t.Primary).Render(fmt.Sprintf("◎ goal %d/%d", g.Rounds, g.MaxRounds))}, parts...)
 	}
 	right := strings.Join(parts, t.Faint.Render(" · "))
 	gap := w - lipgloss.Width(left) - lipgloss.Width(right)

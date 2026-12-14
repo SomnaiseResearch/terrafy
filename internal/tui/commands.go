@@ -37,6 +37,7 @@ var commands = []command{
 	{"map", "[dir]", "show the Terraform workspace"},
 	{"sandbox", "[status|start|stop]", "local cloud emulator"},
 	{"gate", "[on|off]", "quality gate before finishing"},
+	{"goal", "[text|clear]", "keep working until an independent check confirms the goal"},
 	{"compact", "[instructions]", "summarize the conversation now"},
 	{"clear", "", "start a fresh conversation"},
 	{"undo", "", "revert the files changed in the last turn"},
@@ -255,6 +256,27 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		}
 		b.WriteString(t.Faint.Render("  Resume one with " + brand.Binary + " -r <id>"))
 		return m, tea.Sequence(echo, m.say(b.String()))
+	case "goal":
+		switch {
+		case arg == "":
+			g := m.app.Agent.CurrentGoal()
+			if g == nil {
+				return m, tea.Sequence(echo, m.say(t.Faint.Render("  No goal is set. Use /goal <what must be true when Terrafy is done>.")))
+			}
+			line := fmt.Sprintf("  ◎ %s\n  round %d of %d", g.Text, g.Rounds, g.MaxRounds)
+			if g.LastReason != "" {
+				line += "\n  last check: " + g.LastReason
+			}
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Primary).Render(line)))
+		case arg == "clear" || arg == "off":
+			m.app.Agent.ClearGoal()
+			return m, tea.Sequence(echo, m.say(t.Faint.Render("  Goal cleared.")))
+		}
+		m.app.Agent.SetGoal(arg, 0)
+		if m.running {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Primary).Render("  ◎ Goal set. It is checked when the current turn ends.")))
+		}
+		return m, tea.Sequence(echo, m.startRun("Work toward this goal until it is achieved, and verify it with tools:\n\n"+arg))
 	case "compact":
 		if m.running {
 			return busy()

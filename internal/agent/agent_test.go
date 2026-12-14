@@ -201,3 +201,68 @@ func TestCompactSharesTheCachedPrefix(t *testing.T) {
 		t.Errorf("history after compaction: %+v", h)
 	}
 }
+
+func TestGoalKeepsWorkingUntilAchieved(t *testing.T) {
+	a, p, _, events := newTestAgent(t,
+		mock.Turn{Text: "I wrote the bucket."},
+		mock.Turn{Text: `{"achieved": false, "reason": "validate was never run", "next": "run terraform validate"}`},
+		mock.Turn{Text: "Validated, it passes."},
+		mock.Turn{Text: "```json\n{\"achieved\": true, \"reason\": \"validate passed\", \"next\": \"\"}\n```"},
+	)
+	a.SetGoal("A validated S3 bucket", 3)
+	if err := a.Run(context.Background(), "Create the bucket"); err != nil {
+		t.Fatal(err)
+	}
+	var verdicts []Event
+	for _, e := range *events {
+		if e.Kind == EvGoal {
+			verdicts = append(verdicts, e)
+		}
+	}
+	if len(verdicts) != 2 || verdicts[0].GoalAchieved || !verdicts[1].GoalAchieved || verdicts[0].GoalNext != "run terraform validate" {
+		t.Fatalf("goal events: %+v", verdicts)
+	}
+	if a.CurrentGoal() != nil {
+		t.Error("goal still active after it was achieved")
+	}
+	found := false
+	for _, m := range a.History() {
+		if strings.Contains(m.Text(), "validate was never run") {
+			found = true
+		}
+		if strings.Contains(m.Text(), "<goal-check>") {
+			t.Error("the goal check prompt leaked into the history")
+		}
+	}
+	if !found {
+		t.Error("the reviewer's reason was not sent back to the agent")
+	}
+	if len(p.Requests) != 4 {
+		t.Errorf("requests: %d", len(p.Requests))
+	}
+}
+
+func TestGoalStopsAfterBudget(t *testing.T) {
+	a, _, _, events := newTestAgent(t,
+		mock.Turn{Text: "attempt 1"},
+		mock.Turn{Text: `{"achieved": false, "reason": "not yet"}`},
+		mock.Turn{Text: "attempt 2"},
+		mock.Turn{Text: "no json at all"},
+	)
+	a.SetGoal("impossible", 1)
+	if err := a.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range *events {
+		if e.Kind == EvGoal {
+			n++
+			if e.GoalAchieved {
+				t.Error("an unreadable verdict counted as achieved")
+			}
+		}
+	}
+	if n != 2 || a.CurrentGoal() != nil {
+		t.Fatalf("goal checks %d, goal %+v", n, a.CurrentGoal())
+	}
+}

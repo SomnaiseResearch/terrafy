@@ -78,6 +78,14 @@ func (h *headless) emit(e agent.Event) {
 		if h.format == "text" {
 			lipgloss.Fprintln(h.err, t.Fg(t.Accent).Render("  ! ")+e.Text)
 		}
+	case agent.EvGoal:
+		if h.format == "text" {
+			if e.GoalAchieved {
+				lipgloss.Fprintln(h.err, t.Fg(t.Success).Render("  ◎ goal achieved: ")+e.Text)
+			} else {
+				lipgloss.Fprintln(h.err, t.Fg(t.Warning).Render(fmt.Sprintf("  ◎ goal not yet (round %d of %d): ", e.GoalRound+1, e.GoalMax))+e.Text)
+			}
+		}
 	case agent.EvError:
 		h.errText = e.Text
 		if h.format == "text" {
@@ -117,6 +125,8 @@ func (h *headless) streamJSON(e agent.Event) {
 		m["type"], m["usage"], m["total"], m["cost_usd"], m["context_tokens"] = "usage", e.Usage, e.Total, e.Cost, e.ContextTokens
 	case agent.EvNotice, agent.EvRetry, agent.EvCompaction:
 		m["type"], m["text"] = "notice", e.Text
+	case agent.EvGoal:
+		m["type"], m["achieved"], m["reason"], m["next"], m["round"] = "goal", e.GoalAchieved, e.Text, e.GoalNext, e.GoalRound
 	case agent.EvError:
 		m["type"], m["error"] = "error", e.Text
 	case agent.EvTurnEnd:
@@ -168,6 +178,9 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 				prompt = c.Expand(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(prompt, "/"), fields[0])))
 			}
 		}
+	}
+	if f.goal != "" {
+		a.Agent.SetGoal(f.goal, f.goalRounds)
 	}
 	runErr := a.Agent.Run(runCtx, prompt)
 	total, cost, _ := a.Agent.Usage()

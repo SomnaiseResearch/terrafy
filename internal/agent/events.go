@@ -27,6 +27,7 @@ const (
 	EvRetry
 	EvNotice
 	EvCompaction
+	EvGoal // a goal check finished (see GoalAchieved)
 	EvTurnEnd
 	EvError
 )
@@ -59,6 +60,11 @@ type Event struct {
 	ContextWindow int
 	StopReason    llm.StopReason
 	Err           error
+	// Goal checks.
+	GoalAchieved bool
+	GoalNext     string
+	GoalRound    int
+	GoalMax      int
 }
 
 // ApprovalRequest asks the user to approve an action.

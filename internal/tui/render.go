@@ -327,6 +327,22 @@ func renderNotice(ev agent.Event) string {
 	return t.Faint.Render("  · " + ev.Text)
 }
 
+// renderGoal shows the verdict of a goal check.
+func renderGoal(ev agent.Event, width int) string {
+	t := ui.Current()
+	inner := max(min(width, 100)-6, 30)
+	if ev.GoalAchieved {
+		head := t.Fg(t.Success).Bold(true).Render("◎ Goal achieved")
+		return "\n  " + head + "\n" + indent(lipgloss.NewStyle().Width(inner).Render(ev.Text), "    ") + "\n"
+	}
+	head := t.Fg(t.Warning).Bold(true).Render(fmt.Sprintf("◎ Goal not achieved yet · round %d of %d", ev.GoalRound+1, ev.GoalMax))
+	body := ev.Text
+	if ev.GoalNext != "" {
+		body += "\nNext: " + ev.GoalNext
+	}
+	return "\n  " + head + "\n" + t.Faint.Render(indent(lipgloss.NewStyle().Width(inner).Render(body), "    ")) + "\n"
+}
+
 // inputSummary describes a pending tool call while its input streams.
 func inputSummary(raw json.RawMessage) string {
 	var m map[string]any

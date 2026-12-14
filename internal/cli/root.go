@@ -41,6 +41,8 @@ type rootFlags struct {
 	allow        []string
 	theme        string
 	target       string
+	goal         string
+	goalRounds   int
 }
 
 // exitError carries a process exit code.
@@ -77,6 +79,13 @@ func newRoot() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f.printSet = cmd.Flags().Changed("print")
 			prompt := strings.Join(args, " ")
+			if f.goal != "" && !f.printSet {
+				// A goal runs to completion without the interface.
+				f.printSet = true
+				if prompt == "" {
+					prompt = f.goal
+				}
+			}
 			if f.printSet {
 				if f.print != "" {
 					prompt = strings.TrimSpace(f.print + " " + prompt)
@@ -113,6 +122,8 @@ func newRoot() *cobra.Command {
 	fl.StringSliceVar(&f.allow, "allow", nil, "extra allow rule, e.g. 'bash(terraform plan*)' (repeatable)")
 	fl.StringVar(&f.theme, "theme", "", "color theme: auto, dark or light")
 	fl.StringVar(&f.target, "target", "", "deployment target: sandbox (local emulator only), cloud (real accounts, every apply confirmed) or none (plan only)")
+	fl.StringVar(&f.goal, "goal", "", "keep working until an independent check confirms this goal (implies headless mode when no prompt is given)")
+	fl.IntVar(&f.goalRounds, "goal-rounds", 0, "how often the goal check may send the agent back to work (default 8)")
 
 	cmd.AddCommand(newDoctorCmd(), newVersionCmd(), newSessionsCmd(), newConfigCmd())
 	for _, fn := range extraCommands {

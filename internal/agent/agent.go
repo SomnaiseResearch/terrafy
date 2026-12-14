@@ -58,6 +58,7 @@ type Agent struct {
 	changed   map[string]bool
 	gateRound int
 	pending   []ContextEdit
+	goal      *Goal
 	requests  int
 	started   time.Time
 	reminders []string
@@ -280,7 +281,10 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 		}
 	}
 	a.append(llm.UserText(a.takeReminders() + text))
-	return a.loop(ctx)
+	if err := a.loop(ctx); err != nil {
+		return err
+	}
+	return a.pursueGoal(ctx)
 }
 
 // Continue resumes the loop without a new user message, e.g. after an error.
