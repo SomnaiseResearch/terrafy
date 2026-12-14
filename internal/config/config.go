@@ -183,7 +183,9 @@ type Sandbox struct {
 	Endpoint string `toml:"endpoint" json:"endpoint,omitempty"`
 }
 
-// Cloud configures read-only cloud context.
+// Cloud configures read-only cloud context (the cloud_context tool). Set
+// enabled = false to keep the agent out of an account entirely; profile,
+// region, subscription and project are the defaults it uses.
 type Cloud struct {
 	AWS   AWSCloud   `toml:"aws" json:"aws"`
 	Azure AzureCloud `toml:"azure" json:"azure"`
@@ -274,6 +276,12 @@ func Defaults() *Config {
 		Sandbox:    Sandbox{Engine: "auto"},
 		UI:         UI{Theme: "auto", ShowThinking: true},
 		Web:        Web{Search: "auto"},
+		Policy:     Policy{Profile: "baseline"},
+		Cloud: Cloud{
+			AWS:   AWSCloud{Enabled: true},
+			Azure: AzureCloud{Enabled: true},
+			GCP:   GCPCloud{Enabled: true},
+		},
 		Context: Context{
 			Management:      "self",
 			ProjectFiles:    []string{brand.ProjectFile, "AGENTS.md", "CLAUDE.md"},

@@ -59,7 +59,7 @@ var untrustedAllowed = map[string]bool{
 	"scanners":          true,
 	"ui":                true,
 	"context":           true,
-	"cloud":             true,
+	"cloud":             true, // filtered further: may only disable clouds
 	"permissions":       true, // filtered further: only stricter rules survive
 	"policy":            true, // filtered further: no custom policy directories
 	"target":            true, // filtered further: may not unlock real clouds
@@ -222,6 +222,52 @@ func filterUntrusted(m map[string]any) []string {
 		if _, ok := p["dirs"]; ok {
 			dropped = append(dropped, "policy.dirs")
 			delete(p, "dirs")
+		}
+		if p["profile"] == "off" {
+			dropped = append(dropped, "policy.profile")
+			delete(p, "profile")
+		}
+	}
+	// Checks may be tightened by an untrusted project, never switched off.
+	if g, ok := m["gate"].(map[string]any); ok {
+		for _, k := range []string{"enabled", "validate", "lint", "security"} {
+			if v, ok := g[k]; ok && v != true {
+				dropped = append(dropped, "gate."+k)
+				delete(g, k)
+			}
+		}
+		if v, ok := g["fail_on"].(string); ok && v != "high" && v != "medium" && v != "low" {
+			dropped = append(dropped, "gate.fail_on")
+			delete(g, "fail_on")
+		}
+		if v, ok := g["max_rounds"].(int64); ok && v < 1 {
+			dropped = append(dropped, "gate.max_rounds")
+			delete(g, "max_rounds")
+		}
+	}
+	if sc, ok := m["scanners"].(map[string]any); ok {
+		if _, ok := sc["disabled"]; ok {
+			dropped = append(dropped, "scanners.disabled")
+			delete(sc, "disabled")
+		}
+	}
+	if c, ok := m["cloud"].(map[string]any); ok {
+		// Profiles, subscriptions and projects pick credentials and
+		// accounts; an untrusted project may only turn cloud context off.
+		for name, v := range c {
+			sec, ok := v.(map[string]any)
+			if !ok {
+				dropped = append(dropped, "cloud."+name)
+				delete(c, name)
+				continue
+			}
+			for k, val := range sec {
+				if k == "enabled" && val == false {
+					continue
+				}
+				dropped = append(dropped, "cloud."+name+"."+k)
+				delete(sec, k)
+			}
 		}
 	}
 	if v, ok := m["target"].(string); ok && v == "cloud" {

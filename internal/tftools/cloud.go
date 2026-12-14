@@ -62,11 +62,21 @@ func (t CloudTool) command(in cloudInput) ([]string, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
+	cc := t.E.Cfg.Cloud
 	switch in.Cloud {
 	case "aws":
+		if !cc.AWS.Enabled {
+			return nil, fmt.Errorf("cloud context for AWS is disabled in the configuration ([cloud.aws] enabled = false)")
+		}
+		if in.Region == "" {
+			in.Region = cc.AWS.Region
+		}
 		region := []string{}
 		if in.Region != "" {
 			region = []string{"--region", in.Region}
+		}
+		if cc.AWS.Profile != "" {
+			region = append(region, "--profile", cc.AWS.Profile)
 		}
 		switch in.Op {
 		case "identity":
@@ -83,11 +93,18 @@ func (t CloudTool) command(in cloudInput) ([]string, error) {
 			return append([]string{"aws", "cloudcontrol", "get-resource", "--type-name", in.Type, "--identifier", in.ID, "--output", "json"}, region...), nil
 		}
 	case "azure":
+		if !cc.Azure.Enabled {
+			return nil, fmt.Errorf("cloud context for Azure is disabled in the configuration ([cloud.azure] enabled = false)")
+		}
+		sub := []string{}
+		if cc.Azure.Subscription != "" {
+			sub = []string{"--subscription", cc.Azure.Subscription}
+		}
 		switch in.Op {
 		case "identity":
-			return []string{"az", "account", "show", "-o", "json"}, nil
+			return append([]string{"az", "account", "show", "-o", "json"}, sub...), nil
 		case "inventory":
-			cmd := []string{"az", "resource", "list", "-o", "json"}
+			cmd := append([]string{"az", "resource", "list", "-o", "json"}, sub...)
 			if in.Scope != "" {
 				cmd = append(cmd, "--resource-group", in.Scope)
 			}
@@ -99,15 +116,21 @@ func (t CloudTool) command(in cloudInput) ([]string, error) {
 			if in.ID == "" {
 				return nil, fmt.Errorf("describe needs the resource id")
 			}
-			return []string{"az", "resource", "show", "--ids", in.ID, "-o", "json"}, nil
+			return append([]string{"az", "resource", "show", "--ids", in.ID, "-o", "json"}, sub...), nil
 		}
 	case "gcp":
+		if !cc.GCP.Enabled {
+			return nil, fmt.Errorf("cloud context for Google Cloud is disabled in the configuration ([cloud.gcp] enabled = false)")
+		}
+		if in.Scope == "" {
+			in.Scope = cc.GCP.Project
+		}
 		switch in.Op {
 		case "identity":
 			return []string{"gcloud", "config", "list", "--format=json"}, nil
 		case "inventory", "describe":
 			if in.Scope == "" {
-				return nil, fmt.Errorf("gcp needs scope = project id")
+				return nil, fmt.Errorf("gcp needs scope = project id (or [cloud.gcp] project in the configuration)")
 			}
 			cmd := []string{"gcloud", "asset", "search-all-resources", "--scope=projects/" + in.Scope, "--format=json"}
 			if in.Type != "" {
