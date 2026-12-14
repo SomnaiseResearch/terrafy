@@ -35,6 +35,10 @@ type Options struct {
 	DeployEngine string
 	// Deployer is set by Run from DeployEngine.
 	Deployer *Deployer
+	// States checks State tasks; Run sets it and builds their start states.
+	States      *StateChecker
+	startStates map[string][]byte
+	stateErrors map[string]string
 }
 
 // Run executes every task with every variant and checks the results.
@@ -69,6 +73,25 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 
 	if runner != nil {
 		prewarm(ctx, runner, o.WorkDir, o.Progress)
+	}
+	o.States = &StateChecker{Engine: o.DeployEngine, Home: home, Runner: runner}
+	o.startStates, o.stateErrors = map[string][]byte{}, map[string]string{}
+	for _, t := range o.Tasks {
+		if !t.State {
+			continue
+		}
+		if o.Progress != nil {
+			o.Progress("deploying the start state of " + t.ID + " in the sandbox")
+		}
+		st, err := o.States.Build(ctx, t, o.WorkDir)
+		if err != nil {
+			o.stateErrors[t.ID] = "state setup: " + err.Error()
+			continue
+		}
+		o.startStates[t.ID] = st
+	}
+
+	if runner != nil {
 	}
 	type job struct {
 		task    Task
@@ -128,6 +151,24 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		res.AgentError = err.Error()
 		return res
 	}
+	if t.State {
+		st, ok := o.startStates[t.ID]
+		if !ok {
+			res.AgentError = o.stateErrors[t.ID]
+			if res.AgentError == "" {
+				res.AgentError = "state setup: no start state"
+			}
+			return res
+		}
+		if err := os.WriteFile(filepath.Join(ws, "terraform.tfstate"), st, 0o644); err != nil {
+			res.AgentError = err.Error()
+			return res
+		}
+		if err := os.WriteFile(startStatePath(ws), st, 0o644); err != nil {
+			res.AgentError = err.Error()
+			return res
+		}
+	}
 
 	var mu sync.Mutex
 	emit := func(ev agent.Event) {
@@ -180,6 +221,9 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 	_ = os.RemoveAll(checkDir)
 	if err := copyTerraform(ws, checkDir); err == nil {
 		res.Checks = Check(ctx, t, checkDir, runner)
+		if t.State && o.States != nil {
+			o.States.Check(ctx, t, ws, startStatePath(ws), &res.Checks)
+		}
 		if o.Deployer != nil {
 			o.Deployer.Check(ctx, t, checkDir, &res.Checks)
 		}
@@ -245,6 +289,7 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 	if deployEngine != "" && runner != nil {
 		deployer = &Deployer{Engine: deployEngine, Home: home, Runner: runner}
 	}
+	states := &StateChecker{Engine: deployEngine, Home: home, Runner: runner}
 	out := make([]Result, len(results))
 	for i, r := range results {
 		out[i] = r
@@ -257,6 +302,9 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 			dir = r.Workspace
 		}
 		out[i].Checks = Check(ctx, t, dir, runner)
+		if t.State {
+			states.Check(ctx, t, r.Workspace, startStatePath(r.Workspace), &out[i].Checks)
+		}
 		if deployer != nil {
 			deployer.Check(ctx, t, dir, &out[i].Checks)
 		}

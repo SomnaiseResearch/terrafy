@@ -62,6 +62,12 @@ type Task struct {
 	// IntentDirs merges several directories for the intent checks; every
 	// resource and output carries its dir.
 	IntentDirs []string `yaml:"intent_dirs" json:"intent_dirs,omitempty"`
+	// State deploys the start files in the local sandbox before the runs
+	// and gives every run the resulting terraform.tfstate; the result is
+	// then planned against it (see StateChecker). Single root module only.
+	State bool `yaml:"state" json:"state,omitempty"`
+	// AllowDestroy lists addresses the change may destroy or replace.
+	AllowDestroy []string `yaml:"allow_destroy" json:"allow_destroy,omitempty"`
 }
 
 // LoadTasks reads every *.yaml task in dir.
@@ -126,6 +132,10 @@ type Checks struct {
 	Pass bool `json:"pass"`
 	// Deploy is the optional sandbox deployment (see Deployer): pass,
 	// fail, skip or gap; empty when it did not run.
+	// State is the check against the start state of a State task: pass,
+	// fail or skip, with the objects the change would destroy or drop.
+	State           string   `json:"state,omitempty"`
+	StateIssues     []string `json:"state_issues,omitempty"`
 	Deploy          string   `json:"deploy,omitempty"`
 	DeployNote      string   `json:"deploy_note,omitempty"`
 	DeployErrors    []string `json:"deploy_errors,omitempty"`
@@ -574,6 +584,9 @@ func Markdown(results []Result, model string, started time.Time) string {
 		}
 		if r.Checks.Suppressions > 0 {
 			notes = append(notes, fmt.Sprintf("%d suppression(s)", r.Checks.Suppressions))
+		}
+		if len(r.Checks.StateIssues) > 0 {
+			notes = append(notes, "state: "+strings.Join(trimList(r.Checks.StateIssues, 3), "; "))
 		}
 		switch r.Checks.Deploy {
 		case DeployFail:

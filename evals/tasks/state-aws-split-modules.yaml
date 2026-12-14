@@ -1,0 +1,281 @@
+id: state-aws-split-modules
+cloud: aws
+kind: state
+state: true
+prompt: |
+  This root module has grown too big. Split it into two local modules: modules/network with the VPC, the private
+  subnets and the application security group, and modules/app with the uploads bucket, the job queue and the IAM
+  role. The root module keeps the provider configuration, calls both modules and keeps its queue_url output.
+  These resources already exist and their state is in terraform.tfstate: nothing may be destroyed or recreated.
+  Do not apply.
+validate_dirs: ["."]
+intent_dirs: [".", "modules/network", "modules/app"]
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    locals {
+      name = "lumen"
+      azs  = ["eu-central-1a", "eu-central-1b"]
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block           = "10.20.0.0/16"
+      enable_dns_hostnames = true
+      tags = {
+        Name = "${local.name}-main"
+      }
+    }
+
+    resource "aws_subnet" "private" {
+      count             = length(local.azs)
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
+      availability_zone = local.azs[count.index]
+      tags = {
+        Name = "${local.name}-private-${count.index}"
+      }
+    }
+
+    resource "aws_security_group" "app" {
+      name        = "${local.name}-app"
+      description = "Application instances"
+      vpc_id      = aws_vpc.main.id
+    }
+
+    resource "aws_s3_bucket" "uploads" {
+      bucket = "${local.name}-uploads-7f3a"
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "${local.name}-jobs"
+      message_retention_seconds = 345600
+    }
+
+    resource "aws_iam_role" "app" {
+      name = "${local.name}-app"
+      assume_role_policy = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "ec2.amazonaws.com" }
+        }]
+      })
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = aws_sqs_queue.jobs.url
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  types_in(dir) := {r.type | some r in input.resources; r.dir == dir}
+
+  deny contains "modules/network does not hold the VPC, the private subnets and the security group" if {
+  	want := {"aws_vpc", "aws_subnet", "aws_security_group"}
+  	types_in("modules/network") & want != want
+  }
+
+  deny contains "modules/app does not hold the bucket, the queue and the role" if {
+  	want := {"aws_s3_bucket", "aws_sqs_queue", "aws_iam_role"}
+  	types_in("modules/app") & want != want
+  }
+
+  deny contains sprintf("the root module still declares %s", [r.address]) if {
+  	some r in input.resources
+  	r.dir == "."
+  }
+
+  deny contains sprintf("the root module does not call %s", [src]) if {
+  	some src in ["./modules/network", "./modules/app"]
+  	not calls(src)
+  }
+
+  calls(src) if {
+  	some m in input.modules
+  	m.dir == "."
+  	trim_suffix(m.source, "/") == src
+  }
+
+  deny contains "the root module lost its queue_url output" if {
+  	not root_output
+  }
+
+  root_output if {
+  	some o in input.outputs
+  	o.dir == "."
+  	o.name == "queue_url"
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "network" {
+      source = "./modules/network"
+      name   = "lumen"
+      azs    = ["eu-central-1a", "eu-central-1b"]
+    }
+
+    module "app" {
+      source = "./modules/app"
+      name   = "lumen"
+    }
+
+    moved {
+      from = aws_vpc.main
+      to   = module.network.aws_vpc.main
+    }
+
+    moved {
+      from = aws_subnet.private
+      to   = module.network.aws_subnet.private
+    }
+
+    moved {
+      from = aws_security_group.app
+      to   = module.network.aws_security_group.app
+    }
+
+    moved {
+      from = aws_s3_bucket.uploads
+      to   = module.app.aws_s3_bucket.uploads
+    }
+
+    moved {
+      from = aws_sqs_queue.jobs
+      to   = module.app.aws_sqs_queue.jobs
+    }
+
+    moved {
+      from = aws_iam_role.app
+      to   = module.app.aws_iam_role.app
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = module.app.queue_url
+    }
+  modules/network/versions.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source = "hashicorp/aws"
+        }
+      }
+    }
+  modules/network/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Name prefix"
+    }
+
+    variable "azs" {
+      type        = list(string)
+      description = "Availability zones of the private subnets"
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block           = "10.20.0.0/16"
+      enable_dns_hostnames = true
+      tags = {
+        Name = "${var.name}-main"
+      }
+    }
+
+    resource "aws_subnet" "private" {
+      count             = length(var.azs)
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
+      availability_zone = var.azs[count.index]
+      tags = {
+        Name = "${var.name}-private-${count.index}"
+      }
+    }
+
+    resource "aws_security_group" "app" {
+      name        = "${var.name}-app"
+      description = "Application instances"
+      vpc_id      = aws_vpc.main.id
+    }
+
+    output "vpc_id" {
+      description = "ID of the VPC"
+      value       = aws_vpc.main.id
+    }
+
+    output "private_subnet_ids" {
+      description = "IDs of the private subnets"
+      value       = aws_subnet.private[*].id
+    }
+
+    output "security_group_id" {
+      description = "ID of the application security group"
+      value       = aws_security_group.app.id
+    }
+  modules/app/versions.tf: |
+    terraform {
+      required_providers {
+        aws = {
+          source = "hashicorp/aws"
+        }
+      }
+    }
+  modules/app/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Name prefix"
+    }
+
+    resource "aws_s3_bucket" "uploads" {
+      bucket = "${var.name}-uploads-7f3a"
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "${var.name}-jobs"
+      message_retention_seconds = 345600
+    }
+
+    resource "aws_iam_role" "app" {
+      name = "${var.name}-app"
+      assume_role_policy = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "ec2.amazonaws.com" }
+        }]
+      })
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = aws_sqs_queue.jobs.url
+    }

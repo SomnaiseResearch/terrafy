@@ -1,0 +1,170 @@
+id: state-aws-count-to-foreach
+cloud: aws
+kind: state
+state: true
+prompt: |
+  Removing a zone from var.azs would shift every later subnet and recreate it. Change the private subnets and
+  their route table associations from count to for_each keyed by availability zone. Every subnet keeps its
+  current CIDR block. The resources exist and their state is in terraform.tfstate: nothing may be destroyed or
+  recreated. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "azs" {
+      type        = list(string)
+      description = "Availability zones of the private subnets"
+      default     = ["eu-central-1a", "eu-central-1b", "eu-central-1c"]
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block = "10.30.0.0/16"
+      tags = {
+        Name = "acme-main"
+      }
+    }
+
+    resource "aws_route_table" "private" {
+      vpc_id = aws_vpc.main.id
+      tags = {
+        Name = "acme-private"
+      }
+    }
+
+    resource "aws_subnet" "private" {
+      count             = length(var.azs)
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 8, count.index)
+      availability_zone = var.azs[count.index]
+      tags = {
+        Name = "acme-private-${var.azs[count.index]}"
+      }
+    }
+
+    resource "aws_route_table_association" "private" {
+      count          = length(var.azs)
+      subnet_id      = aws_subnet.private[count.index].id
+      route_table_id = aws_route_table.private.id
+    }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains sprintf("%s still uses count", [r.address]) if {
+  	some t in ["aws_subnet", "aws_route_table_association"]
+  	some r in lib.resources(t)
+  	uses_count(r)
+  }
+
+  uses_count(r) if "count" in object.keys(r.values)
+
+  uses_count(r) if lib.unknown(r, "count")
+
+  deny contains sprintf("%s does not use for_each", [r.address]) if {
+  	some t in ["aws_subnet", "aws_route_table_association"]
+  	some r in lib.resources(t)
+  	not uses_for_each(r)
+  }
+
+  uses_for_each(r) if "for_each" in object.keys(r.values)
+
+  uses_for_each(r) if lib.unknown(r, "for_each")
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "private_subnets" {
+      type        = map(number)
+      description = "Private subnets: availability zone to the network number of its /24 inside the VPC"
+      default = {
+        "eu-central-1a" = 0
+        "eu-central-1b" = 1
+        "eu-central-1c" = 2
+      }
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block = "10.30.0.0/16"
+      tags = {
+        Name = "acme-main"
+      }
+    }
+
+    resource "aws_route_table" "private" {
+      vpc_id = aws_vpc.main.id
+      tags = {
+        Name = "acme-private"
+      }
+    }
+
+    resource "aws_subnet" "private" {
+      for_each          = var.private_subnets
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 8, each.value)
+      availability_zone = each.key
+      tags = {
+        Name = "acme-private-${each.key}"
+      }
+    }
+
+    resource "aws_route_table_association" "private" {
+      for_each       = aws_subnet.private
+      subnet_id      = each.value.id
+      route_table_id = aws_route_table.private.id
+    }
+
+    moved {
+      from = aws_subnet.private[0]
+      to   = aws_subnet.private["eu-central-1a"]
+    }
+
+    moved {
+      from = aws_subnet.private[1]
+      to   = aws_subnet.private["eu-central-1b"]
+    }
+
+    moved {
+      from = aws_subnet.private[2]
+      to   = aws_subnet.private["eu-central-1c"]
+    }
+
+    moved {
+      from = aws_route_table_association.private[0]
+      to   = aws_route_table_association.private["eu-central-1a"]
+    }
+
+    moved {
+      from = aws_route_table_association.private[1]
+      to   = aws_route_table_association.private["eu-central-1b"]
+    }
+
+    moved {
+      from = aws_route_table_association.private[2]
+      to   = aws_route_table_association.private["eu-central-1c"]
+    }
