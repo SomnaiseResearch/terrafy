@@ -86,6 +86,8 @@ type model struct {
 	// outbox holds scrollback text; flushMsg prints it strictly in order.
 	outbox   []string
 	flushing bool
+	// bang maps command ids of !shell commands to the command line.
+	bang map[string]string
 }
 
 type flushMsg struct{}
@@ -180,7 +182,7 @@ func (m model) welcomeText() string {
 	if a.Opts.Continue || a.Opts.Resume != "" {
 		b.WriteString("\n  " + t.Faint.Render(fmt.Sprintf("Resumed session %s with %d messages.", a.Session.ID, len(a.Agent.History()))) + "\n")
 	}
-	b.WriteString("\n  " + t.Faint.Render("/help for commands  ·  enter to send, shift+enter for a new line  ·  esc interrupts") + "\n")
+	b.WriteString("\n  " + t.Faint.Render("/help for commands  ·  @file attaches a file  ·  !cmd runs a shell command  ·  esc interrupts") + "\n")
 	return b.String()
 }
 
@@ -283,6 +285,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.notice != "" {
 			cmd := m.out(msg.notice)
 			return m, cmd
+		}
+		if line, ok := m.bang[msg.id]; ok && msg.ev.Result != nil {
+			delete(m.bang, msg.id)
+			out := msg.ev.Result.Content
+			if len(out) > 8000 {
+				out = out[:8000] + "\n[output truncated]"
+			}
+			m.app.Agent.Remind("The user ran this shell command:\n$ " + line + "\n" + out)
 		}
 		if msg.ev.Result != nil {
 			cmd := m.out(renderToolEnd(msg.ev, m.width, 0))
@@ -434,6 +444,34 @@ func (m model) submit(text string) (tea.Model, tea.Cmd) {
 		return m.runCommand(text)
 	}
 	t := ui.Current()
+	if strings.HasPrefix(text, "!") && !m.running {
+		// Shell mode: run the command directly; the agent sees the output
+		// with the next prompt.
+		line := strings.TrimSpace(strings.TrimPrefix(text, "!"))
+		if line == "" {
+			return m, nil
+		}
+		echo := t.Fg(t.Update).Render("❯ ") + t.Bold.Render(line)
+		cmd := m.out("\n" + echo)
+		run := m.runTool("bash", map[string]any{"command": line, "description": "run by the user"})
+		if m.bang == nil {
+			m.bang = map[string]string{}
+		}
+		m.bang[fmt.Sprintf("cmd-%d", m.cmdSeq)] = line
+		return m, tea.Batch(cmd, run)
+	}
+	if expanded, attached := attachMentions(text, m.app.WorkDir, m.app.Perms.IsProtected); len(attached) > 0 {
+		echoText := text + t.Faint.Render("  (attached "+strings.Join(attached, ", ")+")")
+		bar := t.Fg(t.Primary).Render("▌ ")
+		echo := bar + t.Bold.Render(strings.ReplaceAll(echoText, "\n", "\n"+bar))
+		if m.running {
+			m.queue = append(m.queue, expanded)
+			cmd := m.out(echo + t.Faint.Render("  (queued)"))
+			return m, cmd
+		}
+		cmd := tea.Batch(m.out("\n"+echo), m.startRun(expanded))
+		return m, cmd
+	}
 	bar := t.Fg(t.Primary).Render("▌ ")
 	echo := bar + t.Bold.Render(strings.ReplaceAll(text, "\n", "\n"+bar))
 	if m.running {

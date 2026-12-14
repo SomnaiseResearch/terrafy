@@ -1,7 +1,11 @@
 package tui
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +15,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terra/internal/textsafe"
 	"github.com/SomnaiseResearch/terra/internal/ui"
 )
 
@@ -191,6 +196,36 @@ func workspaceLine(root string) string {
 		s += t.Faint.Render("  ·  ") + strings.Join(ps, t.Faint.Render(", "))
 	}
 	return s
+}
+
+var mentionRE = regexp.MustCompile(`(?:^|\s)@([^\s]+)`)
+
+// attachMentions appends the content of files mentioned as @path to the
+// prompt. Protected paths (state, credentials) and large or binary files
+// are skipped.
+func attachMentions(text, workDir string, protected func(string) bool) (string, []string) {
+	var attached []string
+	var b strings.Builder
+	b.WriteString(text)
+	for _, m := range mentionRE.FindAllStringSubmatch(text, 10) {
+		rel := strings.TrimRight(m[1], ".,;:!?)")
+		abs := rel
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(workDir, rel)
+		}
+		st, err := os.Stat(abs)
+		if err != nil || st.IsDir() || st.Size() > 200_000 || (protected != nil && protected(abs)) {
+			continue
+		}
+		data, err := os.ReadFile(abs)
+		if err != nil || bytes.IndexByte(data, 0) >= 0 {
+			continue
+		}
+		content, _ := textsafe.Reveal(string(data))
+		fmt.Fprintf(&b, "\n\n<file path=%q>\n%s\n</file>", rel, strings.TrimRight(content, "\n"))
+		attached = append(attached, rel)
+	}
+	return b.String(), attached
 }
 
 // sessionSummary is printed when the interface closes.
