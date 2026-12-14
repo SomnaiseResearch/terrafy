@@ -19,6 +19,8 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/buildinfo"
 
 	// Extensions register themselves with the app.
+	_ "github.com/SomnaiseResearch/terra/internal/mcpclient"
+	_ "github.com/SomnaiseResearch/terra/internal/skills"
 	_ "github.com/SomnaiseResearch/terra/internal/tftools"
 )
 

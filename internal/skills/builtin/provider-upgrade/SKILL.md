@@ -1,0 +1,17 @@
+---
+name: provider-upgrade
+description: "Upgrade a provider across major versions (for example hashicorp/aws 5 to 6, azurerm 3 to 4, google 6 to 7) without surprise replacements."
+---
+# Upgrading providers
+
+1. Find the current constraint and locked version (`tf_map`, `.terraform.lock.hcl`).
+2. Read the upgrade guide: `tf_docs` with kind=guide; guides are named like `version-6-upgrade` (aws), `4.0-upgrade-guide` (azurerm), `version_7_upgrade` (google). If the slug differs, search with `web_search` for "terraform provider <name> upgrade guide <version>".
+3. List removed and renamed arguments that this code uses: compare `tf_schema` for each resource type in the code under the new version (pass version) with the code.
+4. Change the constraint (for example `~> 6.0`), then `tf_init` with upgrade=true to update the lock file.
+5. Fix code until `tf_validate` passes; schema check notes after each edit point at unknown and deprecated arguments.
+6. `tf_plan`: the goal is no changes. Replacements or destroys mean a default changed or an argument moved to a separate resource; fix the code, do not accept the replacement.
+7. Upgrade one major version at a time.
+
+Notes:
+- azurerm 4 requires `subscription_id` in the provider block (or ARM_SUBSCRIPTION_ID) and renamed several arguments.
+- AWS provider 4 split aws_s3_bucket into separate resources (versioning, encryption, policy, ...); later versions removed the old inline arguments.
