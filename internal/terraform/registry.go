@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	goversion "github.com/hashicorp/go-version"
 	"io"
 	"net/http"
 	"net/url"
@@ -142,6 +143,17 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 				break
 			}
 		}
+		// A constraint such as "~> 6.0" picks the newest matching version.
+		if !found {
+			if c, err := goversion.NewConstraint(version); err == nil {
+				var best *goversion.Version
+				for _, v := range versions {
+					if sv, err := goversion.NewVersion(v.Version); err == nil && sv.Prerelease() == "" && c.Check(sv) && (best == nil || sv.GreaterThan(best)) {
+						best, pv, found = sv, v, true
+					}
+				}
+			}
+		}
 		if !found {
 			return nil, fmt.Errorf("version %s of %s/%s is not in the registry", version, ns, name)
 		}
@@ -163,6 +175,19 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 	q.Set("filter[language]", "hcl")
 	if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 0, &list); err != nil {
 		return nil, err
+	}
+	// The Google provider documents *_iam_member, *_iam_binding and
+	// *_iam_policy on one page per resource (storage_bucket_iam).
+	if len(list.Data) == 0 {
+		for _, suffix := range []string{"_iam_member", "_iam_binding", "_iam_policy"} {
+			if strings.HasSuffix(slug, suffix) {
+				q.Set("filter[slug]", strings.TrimSuffix(slug, suffix)+"_iam")
+				if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 0, &list); err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
 	}
 	if len(list.Data) == 0 {
 		return nil, fmt.Errorf("no %s documentation for %q in %s/%s %s", category, slug, ns, name, pv.Version)
