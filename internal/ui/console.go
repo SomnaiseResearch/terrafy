@@ -24,7 +24,7 @@ const (
 	bold   = "1"
 )
 
-var Commands = []string{"help", "edit", "doctor", "model", "inspect", "check", "review", "verify", "draft", "schema", "docs", "policy", "controls", "plan", "web", "cloud", "rename", "impact", "diff", "save", "discard", "clear", "status", "exit"}
+var Commands = []string{"help", "edit", "run", "doctor", "model", "inspect", "check", "review", "verify", "draft", "schema", "docs", "policy", "controls", "plan", "web", "cloud", "rename", "impact", "diff", "save", "discard", "clear", "status", "exit"}
 
 type Console struct {
 	tty   *term.Terminal
@@ -170,6 +170,7 @@ func (c *Console) Diff(diff string) {
 func (c *Console) Help() {
 	for _, row := range [][2]string{
 		{"edit TASK", "Require a real staged change"},
+		{"run COMMAND", "Test pending code in a temporary source copy"},
 		{"inspect", "Map modules, provider locks and references"},
 		{"check", "Review code quality and security locally"},
 		{"review all|test|SCANNER", "Check the proposed files with external tools"},

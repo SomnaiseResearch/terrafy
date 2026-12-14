@@ -31,6 +31,7 @@ Usage
   terra [-C DIR]                        Start a conversation
   terra [-C DIR] -edit "TASK"           Require and print a real patch, never save
   terra [-C DIR] -p "TASK"              One read-only run with a proposed diff
+  terra [-C DIR] run "COMMAND"          Run a command in a copy of visible sources
   terra [-C DIR] inspect                Show HCL map and locked providers
   terra [-C DIR] [-json] check          Audit HCL without a model
   terra [-C DIR] review all|test|SCANNER    Run security scanners or plan-only tests
@@ -70,7 +71,7 @@ func main() {
 	}
 }
 func run() error {
-	dir := flag.String("C", ".", "Terraform root module")
+	dir := flag.String("C", ".", "project directory or Terraform root module")
 	edit := flag.String("edit", "", "return a unified diff on stdout or fail")
 	verify := flag.Bool("allow-verify", false, "allow Terraform plugins for headless validation")
 	task := flag.String("p", "", "run a single prompt")
@@ -136,7 +137,7 @@ func run() error {
 			}
 			fmt.Fprintln(os.Stderr, answer)
 			fmt.Fprintln(os.Stderr, "Preview only · "+kit.Verdict)
-			if *verify && kit.Verdict != "Root validated" {
+			if *verify && p.HasTerraformChanges() && kit.Verdict != "Root validated" {
 				return errors.New("no verified patch available")
 			}
 			patch := kit.SafeDiff()
@@ -181,6 +182,8 @@ func run() error {
 				c.Line(answer)
 				c.Diff(p.Diff())
 			}
+		} else if strings.HasPrefix(line, "/run ") {
+			err = a.command(ctx, []string{"run", strings.TrimPrefix(line, "/run ")})
 		} else if strings.HasPrefix(line, "/") {
 			err = a.command(ctx, strings.Fields(strings.TrimPrefix(line, "/")))
 		} else {
@@ -225,6 +228,18 @@ func (a *app) command(ctx context.Context, args []string) error {
 		}
 	case "integrity":
 		return printResult(bundle.Check())
+	case "run":
+		if len(args) != 1 {
+			return errors.New("supply one quoted command, e.g. terra run \"go test ./...\"")
+		}
+		if a.interactive && !a.Confirm("Run on host in a temporary source copy with your permissions?", args[0]+"\n"+k.SafeDiff()) {
+			return nil
+		}
+		output, err := k.Command(ctx, args[0], true)
+		if len(output) != 0 {
+			a.Line(string(output))
+		}
+		return err
 	case "doctor":
 		a.Line("Root    " + p.Root.Name())
 		if err := a.session.Config.Ready(); err != nil {

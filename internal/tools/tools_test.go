@@ -95,3 +95,37 @@ func TestFreshDenialPreservesValidation(t *testing.T) {
 		t.Fatal("declining a second check erased validation")
 	}
 }
+
+func TestSnapshotRestrictions(t *testing.T) {
+	p, err := project.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Root.Close()
+	for _, name := range []string{"go.mod", ".env", "private.tfvars", "plan.json", "state.tfstate", "Makefile"} {
+		if err := p.Root.WriteFile(name, []byte("before"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kit := Kit{Project: p}
+	if out := kit.Call(t.Context(), "run_tests", `{"command":"echo failed"}`); !strings.Contains(out, "declined") {
+		t.Fatal(out)
+	}
+	kit.Approve = func(_, _ string) bool { return true }
+	out := kit.Call(t.Context(), "run_tests", `{"command":"test -f go.mod && test -f Makefile && test ! -f .env && test ! -f private.tfvars && test ! -f plan.json && test ! -f state.tfstate && echo changed > go.mod"}`)
+	if !strings.Contains(out, "exit 0") {
+		t.Fatal(out)
+	}
+	if data, err := p.Root.ReadFile("go.mod"); err != nil || string(data) != "before" {
+		t.Fatal("snapshot writes reached the original")
+	}
+	if _, err := kit.Edit("stage", map[string]string{"path": "go.mod", "old": "before", "new": "proposed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Root.WriteFile("go.mod", []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out := kit.Call(t.Context(), "run_tests", `{"command":"echo test"}`); !strings.Contains(out, "changed on disk") {
+		t.Fatal(out)
+	}
+}

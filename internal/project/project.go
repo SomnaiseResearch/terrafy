@@ -56,11 +56,26 @@ func Allowed(path string) bool {
 			return false
 		}
 	}
+	switch filepath.Base(path) {
+	case "Makefile", "Dockerfile", "go.mod", "go.sum", "go.work", "Cargo.lock", "package.json", "tsconfig.json", "requirements.txt", "Gemfile", "pom.xml", "CMakeLists.txt":
+		return true
+	}
 	switch filepath.Ext(path) {
+	case ".c", ".h", ".cpp", ".hpp", ".cs", ".fs", ".swift", ".kt", ".scala", ".php", ".lua", ".bash", ".zsh", ".vue", ".svelte", ".mjs", ".cjs", ".graphql", ".proto", ".gradle", ".xml":
+		return true
 	case ".md", ".go", ".rs", ".java", ".rb", ".sql", ".tsx", ".jsx", ".css", ".html", ".rego", ".toml", ".py", ".sh", ".ts", ".js", ".tftpl", ".tpl", ".yaml", ".yml":
 		return true
 	}
 	return Config(path)
+}
+
+func (p *Project) HasTerraformChanges() bool {
+	for path := range p.Pending {
+		if Config(path) || strings.HasSuffix(path, ".tftpl") {
+			return true
+		}
+	}
+	return false
 }
 
 // Check every component to avoid following an alias to excluded directories.

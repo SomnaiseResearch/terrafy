@@ -27,7 +27,7 @@ var Definitions = []Definition{
 	{"read", "Read a source file from the proposal. Optionally start at a matching line (anchor).", "path anchor?"},
 	{"grep", "Find literal text in visible source files.", "query"},
 	{"create_resource", "Add a resource. Example arguments: path=main.tf, type=terraform_data, label=marker, attributes is a JSON object of literal inputs. Type always includes its provider prefix. Use stage for references.", "path type label attributes"},
-	{"stage", "Stage a unique exact text replacement. For a new file old must be empty. Use complete valid HCL. Changes wait for user review.", "path old new"},
+	{"stage", "Stage a unique exact text replacement in code, tests, docs or HCL. For a new file old must be empty. Keep Terraform files syntactically valid. Changes wait for user review.", "path old new"},
 	{"rename_resource", "Rename a root managed resource and rewrite references. Adds a moved block. Supply from=type.name and new=bare_name.", "from new"},
 	{"plan_policy", "When the user supplies a saved plan JSON in the workspace, run embedded plan policies locally. Returns only criteria and verdicts.", "path"},
 	{"controls", "List AWS research policy criteria or Azure/GCP hardening checks for the resource type. Use before writing cloud code. This is guidance, not a plan verdict.", "name"},
@@ -41,6 +41,7 @@ var Definitions = []Definition{
 	{"verify", "Run terraform fmt -check and validate -json in a temporary copy of the proposed root. May execute provider plugins.", ""},
 	{"web_search", "Search the public web with Brave. Use only public terms.", "query"},
 	{"cloud", "Inspect active CLI context. provider is aws, azure or gcp.", "provider"},
+	{"run_tests", "Build, lint or test the proposed code in a temporary copy of visible sources, including pending files. Host shell, no sandbox. Excludes Git metadata and installed dependencies.", "command"},
 	{"shell", "Execute a reviewed /bin/sh command on the real working tree, outside the proposal. Do not edit files or deploy with it.", "command"},
 }
 
@@ -279,17 +280,22 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 			return "", denied
 		}
 		return Search(ctx, a["query"])
-	case "shell":
+	case "shell", "run_tests":
 		cmd := a["command"]
-		if len(cmd) > 4096 || Clean(cmd) != cmd {
-			return "", errors.New("command too long or contains control characters")
+		if err := CheckCommand(cmd); err != nil {
+			return "", err
 		}
-		if !k.ask("Run on host with your permissions · can change files and infrastructure", cmd) {
+		action := "Run on host with your permissions · can change files and infrastructure"
+		if name == "run_tests" {
+			action = "Run on host in a temporary copy including pending code · full host permissions"
+			cmdPreview := cmd + "\n\nPending changes:\n" + k.SafeDiff()
+			if !k.ask(action, cmdPreview) {
+				return "", denied
+			}
+		} else if !k.ask(action, cmd) {
 			return "", denied
 		}
-		result, err := runner.Run(ctx, p.Root.Name(), nil, 64<<10, "/bin/sh", "-c", cmd)
-		k.Checked = -1
-		k.Verdict = "Workspace may have changed"
+		result, err := k.Command(ctx, cmd, name == "run_tests")
 		status := "exit 0"
 		if err != nil {
 			status = err.Error()
@@ -301,6 +307,28 @@ func (k *Kit) run(ctx context.Context, name string, a map[string]string) (string
 		return status + "\n" + output, nil
 	}
 	return "", errors.New("unknown tool")
+}
+
+func CheckCommand(cmd string) error {
+	if strings.TrimSpace(cmd) == "" || len(cmd) > 4096 || Clean(cmd) != cmd {
+		return errors.New("empty command, too long or contains control characters")
+	}
+	return nil
+}
+
+func (k *Kit) Command(ctx context.Context, cmd string, snapshot bool) ([]byte, error) {
+	if err := CheckCommand(cmd); err != nil {
+		return nil, err
+	}
+	run := func(dir string) ([]byte, error) {
+		return runner.Run(ctx, dir, nil, 64<<10, "/bin/sh", "-c", cmd)
+	}
+	if snapshot {
+		return k.Project.WithSources(run)
+	}
+	k.Checked = -1
+	k.Verdict = "Workspace may have changed"
+	return run(k.Project.Root.Name())
 }
 
 func safeSource(p *project.Project, path string) (string, error) {
@@ -361,6 +389,12 @@ func (k *Kit) Edit(name string, a map[string]string) (string, error) {
 	}
 	if next.Diff() == k.Project.Diff() {
 		return "", errors.New("edit has no effect")
+	}
+	if !next.HasTerraformChanges() {
+		k.Project.Pending = next.Pending
+		k.Revision++
+		k.Verdict = "Unverified changes"
+		return msg, nil
 	}
 	var warnings []tf.Finding
 	for _, path := range next.Names() {

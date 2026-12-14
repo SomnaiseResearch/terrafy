@@ -118,3 +118,70 @@ func TestEditRejectsFalseSuccess(t *testing.T) {
 		t.Fatal("accepted a fabricated success")
 	}
 }
+
+func TestGeneralCodeRepair(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("requires Python 3")
+	}
+	p, err := project.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Root.Close()
+	const original = "def add(a, b):\n    return a - b\n"
+	if err := p.Root.WriteFile("calc.py", []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	approvals := 0
+	kit := &tools.Kit{Project: p, Approve: func(action, detail string) bool {
+		approvals++
+		return strings.HasPrefix(action, "Run on host in a temporary") || strings.HasPrefix(action, "Share this output")
+	}}
+	steps := []struct{ want, tool, args string }{
+		{"Fix add", "list", "{}"},
+		{"calc.py", "read", `{"path":"calc.py"}`},
+		{"a - b", "stage", `{"path":"test_calc.py","old":"","new":"from calc import add\nassert add(4, 2) == 6\nprint('passed')\n"}`},
+		{"Staged", "run_tests", `{"command":"python3 test_calc.py"}`},
+		{"AssertionError", "stage", `{"path":"calc.py","old":"a - b","new":"a + b"}`},
+		{"Staged", "run_tests", `{"command":"python3 test_calc.py"}`},
+		{"exit 0\npassed", "diff", "{}"},
+		{"+    return a + b", "", ""},
+	}
+	step := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Messages []message }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 || step >= len(steps) {
+			t.Error("unexpected model request")
+			http.Error(w, "bad request", 400)
+			return
+		}
+		x := steps[step]
+		last := req.Messages[len(req.Messages)-1].Content
+		if !strings.Contains(last, x.want) {
+			t.Errorf("step %d expected %q in %s", step, x.want, last)
+		}
+		next := message{Role: "assistant", Content: "Tests passed in the temporary copy."}
+		if x.tool != "" {
+			c := call{ID: "test", Type: "function"}
+			c.Function.Name, c.Function.Arguments = x.tool, x.args
+			next.Calls = []call{c}
+			next.Content = ""
+		}
+		step++
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": next}}})
+	}))
+	defer server.Close()
+	s := Session{Config: Config{BaseURL: server.URL, Model: "test"}, Kit: kit}
+	if _, err := s.Edit(t.Context(), "Fix add"); err != nil {
+		t.Fatal(err)
+	}
+	if step != len(steps) || approvals != 4 || len(p.Pending) != 2 || p.HasTerraformChanges() {
+		t.Fatal(step, approvals, p.Diff())
+	}
+	if disk, err := p.Root.ReadFile("calc.py"); err != nil || string(disk) != original {
+		t.Fatal("original changed")
+	}
+	if _, err := p.Root.Stat("test_calc.py"); !os.IsNotExist(err) {
+		t.Fatal("test leaked to disk")
+	}
+}
