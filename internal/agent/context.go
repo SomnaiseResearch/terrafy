@@ -27,7 +27,7 @@ const (
 // selfModePrompt is added to the system prompt in self mode. Like the
 // Freehand harness, it hands the context to the model without fixed rules.
 const selfModePrompt = `# Your context
-Your conversation context is yours to manage with the context tool. After every turn ` + brand.Name + ` appends a meter line: turn, context size, cumulative input (cached share) and output tokens, cost, elapsed time. Good context management reduces overhead and removes what is no longer relevant, for example large tool outputs you have already used (file dumps, plan output, scan reports) or finished subtasks and dead ends, which you can summarize. Keep what you still need: requirements, decisions, the current state of what you are editing, unresolved errors. Use outline to see your context with sizes. Edits take effect after the current turn. How and when you manage it is up to you.`
+Your conversation context is yours to manage with the context tool. After every turn ` + brand.Name + ` appends a meter line: turn, context size, cumulative input (cached share) and output tokens, cost, elapsed time. Good context management reduces overhead and removes what is no longer relevant, for example large tool outputs you have already used (file dumps, plan output, scan reports) or finished subtasks and dead ends, which you can summarize. Keep what you still need: requirements, decisions, the current state of what you are editing, unresolved errors. Use outline to see your context with sizes. Removed content is archived: recall brings it back by id when you need it again. Edits take effect after the current turn. How and when you manage it is up to you.`
 
 // ContextEdit is a change the model requested to its own history.
 type ContextEdit struct {
@@ -37,6 +37,7 @@ type ContextEdit struct {
 	From     int    `json:"from,omitempty"`
 	To       int    `json:"to,omitempty"`
 	Summary  string `json:"summary,omitempty"`
+	ID       string `json:"id,omitempty"`
 }
 
 func estimateTokens(s string) int { return (len(s) + 3) / 4 }
@@ -53,7 +54,6 @@ func messageTokens(m llm.Message) int {
 func (a *Agent) meterLine(extra []llm.Part) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.requests++
 	ctxTokens := a.lastCtx
 	for _, p := range extra {
 		ctxTokens += estimateTokens(p.Text)
@@ -182,7 +182,45 @@ func (a *Agent) QueueEdit(e ContextEdit) (string, error) {
 		a.pending = append(a.pending, e)
 		return fmt.Sprintf("Queued: messages #%d to #%d (about %s tokens) will be replaced by your summary after this turn.", e.From, e.To, compactNumber(freed-estimateTokens(e.Summary))), nil
 	}
-	return "", fmt.Errorf("unknown op %q (use outline, prune or summarize)", e.Op)
+	return "", fmt.Errorf("unknown op %q (use outline, prune, summarize or recall)", e.Op)
+}
+
+// Recall returns archived content: a pruned tool output (by tool call id)
+// or the messages a summary replaced (by summary id).
+func (a *Agent) Recall(id string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	text, ok := a.archive[id]
+	if !ok {
+		var ids []string
+		for k := range a.archive {
+			ids = append(ids, k)
+		}
+		sort.Strings(ids)
+		if len(ids) > 20 {
+			ids = append(ids[:20], "...")
+		}
+		return "", fmt.Errorf("nothing archived under %q (archived: %s)", id, strings.Join(ids, ", "))
+	}
+	return text, nil
+}
+
+// transcript renders messages as plain text for the archive.
+func transcript(ms []llm.Message) string {
+	var b strings.Builder
+	for _, m := range ms {
+		for _, p := range m.Parts {
+			switch p.Kind {
+			case llm.PartText:
+				fmt.Fprintf(&b, "[%s] %s\n", m.Role, p.Text)
+			case llm.PartToolCall:
+				fmt.Fprintf(&b, "[tool call %s] %s %s\n", p.ToolCallID, p.ToolName, string(p.ToolInput))
+			case llm.PartToolResult:
+				fmt.Fprintf(&b, "[tool result %s]\n%s\n", p.ToolCallID, p.Text)
+			}
+		}
+	}
+	return b.String()
 }
 
 // applyPendingEdits applies queued edits to the history. It runs after the
@@ -216,8 +254,13 @@ func (a *Agent) applyPendingEdits() {
 			}
 			parts := append([]llm.Part(nil), h[i].Parts...)
 			for j, p := range parts {
-				if p.Kind == llm.PartToolResult {
-					parts[j].Text = "[pruned: " + note + "]"
+				if p.Kind == llm.PartToolResult && !strings.HasPrefix(p.Text, "[pruned: ") {
+					id := p.ToolCallID
+					if a.archive == nil {
+						a.archive = map[string]string{}
+					}
+					a.archive[id] = p.Text
+					parts[j].Text = "[pruned: " + note + " · context op=recall id=" + id + " restores it]"
 				}
 			}
 			h[i] = llm.Message{Role: h[i].Role, Parts: parts}
@@ -236,7 +279,13 @@ func (a *Agent) applyPendingEdits() {
 		if e.To >= len(h) {
 			continue
 		}
-		summary := llm.UserText("<context-summary>\n" + strings.TrimSpace(e.Summary) + "\n</context-summary>")
+		a.sumSeq++
+		id := fmt.Sprintf("summary-%d", a.sumSeq)
+		if a.archive == nil {
+			a.archive = map[string]string{}
+		}
+		a.archive[id] = transcript(h[e.From : e.To+1])
+		summary := llm.UserText("<context-summary id=\"" + id + "\">\n" + strings.TrimSpace(e.Summary) + "\n(context op=recall id=" + id + " restores the original messages as text)\n</context-summary>")
 		h = append(append(append([]llm.Message(nil), h[:e.From]...), summary), h[e.To+1:]...)
 		firstEdit = min(firstEdit, e.From)
 	}
@@ -336,11 +385,13 @@ func (ContextTool) Name() string { return "context" }
 func (ContextTool) Description() string {
 	return "Manage your own conversation context. op=outline lists every message with its index, content and size. " +
 		"op=prune replaces the tool outputs of the given messages with your note (the calls stay, so keep the note informative). " +
-		"op=summarize replaces messages from..to (inclusive) with your summary. Edits apply after the current turn; the current turn cannot be edited."
+		"op=summarize replaces messages from..to (inclusive) with your summary. op=recall id=... brings back an archived tool output or the " +
+		"messages behind a summary, so nothing you remove is lost. Edits apply after the current turn; the current turn cannot be edited."
 }
 func (ContextTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
-"op":{"type":"string","enum":["outline","prune","summarize"]},
+"op":{"type":"string","enum":["outline","prune","summarize","recall"]},
+"id":{"type":"string","description":"recall: the id from a pruned note or a summary"},
 "messages":{"type":"array","items":{"type":"integer"},"description":"prune: message indexes whose tool outputs to replace"},
 "note":{"type":"string","description":"prune: what the removed outputs contained that is still worth knowing"},
 "from":{"type":"integer","description":"summarize: first message index"},
@@ -361,6 +412,13 @@ func (t ContextTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 	if e.Op == "outline" {
 		out := t.agent.Outline()
 		return &tools.Result{Content: out, Summary: "context outline"}
+	}
+	if e.Op == "recall" {
+		text, err := t.agent.Recall(e.ID)
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		return &tools.Result{Content: env.Limit(text), Summary: "recalled " + e.ID}
 	}
 	msg, err := t.agent.QueueEdit(e)
 	if err != nil {

@@ -94,12 +94,20 @@ func TestContextPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := a.History()
-	got := h[2].Parts[0].Text
-	if got != "[pruned: big.tf has 400 variables]" {
-		t.Fatalf("prune not applied, got %q", got)
+	part := h[2].Parts[0]
+	if !strings.HasPrefix(part.Text, "[pruned: big.tf has 400 variables") || !strings.Contains(part.Text, "op=recall id="+part.ToolCallID) {
+		t.Fatalf("prune not applied, got %q", part.Text)
 	}
-	if h[2].Parts[0].ToolCallID != h[1].Parts[0].ToolCallID {
+	if part.ToolCallID != h[1].Parts[0].ToolCallID {
 		t.Fatal("tool call pairing broken")
+	}
+	// Nothing is lost: the original output can be recalled.
+	orig, err := a.Recall(part.ToolCallID)
+	if err != nil || !strings.Contains(orig, "variable") || len(orig) < len(big)/2 {
+		t.Fatalf("recall: %v, %d bytes", err, len(orig))
+	}
+	if _, err := a.Recall("nope"); err == nil {
+		t.Fatal("recall of an unknown id succeeded")
 	}
 }
 
@@ -124,8 +132,12 @@ func TestContextSummarize(t *testing.T) {
 	for _, m := range req.Messages {
 		joined += m.Text()
 	}
-	if !strings.Contains(joined, "<context-summary>") {
+	if !strings.Contains(joined, `<context-summary id="summary-1">`) || !strings.Contains(joined, "a.tf is empty") {
 		t.Fatal("summary missing from the next request")
+	}
+	orig, err := a.Recall("summary-1")
+	if err != nil || !strings.Contains(orig, "[tool call") || !strings.Contains(orig, "a.tf") {
+		t.Fatalf("recall of the summarized messages: %v %q", err, orig)
 	}
 }
 

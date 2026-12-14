@@ -80,7 +80,7 @@ func (h *headless) emit(e agent.Event) {
 		}
 	case agent.EvGate:
 		if h.format == "text" && e.GateStatus != "running" {
-			mark := map[string]string{"pass": "✓", "fail": "✗", "skip": "–"}[e.GateStatus]
+			mark := map[string]string{"pass": "✓", "fail": "✗", "skip": "–", "note": "•"}[e.GateStatus]
 			detail := ""
 			if e.Text != "" {
 				detail = "  " + e.Text

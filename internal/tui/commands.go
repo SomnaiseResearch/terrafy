@@ -18,6 +18,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/session"
+	"github.com/SomnaiseResearch/terra/internal/tftools"
 	"github.com/SomnaiseResearch/terra/internal/ui"
 )
 
@@ -47,7 +48,7 @@ var commands = []command{
 	{"cost", "", "tokens and cost of this session"},
 	{"sessions", "", "list sessions of this project"},
 	{"theme", "[dark|light]", "color theme"},
-	{"init", "", "write " + brand.ProjectFile + " for this project"},
+	{"init", "", "write AGENTS.md, the project guide for agents"},
 	{"exit", "", "quit"},
 }
 
@@ -298,11 +299,9 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		if m.running {
 			return busy()
 		}
-		prompt := "Analyze this repository and write " + brand.ProjectFile + " in the project root: a concise guide for an AI agent working " +
-			"on this Terraform code. Cover module layout, environments, providers and pinned versions, naming and tagging conventions, " +
-			"backend and state setup, how to validate and test, and anything that must never be changed without asking. Use tf_map first; " +
-			"keep it under 80 lines and state only what you verified in the code."
-		cmd := tea.Sequence(echo, m.startRun(prompt))
+		file := tftools.GuideFile(m.app.Root)
+		prompt := tftools.EngineOf(m.app).InitPrompt(file)
+		cmd := tea.Sequence(echo, m.say(t.Faint.Render("  Writing "+file+" from the facts of this workspace…")), m.startRun(prompt))
 		return m, cmd
 	case "graph":
 		dir := m.app.WorkDir

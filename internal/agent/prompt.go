@@ -83,7 +83,14 @@ const rules = `# Terraform rules
 - Tag (AWS, Azure) or label (Google Cloud) resources consistently; use provider-level default tags where available.
 - Variables get a type, a description and validation where it helps; outputs get a description; sensitive outputs are marked sensitive.
 - Look up existing infrastructure with data sources instead of hardcoding IDs or ARNs.
-- Keep code formatted the way terraform fmt formats it.`
+- Keep code formatted the way terraform fmt formats it.
+
+# Structure
+- Follow the layout and conventions the project already has (see the project guide and the workspace map); do not reorganize files the task does not need.
+- For new configurations use the standard module structure: versions.tf (terraform block with required_version and required_providers), providers.tf (provider configuration, root modules only), main.tf (split by concern into network.tf, iam.tf, storage.tf and so on as it grows), variables.tf, outputs.tf, locals.tf when needed.
+- One root module per environment or stack, each with its own state. Reusable code goes into modules/<name> with typed, described variables, described outputs and no provider blocks; pin registry modules with version and git modules with ?ref=.
+- Names are snake_case and describe the role, not the type (aws_s3_bucket.logs, not aws_s3_bucket.s3_bucket); use this only for the single main resource of a module.
+- Prefer for_each over count for collections of distinct objects, locals for repeated expressions, and data sources over hardcoded IDs.`
 
 const safety = `# Safety
 - Applies follow the deployment target in the Environment section. sandbox: never change real cloud accounts; to prove that a configuration really deploys, use sandbox_apply, which applies to a local cloud emulator and destroys afterwards. cloud: apply only when the user asked for it, always with tf_apply on a plan you just made with tf_plan and explained; the user confirms every apply. none: plan only, no applies at all. Never run terraform apply or destroy through bash.

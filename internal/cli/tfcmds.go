@@ -30,7 +30,7 @@ import (
 
 func init() {
 	extraCommands = append(extraCommands, newScanCmd, newPolicyCmd, newCheckCmd, newPlanCmd, newSchemaCmd, newDocsCmd,
-		newMapCmd, newGraphCmd, newSandboxCmd, newSkillsCmd, newMCPCmd)
+		newMapCmd, newGraphCmd, newSandboxCmd, newSkillsCmd, newMCPCmd, newInitCmd)
 }
 
 // engineFor loads configuration and builds the Terraform engine for dir.
@@ -264,7 +264,7 @@ func newCheckCmd() *cobra.Command {
 				if ev.Kind != agent.EvGate || ev.GateStatus == "running" || ev.GateStage == "done" {
 					return
 				}
-				mark := map[string]string{"pass": t.Fg(t.Success).Render("✓"), "fail": t.Fg(t.Error).Render("✗"), "skip": t.Faint.Render("–")}[ev.GateStatus]
+				mark := map[string]string{"pass": t.Fg(t.Success).Render("✓"), "fail": t.Fg(t.Error).Render("✗"), "skip": t.Faint.Render("–"), "note": t.Fg(t.Warning).Render("•")}[ev.GateStatus]
 				lipgloss.Println("  " + mark + " " + ev.GateStage + t.Faint.Render("  "+ev.Text))
 			})
 			fmt.Print(text)
@@ -534,4 +534,24 @@ func newGraphCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newInitCmd() *cobra.Command {
+	var model string
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "Write AGENTS.md, the project guide for coding agents, from the facts of this workspace",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, _, err := engineFor(cmd.Context(), ".")
+			if err != nil {
+				return err
+			}
+			file := tftools.GuideFile(e.Root)
+			f := &rootFlags{outputFormat: "text", mode: "accept-edits", model: model}
+			return runHeadless(cmd.Context(), f, e.InitPrompt(file))
+		},
+	}
+	cmd.Flags().StringVarP(&model, "model", "m", "", "model as provider/model")
+	return cmd
 }

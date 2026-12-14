@@ -70,7 +70,7 @@ func gradientWord(word string) string {
 	return b.String()
 }
 
-var gateOrder = []string{"schema", "validate", "scan"}
+var gateOrder = []string{"schema", "validate", "structure", "scan"}
 
 func stageMark(status string, spin string) string {
 	t := ui.Current()
@@ -81,6 +81,8 @@ func stageMark(status string, spin string) string {
 		return t.Fg(t.Error).Render("✗")
 	case "skip":
 		return t.Faint.Render("–")
+	case "note":
+		return t.Fg(t.Warning).Render("•")
 	case "running":
 		return spin
 	}
@@ -126,7 +128,7 @@ func renderGateCard(stages []gateStageView, done agent.Event) string {
 	}
 	var notes []string
 	for _, s := range stages {
-		if s.status != "running" && s.detail != "" && (s.status == "fail" || s.name == "scan") {
+		if s.status != "running" && s.detail != "" && (s.status == "fail" || s.status == "note" || s.name == "scan") {
 			notes = append(notes, s.name+": "+s.detail)
 		}
 	}

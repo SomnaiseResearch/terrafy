@@ -261,7 +261,46 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
-	// 3. Lint and security scanners, limited to the changed files.
+	// 3. Structure: version pins, module interface, naming. Suggestions
+	// only, limited to the changed files.
+	if m != nil {
+		child := false
+		if abs, err := filepath.Abs(dir); err == nil {
+			for _, wm := range g.E.Workspace().Modules {
+				if wm.Dir == abs && len(wm.UsedBy) > 0 {
+					child = true
+				}
+			}
+		}
+		inScope := map[string]bool{}
+		for _, f := range relFiles {
+			inScope[f] = true
+		}
+		var notes []string
+		for _, is := range terraform.CheckStructure(m, child) {
+			if len(relFiles) > 0 && !inScope[is.File] {
+				continue
+			}
+			loc := is.File
+			if is.Line > 0 {
+				loc = fmt.Sprintf("%s:%d", is.File, is.Line)
+			}
+			notes = append(notes, fmt.Sprintf("structure: %s: %s", loc, is.Message))
+		}
+		if len(notes) > 8 {
+			notes = append(notes[:8], fmt.Sprintf("structure: and %d more suggestions", len(notes)-8))
+		}
+		for _, n := range notes {
+			found = append(found, gateFinding{false, n})
+		}
+		if len(notes) > 0 {
+			stage("structure", "note", fmt.Sprintf("%d suggestion(s)", len(notes)))
+		} else {
+			stage("structure", "pass", "")
+		}
+	}
+
+	// 4. Lint and security scanners, limited to the changed files.
 	if (cfg.Lint || cfg.Security) && ctx.Err() == nil {
 		var only []string
 		for _, s := range scan.All() {
@@ -344,7 +383,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
-	// 4. New suppression comments must carry a reason.
+	// 5. New suppression comments must carry a reason.
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {

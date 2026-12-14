@@ -59,6 +59,8 @@ type Agent struct {
 	gateRound int
 	pending   []ContextEdit
 	goal      *Goal
+	archive   map[string]string // pruned outputs and summarized messages, for recall
+	sumSeq    int
 	requests  int
 	started   time.Time
 	reminders []string
