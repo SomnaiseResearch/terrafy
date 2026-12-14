@@ -67,13 +67,17 @@ type message struct {
 	Reasoning *string `json:"reasoning_content,omitempty"`
 }
 
-func (c Config) complete(ctx context.Context, messages []message) (message, int, error) {
+func (c Config) complete(ctx context.Context, messages []message, requireTool bool) (message, int, error) {
 	var zero message
 	specs := make([]any, 0, len(tools.Definitions))
 	for _, d := range tools.Definitions {
 		specs = append(specs, d.Schema())
 	}
-	payload, err := json.Marshal(map[string]any{"model": c.Model, "messages": messages, "tools": specs})
+	body := map[string]any{"model": c.Model, "messages": messages, "tools": specs}
+	if requireTool {
+		body["tool_choice"] = "required"
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return zero, 0, err
 	}

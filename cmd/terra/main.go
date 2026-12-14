@@ -28,6 +28,7 @@ const usage = `Terra · Terraform coding agent
 
 Usage
   terra [-C DIR]                        Start a conversation
+  terra [-C DIR] -edit "TASK"           Require and print a real patch, never save
   terra [-C DIR] -p "TASK"              One read-only run with a proposed diff
   terra [-C DIR] inspect                Show HCL map and locked providers
   terra [-C DIR] [-json] check          Audit HCL without a model
@@ -67,6 +68,8 @@ func main() {
 }
 func run() error {
 	dir := flag.String("C", ".", "Terraform root module")
+	edit := flag.String("edit", "", "return a unified diff on stdout or fail")
+	verify := flag.Bool("allow-verify", false, "allow Terraform plugins for headless validation")
 	task := flag.String("p", "", "run a single prompt")
 	asJSON := flag.Bool("json", false, "machine-readable check and scanner output")
 	showVersion := flag.Bool("version", false, "print version")
@@ -80,6 +83,12 @@ func run() error {
 	}
 	if *budget < 1 || *budget > 100 {
 		return errors.New("choose 1–100 model calls")
+	}
+	if *edit != "" {
+		if *task != "" {
+			return errors.New("choose -edit or -p")
+		}
+		*task = *edit
 	}
 	if *task != "" && flag.NArg() != 0 {
 		return errors.New("use either -p or a subcommand")
@@ -108,6 +117,26 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if *task != "" {
+		if *verify {
+			kit.Approve = func(action, detail string) bool { return action == "Verify proposed Terraform" }
+		}
+		if *edit != "" {
+			answer, err := s.Edit(ctx, *task)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(os.Stderr, answer)
+			fmt.Fprintln(os.Stderr, "Preview only · "+kit.Verdict)
+			if *verify && kit.Verdict != "Root validated" {
+				return errors.New("no verified patch available")
+			}
+			patch := kit.SafeDiff()
+			if patch != p.Diff() || tools.Clean(patch) != patch {
+				return errors.New("unsafe patch for stdout. Review interactively")
+			}
+			fmt.Print(patch)
+			return nil
+		}
 		answer, err := s.Run(ctx, *task)
 		if err != nil {
 			return err
@@ -136,7 +165,14 @@ func run() error {
 		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "/") {
+		if strings.HasPrefix(line, "/edit ") {
+			var answer string
+			answer, err = s.Edit(ctx, strings.TrimSpace(strings.TrimPrefix(line, "/edit ")))
+			if err == nil {
+				c.Line(answer)
+				c.Diff(p.Diff())
+			}
+		} else if strings.HasPrefix(line, "/") {
 			err = a.command(ctx, strings.Fields(strings.TrimPrefix(line, "/")))
 		} else {
 			var answer string

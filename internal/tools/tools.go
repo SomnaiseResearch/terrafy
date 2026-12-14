@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -305,7 +306,14 @@ func (k *Kit) Edit(name string, a map[string]string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		next.Pending[a["path"]] = c
+		if bytes.Equal(c.Before, c.After) {
+			delete(next.Pending, a["path"])
+		} else {
+			next.Pending[a["path"]] = c
+		}
+	}
+	if next.Diff() == k.Project.Diff() {
+		return "", errors.New("edit has no effect")
 	}
 	var warnings []tf.Finding
 	for _, path := range next.Names() {

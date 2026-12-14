@@ -93,3 +93,28 @@ func TestEndpointIsolation(t *testing.T) {
 		t.Fatal("unsafe credential or transport handling")
 	}
 }
+
+func TestEditRejectsFalseSuccess(t *testing.T) {
+	p, err := project.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Root.Close()
+	step := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+		}
+		if step == 1 && input["tool_choice"] != "required" {
+			t.Error("missing tool requirement after an empty edit")
+		}
+		step++
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Files updated successfully."}}]}`))
+	}))
+	defer server.Close()
+	s := Session{Config: Config{BaseURL: server.URL, Model: "test"}, Kit: &tools.Kit{Project: p}}
+	if _, err := s.Edit(t.Context(), "Make a change"); err == nil || step != 2 {
+		t.Fatal("accepted a fabricated success")
+	}
+}

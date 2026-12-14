@@ -196,11 +196,22 @@ func (p *Project) Names() []string {
 	slices.Sort(names)
 	return names
 }
+func patchLines(src []byte) []string {
+	lines := slices.Collect(strings.Lines(string(src)))
+	if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
+		lines[n-1] += "\n\\ No newline at end of file\n"
+	}
+	return lines
+}
 func (p *Project) Diff() string {
 	var b strings.Builder
 	for _, path := range p.Names() {
 		c := p.Pending[path]
-		diff, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: difflib.SplitLines(string(c.Before)), B: difflib.SplitLines(string(c.After)), FromFile: "a/" + path, ToFile: "b/" + path, Context: 3})
+		from := "a/" + path
+		if !c.Exists {
+			from = "/dev/null"
+		}
+		diff, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: patchLines(c.Before), B: patchLines(c.After), FromFile: from, ToFile: "b/" + path, Context: 3})
 		b.WriteString(diff)
 	}
 	return b.String()

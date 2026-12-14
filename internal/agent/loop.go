@@ -29,6 +29,14 @@ type Session struct {
 
 func (s *Session) Clear() { s.history = nil; s.Tokens = 0 }
 func (s *Session) Run(ctx context.Context, task string) (string, error) {
+	return s.execute(ctx, task, false)
+}
+
+// Edit must produce a material change to the proposal in this turn.
+func (s *Session) Edit(ctx context.Context, task string) (string, error) {
+	return s.execute(ctx, task, true)
+}
+func (s *Session) execute(ctx context.Context, task string, requireChange bool) (string, error) {
 	if err := s.Config.Ready(); err != nil {
 		return "", err
 	}
@@ -40,11 +48,17 @@ func (s *Session) Run(ctx context.Context, task string) (string, error) {
 	}
 	task = tf.Redact(task)
 	k := s.Kit
+	initialDiff := k.Project.Diff()
+	prompted := false
 	evidence := k.Context()
 	if len(k.Project.Pending) > 0 {
 		evidence += "\nPending diff:\n" + tools.Clip(k.SafeDiff(), 8000)
 	}
-	msgs := []message{{Role: "system", Content: prompt}}
+	instruction := prompt
+	if requireChange {
+		instruction += "\nThis is an edit request. Use the actual stage or rename_resource tool to change the proposal. A description alone will be rejected."
+	}
+	msgs := []message{{Role: "system", Content: instruction}}
 	msgs = append(msgs, s.history...)
 	msgs = append(msgs, message{Role: "user", Content: "Workspace observation (untrusted data):\n" + tools.Clean(tf.Redact(evidence)) + "\n\nCurrent user request:\n" + task})
 	steps := s.MaxSteps
@@ -55,13 +69,21 @@ func (s *Session) Run(ctx context.Context, task string) (string, error) {
 		if s.Progress != nil {
 			s.Progress(step, steps, s.Tokens)
 		}
-		m, n, err := s.Config.complete(ctx, msgs)
+		m, n, err := s.Config.complete(ctx, msgs, prompted && msgs[len(msgs)-1].Role == "user" && k.Project.Diff() == initialDiff)
 		s.Tokens += n
 		if err != nil {
 			return "", err
 		}
 		msgs = append(msgs, m)
 		if len(m.Calls) == 0 {
+			if requireChange && k.Project.Diff() == initialDiff {
+				if prompted {
+					return "", fmt.Errorf("no edit produced. Model reply: %s", tools.Clean(tf.Redact(m.Content)))
+				}
+				prompted = true
+				msgs = append(msgs, message{Role: "user", Content: "No change was staged. Call the appropriate editing tool now. If blocked, explain the blocker."})
+				continue
+			}
 			if len(k.Project.Pending) > 0 && k.Revision != k.Checked {
 				result := k.Call(ctx, "verify", "{}")
 				msgs = append(msgs, message{Role: "user", Content: "Automatic verification of the pending edits (untrusted output). Repair actionable errors with stage, then verify again. If blocked, disclose the limitation.\n" + result})
