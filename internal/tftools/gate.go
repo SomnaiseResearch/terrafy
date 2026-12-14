@@ -355,7 +355,12 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				passed = append(passed, fmt.Sprintf("%d finding(s) resolved since the last check", resolved))
 			}
 			for _, f := range shown {
-				isBlocking := scan.AtLeast(f.Severity, min)
+				// A finding blocks when the built-in policy pack reports it,
+				// when two scanners agree, or when it is critical. A single
+				// scanner's high rating is often a matter of taste (for example
+				// customer managed keys everywhere) and stays a note.
+				consensus := f.Severity == "critical" || f.Tool == "policy" || len(f.Tools()) >= 2
+				isBlocking := scan.AtLeast(f.Severity, min) && consensus
 				if isBlocking {
 					blocking++
 					if firstBlocking == "" {
@@ -373,7 +378,14 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				if len(f.Also) > 0 {
 					id += ", " + strings.Join(f.Also, ", ")
 				}
-				text := fmt.Sprintf("%s [%s] %s %s: %s (%s)", f.Tool, f.Severity, loc, f.Resource, f.Title, id)
+				tool := f.Tool
+				if tool == "policy" {
+					tool = "policy-pack"
+				}
+				text := fmt.Sprintf("%s [%s] %s %s: %s (%s)", tool, f.Severity, loc, f.Resource, f.Title, id)
+				if scan.AtLeast(f.Severity, min) && !consensus {
+					text += " Reported by one scanner only: fix it if it applies here, otherwise accept it."
+				}
 				if isNew[keyOf(f)] {
 					text = "NEW since the last check (did a fix introduce it?) " + text
 				}
@@ -436,7 +448,8 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	if len(found) > 0 {
 		b.WriteString("Priorities: first fix functional errors (schema, validate), then MUST FIX security findings in what you changed. " +
 			"Notes are suggestions: mention them to the user and change code only when the fix is small and keeps the requested behavior. " +
-			"If a rule conflicts with an explicit requirement, keep the requirement and add terrafy:ignore:<rule id> with the reason (or the scanner's own suppression), then tell the user.\n")
+			"If a rule conflicts with an explicit requirement, keep the requirement and accept the finding with a comment directly above the resource: " +
+			"# terrafy:ignore:<any of its rule ids> <reason>. One such comment covers every scanner that reported the problem; then tell the user.\n")
 	}
 	label := strings.Join(relFiles, ", ")
 	if label == "" {

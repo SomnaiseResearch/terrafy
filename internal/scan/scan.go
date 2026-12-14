@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/policy"
 )
 
 // Severity levels, highest first.
@@ -207,6 +209,15 @@ func Run(ctx context.Context, dir string, o Options) *Report {
 	wg.Wait()
 	sort.Strings(rep.Ran)
 	rep.Findings = Merge(all)
+	if in, err := policy.FromConfig(dir); err == nil {
+		ignored := map[string][]string{}
+		for _, r := range in.Resources {
+			if len(r.Ignored) > 0 {
+				ignored[r.Address] = r.Ignored
+			}
+		}
+		rep.Findings = ApplyIgnores(rep.Findings, ignored)
+	}
 	for _, f := range rep.Findings {
 		rep.Counts[f.Severity]++
 	}
@@ -407,4 +418,53 @@ func run(ctx context.Context, env Env, dir string, extraEnv []string, name strin
 		}
 	}
 	return out.String(), errb.String(), code, nil
+}
+
+// IDs returns every rule id of a merged finding, without tool prefixes.
+func (f Finding) IDs() []string {
+	ids := []string{f.RuleID}
+	for _, a := range f.Also {
+		if i := strings.IndexByte(a, ':'); i >= 0 {
+			a = a[i+1:]
+		}
+		ids = append(ids, a)
+	}
+	return ids
+}
+
+// Tools returns the distinct tools that reported a merged finding.
+func (f Finding) Tools() []string {
+	seen := map[string]bool{f.Tool: true}
+	out := []string{f.Tool}
+	for _, a := range f.Also {
+		if i := strings.IndexByte(a, ':'); i > 0 && !seen[a[:i]] {
+			seen[a[:i]] = true
+			out = append(out, a[:i])
+		}
+	}
+	return out
+}
+
+// ApplyIgnores drops merged findings that a terrafy:ignore:<id> comment on
+// their resource accepts. Any rule id of the merged group works, so one
+// reasoned suppression covers every scanner that reported the problem.
+func ApplyIgnores(findings []Finding, ignored map[string][]string) []Finding {
+	if len(ignored) == 0 {
+		return findings
+	}
+	out := findings[:0:0]
+	for _, f := range findings {
+		accepted := false
+		for _, id := range ignored[f.Resource] {
+			for _, fid := range f.IDs() {
+				if strings.EqualFold(id, fid) {
+					accepted = true
+				}
+			}
+		}
+		if !accepted {
+			out = append(out, f)
+		}
+	}
+	return out
 }

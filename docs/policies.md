@@ -19,7 +19,7 @@ Set it in the configuration (`[policy] profile = "cis"`), per command (`terrafy 
 Security work can crowd out the task: an agent that chases every scanner message changes behavior nobody asked to change. Terrafy ranks the work explicitly, in the gate and in its system prompt.
 
 1. **Functional errors first.** Schema and `terraform validate` errors block before anything else.
-2. **High and critical findings in changed files block.** The agent fixes them before it finishes its turn. The threshold is `[gate] fail_on`.
+2. **High and critical findings in changed files block, when the evidence is strong.** A high finding blocks when the built-in policy pack reports it or at least two scanners agree; critical findings always block. A high rating from a single scanner alone (for example customer managed keys on every bucket) is shown as a note to review. The agent fixes blocking findings before it finishes its turn. The threshold is `[gate] fail_on`.
 3. **Medium and low findings are suggestions.** The agent mentions them and fixes them only when the fix is small and keeps the requested behavior.
 4. **Explicit requirements win.** When a rule conflicts with what the user asked for (a website bucket that must be public, SSH from a known jump host), the agent keeps the requirement, adds a suppression with the reason and tells the user.
 5. **Suppressions need a reason.** The gate rejects a new suppression comment without one, and shows every new suppression to the user.
@@ -36,7 +36,7 @@ resource "aws_s3_bucket" "site" {
 }
 ```
 
-The suppression applies to that resource only. Suppressions for the other scanners (`checkov:skip=`, `trivy:ignore:`, `kics-scan ignore-line`, `tflint-ignore:`) are audited the same way.
+The suppression applies to that resource only. Any rule id of the finding works, also the id another scanner reported (`CKV2_AWS_6`, `AVD-AWS-0086`): Terrafy merges the reports of all scanners about the same problem, and one reasoned comment accepts all of them. The scanners' own syntax (`checkov:skip=`, `trivy:ignore:`, `kics-scan ignore-line`, `tflint-ignore:`) works too and is audited the same way.
 
 ## How the pack reads your code
 
