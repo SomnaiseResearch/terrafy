@@ -14,7 +14,7 @@ import (
 
 type buffer struct {
 	sync.Mutex
-	bytes.Buffer
+	data     bytes.Buffer
 	limit    int
 	exceeded bool
 }
@@ -22,8 +22,8 @@ type buffer struct {
 func (b *buffer) Write(p []byte) (int, error) {
 	b.Lock()
 	defer b.Unlock()
-	n := min(b.limit-b.Len(), len(p))
-	b.Buffer.Write(p[:n])
+	n := min(b.limit-b.data.Len(), len(p))
+	b.data.Write(p[:n])
 	if n < len(p) {
 		b.exceeded = true
 	}
@@ -59,5 +59,5 @@ func Run(ctx context.Context, dir string, extra []string, maxBytes int, program 
 	if stdout.exceeded {
 		return nil, errors.New("output limit exceeded, narrow the request")
 	}
-	return stdout.Bytes(), err
+	return stdout.data.Bytes(), err
 }
