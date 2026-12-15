@@ -276,12 +276,26 @@ var credentialVars = []string{
 	"AWS_ENDPOINT_URL", "AWS_CA_BUNDLE", "AWS_REGION", "AWS_DEFAULT_REGION",
 }
 
+// otherCloudPrefixes start the names of variables that hold credentials
+// for other clouds and services. The sandbox refuses their providers; the
+// variables go too, so nothing in the sandbox can sign a real request.
+var otherCloudPrefixes = []string{
+	"ARM_", "AZURE_", "GOOGLE_", "GCLOUD_", "CLOUDSDK_", "GCP_", "TF_TOKEN_", "TFE_", "TF_CLOUD_", "VAULT_",
+	"DIGITALOCEAN_", "CLOUDFLARE_", "HCLOUD_", "OCI_", "ALICLOUD_", "SCW_", "LINODE_", "GITHUB_TOKEN", "GH_TOKEN",
+	"GITLAB_TOKEN", "KUBECONFIG",
+}
+
 // Env returns the environment for commands that must reach the emulator.
 func (inst *Instance) Env() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name := kv[:strings.IndexByte(kv, '=')]
 		skip := strings.HasPrefix(name, "AWS_ENDPOINT_URL_")
+		for _, p := range otherCloudPrefixes {
+			if strings.HasPrefix(name, p) {
+				skip = true
+			}
+		}
 		for _, c := range credentialVars {
 			if name == c {
 				skip = true

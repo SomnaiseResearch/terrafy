@@ -3,6 +3,7 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/SomnaiseResearch/terra/internal/terraform"
@@ -68,4 +69,69 @@ func scanModuleForTest(t *testing.T, dir string) *terraform.Module {
 		t.Fatal(err)
 	}
 	return m
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestUnsupportedSeesChildModules: a provider of another cloud in a local
+// child module, or only in required_providers, would run with the user's
+// real credentials in a sandbox apply.
+func TestUnsupportedSeesChildModules(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "main.tf"), `
+terraform {
+  required_providers {
+    aws    = { source = "hashicorp/aws" }
+    google = { source = "hashicorp/google" }
+  }
+}
+resource "aws_s3_bucket" "b" { bucket = "x" }
+resource "random_id" "r" { byte_length = 4 }
+module "net" { source = "./modules/net" }
+`)
+	write(t, filepath.Join(root, "modules", "net", "main.tf"), `resource "azurerm_resource_group" "rg" {
+  name     = "x"
+  location = "westeurope"
+}
+`)
+	m, err := terraform.ScanModule(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Unsupported(m)
+	if !slices.Equal(got, []string{"hashicorp/azurerm", "hashicorp/google"}) {
+		t.Errorf("unsupported = %v, want azurerm and google", got)
+	}
+}
+
+func TestLockedUnsupported(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".terraform.lock.hcl"), `
+provider "registry.terraform.io/hashicorp/aws" {
+  version = "6.0.0"
+}
+
+provider "registry.terraform.io/hashicorp/random" {
+  version = "3.6.0"
+}
+
+provider "registry.terraform.io/hashicorp/awscc" {
+  version = "1.0.0"
+}
+`)
+	got, err := LockedUnsupported(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"registry.terraform.io/hashicorp/awscc"}) {
+		t.Errorf("locked unsupported = %v, want only awscc", got)
+	}
 }

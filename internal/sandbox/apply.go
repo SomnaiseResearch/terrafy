@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SomnaiseResearch/terra/internal/proc"
 	"github.com/SomnaiseResearch/terra/internal/terraform"
 )
 
@@ -187,6 +188,16 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	if err != nil || out.ExitCode != 0 {
 		return fail("init", errOr(err, out), outText(out))
 	}
+	// Modules from registries and git bring their own providers, which
+	// only the lock file names; any of them but AWS and the helpers would
+	// run against a real cloud.
+	other, err := LockedUnsupported(dir)
+	if err != nil {
+		return fail("providers", fmt.Errorf("cannot read the lock file after init: %w", err), "")
+	}
+	if len(other) > 0 {
+		return fail("providers", fmt.Errorf("the configuration uses providers the AWS sandbox cannot serve, which would reach a real cloud: %s", strings.Join(other, ", ")), "")
+	}
 	args := []string{"apply", "-auto-approve", "-input=false", "-no-color"}
 	keys := make([]string, 0, len(o.Vars))
 	for k := range o.Vars {
@@ -354,6 +365,7 @@ func shell(ctx context.Context, dir string, env []string, command string) string
 	cmd := exec.CommandContext(cctx, "/bin/sh", "-c", command)
 	cmd.Dir = dir
 	cmd.Env = append(env, "AWS_PAGER=", "PAGER=cat")
+	proc.Group(cmd)
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {

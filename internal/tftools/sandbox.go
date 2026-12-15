@@ -61,6 +61,22 @@ func (t SandboxApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools
 	}
 	for _, v := range in.Verify {
 		a.Preview += "verify: " + v + "\n"
+		// Verification commands run in a shell on this machine: they get
+		// the shell's checks, as if the agent ran them with bash.
+		cmd, _ := json.Marshal(map[string]string{"command": v})
+		va, err := tools.BashTool{}.Describe(env, cmd)
+		if err != nil {
+			return tools.Action{}, fmt.Errorf("verify %q: %w", v, err)
+		}
+		if va.Risk > a.Risk {
+			a.Risk = va.Risk
+		}
+		for _, r := range va.Reasons {
+			a.Reasons = append(a.Reasons, "verify: "+r)
+		}
+		a.Paths = append(a.Paths, va.Paths...)
+		a.Outside = append(a.Outside, va.Outside...)
+		a.Sensitive = append(a.Sensitive, va.Sensitive...)
 	}
 	if a.Risk != tools.RiskForbidden {
 		execRisk(&a, abs, "plan", "apply")
