@@ -48,6 +48,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **Imports at scale.** `import_discover` finds existing objects (AWS by resource type, an Azure resource group, a Google Cloud project) and writes import blocks for them; Terraform then generates the configuration, which Terrafy cleans until the plan shows only imports.
 - **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool; whatever it removes is archived and can be recalled by id, and emergency compaction is the fallback.
 - **Goals.** `/goal <what must be true>` or `--goal` keeps Terrafy working across turns until an independent check confirms the goal from evidence in the conversation, within a round budget; `goal_model` lets a second model do that check.
+- **In other agents.** `terrafy mcp serve` offers the schema, the quality gate, offline plans with a blast radius and the policy pack to Claude Code, Cursor or Codex over MCP; real applies are never offered.
 - **Pull request reviews.** `terrafy review` gates the modules a branch changed, warns about objects the branch would destroy, draws each module as a Mermaid graph, and comments on the pull request (`--post`, one comment that it updates).
 - **Terragrunt and HCP Terraform.** Terragrunt units are planned and validated with terragrunt; modules that run in HCP Terraform are marked for the agent.
 - **Sub-agents.** The `task` tool delegates exploration and independent reviews to sub-agents with a fresh context and read-only tools.

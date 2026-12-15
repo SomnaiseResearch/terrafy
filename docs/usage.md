@@ -90,6 +90,22 @@ The **permission mode** decides how often Terrafy asks:
 | `plan` | Read only: it investigates and proposes, nothing is changed |
 | `auto` | Runs normal actions without asking; dangerous ones still ask |
 
+## Use it from another agent
+
+`terrafy mcp serve` runs an MCP server on standard input and output. Another coding agent then gets Terrafy's checks while its own model writes the Terraform: `tf_schema` (the exact schema of the locked provider version), `tf_docs`, `tf_registry`, `tf_map`, `tf_validate`, `tf_check` (the full quality gate), `tf_plan` (a plan with its blast radius, offline against a local state without credentials), `scan` and `aws_iam_actions`.
+
+```sh
+claude mcp add terrafy -- terrafy mcp serve        # Claude Code
+```
+
+```json
+{"mcpServers": {"terrafy": {"command": "terrafy", "args": ["mcp", "serve"]}}}
+```
+
+The JSON is for Cursor (`.cursor/mcp.json`); Codex takes `[mcp_servers.terrafy]` with `command = "terrafy"` and `args = ["mcp", "serve"]` in `~/.codex/config.toml`.
+
+Real applies, state changes and `terraform test` are never offered. `--sandbox` adds deployments to the local AWS emulator, `--cloud` read-only lookups in your accounts and import discovery. Terrafy's own checks still apply to every call: nothing outside the project, nothing its permission rules would only allow after asking the user.
+
 ## Use it without a model
 
 The Terraform tools also work as plain commands. They are useful in CI:

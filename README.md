@@ -73,6 +73,14 @@ terrafy review --base origin/main            # gate the modules a branch changed
 
 A GitHub Action, a pre-commit hook and a Docker image are included, see [docs/usage.md](docs/usage.md#use-it-without-a-model).
 
+## In another agent
+
+`terrafy mcp serve` offers the same checks to Claude Code, Cursor or Codex over MCP, so their model writes the Terraform and Terrafy checks it:
+
+```sh
+claude mcp add terrafy -- terrafy mcp serve
+```
+
 ## Evaluation
 
 `terrafy eval` compares Terrafy with a generic coding agent that uses the same model and harness. Results with DeepSeek Flash ([details](evals/results/README.md)):

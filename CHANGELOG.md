@@ -21,6 +21,11 @@ All notable changes to this project are documented here. The format follows
 - A Web section in `/settings`: the search service, the free services on or off, a SearXNG URL, and keys for Brave
   Search, Tavily and Exa saved like the model keys.
 
+- `terrafy mcp serve`: Terrafy's checks for Claude Code, Cursor, Codex or any MCP client over standard input and
+  output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
+  plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
+  are never offered; `--sandbox` and `--cloud` add the emulator and read-only cloud lookups.
+
 ### Changed
 
 - `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
