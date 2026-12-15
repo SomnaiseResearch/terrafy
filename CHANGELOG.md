@@ -49,6 +49,9 @@ All notable changes to this project are documented here. The format follows
   off).
 - `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
   off settings with enter, opens a list for the others, and searches every section as you type.
+- `terrafy plan --json` writes the top-level keys in the style of the nested ones: `create`, `changes`, `move_hints`,
+  `output_changes` and so on instead of `Create`, `Changes`, `MoveHints`. Scripts that read the old keys need the new
+  names.
 
 ### Fixed
 

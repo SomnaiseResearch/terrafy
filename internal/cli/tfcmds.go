@@ -428,7 +428,7 @@ func newPlanCmd() *cobra.Command {
 			}
 			if asJSON {
 				data, _ := json.MarshalIndent(analysis, "", "  ")
-				fmt.Println(string(data))
+				fmt.Fprintln(cmd.OutOrStdout(), string(data))
 				return nil
 			}
 			fmt.Print(analysis.Summary())

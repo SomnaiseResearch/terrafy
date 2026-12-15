@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -204,5 +205,30 @@ func TestMCPHintNamesTheConfigFile(t *testing.T) {
 	out, err := execCmd(newMCPCmd())
 	if err != nil || !strings.Contains(out, "Add one to "+filepath.Join(home, "config.toml")+", for example") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// TestPlanJSONKeysAreLowercase: the top level of plan --json uses the same
+// key style as the changes in it.
+func TestPlanJSONKeysAreLowercase(t *testing.T) {
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(plan, []byte(driftPlan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCmd(t, newPlanCmd(), "--from", plan, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, key := range []string{"create", "update", "replace", "delete", "read", "import", "move", "changes", "drift", "deferred", "move_hints", "output_changes", "complete"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("no key %q in %s", key, out)
+		}
+	}
+	if len(got) != 13 {
+		t.Errorf("keys %v, want the 13 above", got)
 	}
 }
