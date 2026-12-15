@@ -1,0 +1,61 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Never paste API keys, cloud credentials, Terraform state, account IDs or other secrets. Use synthetic examples.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. terrafy ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Interactive session
+        - Headless run (terrafy -p)
+        - Quality gate
+        - Policies or scanners
+        - Sandbox
+        - Command without a model (check, scan, plan, review, ...)
+        - GitHub Action
+        - Installation or first start
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Terrafy version
+      description: The output of `terrafy version`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, terminal, model (provider/model) and the terraform or tofu version.
+      placeholder: macOS 26, Warp, deepseek/deepseek-flash, Terraform 1.13.1
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Redacted output, if relevant. `terrafy doctor` helps with setup problems.
+      render: text

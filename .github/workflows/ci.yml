@@ -17,7 +17,7 @@ permissions:
 jobs:
   test:
     name: Build and test
-    runs-on: [self-hosted, hostinger]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out the repository

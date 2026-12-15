@@ -1,0 +1,25 @@
+# Founding-maintainer ownership. Replace individual ownership with reviewed organisation teams as the maintainer
+# group grows.
+* @L4XB
+
+# Policy, contribution and automation
+/.github/ @L4XB
+/action.yml @L4XB
+/CLA.md @L4XB
+/CODE_OF_CONDUCT.md @L4XB
+/CONTRIBUTING.md @L4XB
+/DCO @L4XB
+/GOVERNANCE.md @L4XB
+/LICENSE @L4XB
+/SECURITY.md @L4XB
+/TRADEMARKS.md @L4XB
+
+# Trust boundaries: permissions, protected paths, the shell sandbox, the terraform guard, hooks, configuration trust
+/internal/permission/ @L4XB
+/internal/shellsafe/ @L4XB
+/internal/sandbox/ @L4XB
+/internal/guard/ @L4XB
+/internal/hooks/ @L4XB
+/internal/config/ @L4XB
+/internal/tools/ @L4XB
+/internal/policy/rules/ @L4XB

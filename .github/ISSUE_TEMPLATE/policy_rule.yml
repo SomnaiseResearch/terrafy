@@ -1,0 +1,41 @@
+name: Policy rule
+description: A false positive, a missed misconfiguration or a new rule for the policy pack.
+title: "policy: "
+labels: ["area: policies"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - False positive
+        - Missed misconfiguration
+        - New rule
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule
+      description: The rule ID (for example TFY-AWS-007), a scanner and its rule ID, or "new".
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Minimal configuration
+      description: The smallest Terraform that shows it, with made-up names and no real account details.
+      render: hcl
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: The CIS benchmark control, provider documentation or other public source behind the expected result.

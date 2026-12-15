@@ -1,0 +1,2 @@
+^internal/policy/testdata/
+^internal/terraform/testdata/
