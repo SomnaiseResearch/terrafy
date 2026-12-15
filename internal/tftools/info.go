@@ -445,6 +445,13 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			}
 		}
 	}
+	var noProvider *terraform.ProviderNotFoundError
+	what, typed := map[string]string{"resources": "resource type", "data-sources": "data source", "ephemeral-resources": "ephemeral resource",
+		"functions": "function", "overview": "provider"}[category]
+	if errors.As(err, &noProvider) && in.Provider == "" && typed {
+		// The provider came from the type's prefix: the type is unknown.
+		return tools.Errorf("no %s %s exists: %v. Check the name, or give the provider's source when it is not a HashiCorp provider, for example integrations/github.", what, in.Type, err)
+	}
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}

@@ -3,6 +3,8 @@ package tftools
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -52,5 +54,20 @@ func TestSchemaOfBuiltinType(t *testing.T) {
 	res := tool.Run(ctx, &tools.Env{Root: dir, WorkDir: dir}, raw)
 	if res.IsError || !strings.Contains(res.Content, "triggers_replace") || !strings.Contains(res.Content, "Schema of terraform.io/builtin/terraform "+bin.Name+"-"+bin.Version) {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// TestDocsOfUnknownType: a type whose prefix names no provider is reported
+// as a type that does not exist, not as a registry path.
+func TestDocsOfUnknownType(t *testing.T) {
+	registry := httptest.NewServer(http.NotFoundHandler())
+	defer registry.Close()
+	dir := t.TempDir()
+	e := NewEngine(dir, t.TempDir(), config.Defaults(), nil)
+	e.Registry.BaseURL = registry.URL
+	res := DocsTool{E: e}.Run(context.Background(), &tools.Env{Root: dir, WorkDir: dir}, []byte(`{"type":"not_a_real_type"}`))
+	want := "no resource type not_a_real_type exists: the registry has no provider hashicorp/not. Check the name"
+	if !res.IsError || !strings.HasPrefix(res.Content, want) {
+		t.Fatalf("got %+v", res)
 	}
 }

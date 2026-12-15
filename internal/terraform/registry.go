@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	goversion "github.com/hashicorp/go-version"
 	"io"
@@ -32,6 +33,17 @@ type Registry struct {
 // NewRegistry creates a client for registry.terraform.io.
 func NewRegistry(cacheDir, ua string) *Registry {
 	return &Registry{BaseURL: "https://registry.terraform.io", UserAgent: ua, CacheDir: cacheDir, HTTP: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// errRegistryNotFound is a 404 answer of the registry.
+var errRegistryNotFound = errors.New("not found in the registry")
+
+// ProviderNotFoundError says that the registry has no provider of a name,
+// for example the one a mistyped resource type points to.
+type ProviderNotFoundError struct{ Namespace, Name string }
+
+func (e *ProviderNotFoundError) Error() string {
+	return fmt.Sprintf("the registry has no provider %s/%s", e.Namespace, e.Name)
 }
 
 func (r *Registry) get(ctx context.Context, path string, ttl time.Duration, out any) error {
@@ -65,7 +77,7 @@ func (r *Registry) get(ctx context.Context, path string, ttl time.Duration, out 
 			}
 		}
 		if status == http.StatusNotFound {
-			return fmt.Errorf("not found in the registry: %s", path)
+			return fmt.Errorf("%w: %s", errRegistryNotFound, path)
 		}
 		if status >= 300 {
 			return fmt.Errorf("registry HTTP %d for %s", status, path)
@@ -120,6 +132,9 @@ func (r *Registry) ProviderVersions(ctx context.Context, namespace, name string)
 	}
 	path := fmt.Sprintf("/v2/providers/%s/%s?include=provider-versions", url.PathEscape(namespace), url.PathEscape(name))
 	if err := r.get(ctx, path, 6*time.Hour, &resp); err != nil {
+		if errors.Is(err, errRegistryNotFound) {
+			return nil, &ProviderNotFoundError{Namespace: namespace, Name: name}
+		}
 		return nil, err
 	}
 	var out []ProviderVersion
