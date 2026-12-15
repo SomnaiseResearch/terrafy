@@ -633,6 +633,7 @@ func Markdown(results []Result, model string, started time.Time) string {
 		fmt.Fprintf(&b, "%s %.1f | %.0f s | %dk (%d%%) | %dk | %s |\n", row,
 			s.Tools/float64(runs), s.Seconds/float64(runs), s.Input/runs/1000, cachedPct, s.Output/runs/1000, cost)
 	}
+	b.WriteString(differences(results))
 	b.WriteString("\n## Per task\n\n| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	sorted := append([]Result(nil), results...)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -701,4 +702,98 @@ func WriteJSONL(path string, results []Result) error {
 		}
 	}
 	return nil
+}
+
+// differences lists the tasks where the variants' pass rates differ, with
+// the reason each failing run gives.
+func differences(results []Result) string {
+	type tally struct{ pass, runs int }
+	by := map[string]map[string]*tally{}
+	why := map[string][]string{}
+	var variants []string
+	seenV := map[string]bool{}
+	for _, r := range results {
+		if r.AgentError != "" {
+			continue
+		}
+		if !seenV[r.Variant] {
+			seenV[r.Variant] = true
+			variants = append(variants, r.Variant)
+		}
+		if by[r.Task] == nil {
+			by[r.Task] = map[string]*tally{}
+		}
+		t := by[r.Task][r.Variant]
+		if t == nil {
+			t = &tally{}
+			by[r.Task][r.Variant] = t
+		}
+		t.runs++
+		if r.Checks.Pass {
+			t.pass++
+		} else {
+			reason := firstReason(r.Checks)
+			why[r.Task] = append(why[r.Task], r.Variant+": "+reason)
+		}
+	}
+	if len(variants) < 2 {
+		return ""
+	}
+	sort.Strings(variants)
+	var tasks []string
+	for task, m := range by {
+		rate := -1.0
+		differ := false
+		for _, v := range variants {
+			t := m[v]
+			if t == nil || t.runs == 0 {
+				differ = false
+				break
+			}
+			r := float64(t.pass) / float64(t.runs)
+			if rate >= 0 && r != rate {
+				differ = true
+			}
+			rate = r
+		}
+		if differ {
+			tasks = append(tasks, task)
+		}
+	}
+	if len(tasks) == 0 {
+		return "\n## Differences\n\nThe variants passed and failed the same tasks.\n"
+	}
+	sort.Strings(tasks)
+	var b strings.Builder
+	b.WriteString("\n## Differences\n\n| Task |")
+	for _, v := range variants {
+		b.WriteString(" " + v + " |")
+	}
+	b.WriteString(" Why runs failed |\n|---|" + strings.Repeat("---|", len(variants)) + "---|\n")
+	for _, task := range tasks {
+		b.WriteString("| " + task + " |")
+		for _, v := range variants {
+			t := by[task][v]
+			fmt.Fprintf(&b, " %d/%d |", t.pass, t.runs)
+		}
+		b.WriteString(" " + strings.ReplaceAll(strings.Join(trimList(why[task], 3), "; "), "|", "/") + " |\n")
+	}
+	return b.String()
+}
+
+// firstReason names the first failed check of a run.
+func firstReason(c Checks) string {
+	switch {
+	case !c.Syntax:
+		return "syntax"
+	case !c.Validate:
+		return "validate: " + strings.Join(trimList(c.ValidateErrors, 1), "")
+	case len(c.StateIssues) > 0:
+		return "state: " + c.StateIssues[0]
+	case !c.Intent:
+		return "intent: " + strings.Join(trimList(c.IntentFailures, 1), "")
+	case !c.Secure:
+		return "security: " + strings.Join(trimList(c.HighFindings, 2), ", ")
+	}
+	return "failed"
 }

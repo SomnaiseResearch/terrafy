@@ -40,3 +40,20 @@ func TestMarkdownSummaryColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkdownDifferences(t *testing.T) {
+	rs := []Result{
+		{Task: "ssh", Variant: "full", Checks: Checks{Syntax: true, Validate: true, Intent: true, Secure: true, Pass: true}},
+		{Task: "ssh", Variant: "bare", Checks: Checks{Syntax: true, Validate: true, Intent: true, HighFindings: []string{"TFY-AWS-001 aws_security_group.web"}}},
+		{Task: "same", Variant: "full", Checks: Checks{Pass: true}},
+		{Task: "same", Variant: "bare", Checks: Checks{Pass: true}},
+	}
+	md := Markdown(rs, "m", time.Now())
+	if !strings.Contains(md, "## Differences") || !strings.Contains(md, "| ssh | 0/1 | 1/1 | bare: security: TFY-AWS-001 aws_security_group.web |") {
+		t.Fatalf("differences missing:\\n%s", md)
+	}
+	diff := md[strings.Index(md, "## Differences"):strings.Index(md, "## Per task")]
+	if strings.Contains(diff, "| same |") {
+		t.Error("a task both variants passed is listed")
+	}
+}
