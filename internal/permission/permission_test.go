@@ -243,3 +243,52 @@ func TestProtectedIgnoresCaseOnMacAndWindows(t *testing.T) {
 		t.Error("upper-case state file not protected")
 	}
 }
+
+// TestRuleOrder: dangerous actions ask whatever the allow rules say, and
+// ask rules beat allow rules on any part of a chained command.
+func TestRuleOrder(t *testing.T) {
+	e, _ := New(Config{Mode: ModeAuto, Root: "/p",
+		Allow: []string{"bash(terraform*)", "bash(rm*)", "bash(git *)", "tf_*", "mcp__srv__*"},
+		Ask:   []string{"bash(git push*)"},
+		Deny:  []string{"mcp__srv__deleteFile", "bash(rm:*)"},
+	})
+	cases := []struct {
+		name string
+		a    tools.Action
+		want Decision
+	}{
+		{"allow rule does not lift terraform state rm", bashAction(t, "terraform state rm aws_s3_bucket.logs"), Ask},
+		{"allow rule still allows terraform init", bashAction(t, "terraform -chdir=infra init"), Allow},
+		{"ask rule matches one part of a chain", bashAction(t, "git status && git push origin main"), Ask},
+		{"ask rule beats a broader allow rule", bashAction(t, "git push origin main"), Ask},
+		{"a dangerous tool asks despite tf_*", tools.Action{Tool: "tf_apply", Kind: tools.KindExecute, Risk: tools.RiskDangerous}, Ask},
+		{"an MCP deny rule matches whatever the case", tools.Action{Tool: "mcp__srv__deleteFile", Kind: tools.KindNetwork, Risk: tools.RiskNormal}, Deny},
+		{"Claude Code prefix rules match", bashAction(t, "rm notes.txt"), Deny},
+		{"Claude Code prefix rules stop at the word", bashAction(t, "rmdir build"), Allow},
+	}
+	for _, c := range cases {
+		if got := e.Check(c.a).Decision; got != c.want {
+			t.Errorf("%s: got %s, want %s (%s)", c.name, got, c.want, e.Check(c.a).Reason)
+		}
+	}
+}
+
+// TestAllowNeedsEveryPath: an allow rule for files inside the project does
+// not cover a symlink that leads out of it.
+func TestAllowNeedsEveryPath(t *testing.T) {
+	e, _ := New(Config{Mode: ModeDefault, Root: "/p", Allow: []string{"edit(modules/**)"}})
+	link := tools.Action{Tool: "edit", Kind: tools.KindEdit, Risk: tools.RiskNormal, Paths: []string{"/p/modules/x.tf", "/home/u/.bashrc"}, Outside: []string{"/p/modules/x.tf"}}
+	if got := e.Check(link).Decision; got != Ask {
+		t.Errorf("edit through a symlink out of the project: got %s, want ask", got)
+	}
+	plain := tools.Action{Tool: "edit", Kind: tools.KindEdit, Risk: tools.RiskNormal, Paths: []string{"/p/modules/x.tf"}}
+	if got := e.Check(plain).Decision; got != Allow {
+		t.Errorf("edit inside modules/: got %s, want allow", got)
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		d, _ := New(Config{Mode: ModeAcceptEdits, Root: "/p", Deny: []string{"edit(prod/**)"}})
+		if got := d.Check(tools.Action{Tool: "edit", Kind: tools.KindEdit, Risk: tools.RiskNormal, Paths: []string{"/p/Prod/main.tf"}}).Decision; got != Deny {
+			t.Errorf("deny edit(prod/**) on Prod/main.tf: got %s, want deny", got)
+		}
+	}
+}

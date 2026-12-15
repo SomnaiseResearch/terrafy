@@ -105,6 +105,9 @@ var toolGroups = map[string][]string{
 }
 
 func (r Rule) coversTool(tool string) bool {
+	// Rule tool names are lowercased; MCP tools keep their server's case
+	// (mcp__srv__deleteFile).
+	tool = strings.ToLower(tool)
 	if r.Tool == "*" || r.Tool == tool {
 		return true
 	}
@@ -174,26 +177,17 @@ func (r Rule) matches(a tools.Action, root string) bool {
 		// Every simple command must match; for a single command this is
 		// the same as matching the whole line.
 		if len(a.Parts) == 0 {
-			return wildcard(r.Pattern, strings.TrimSpace(a.Target))
+			return r.partMatches(strings.TrimSpace(a.Target))
 		}
 		for _, p := range a.Parts {
-			if !wildcard(r.Pattern, p) && !(strings.HasSuffix(r.Pattern, " *") && p == strings.TrimSuffix(r.Pattern, " *")) {
+			if !r.partMatches(p) {
 				return false
 			}
 		}
 		return true
 	case "edit", "write", "read", "hcl_edit":
 		for _, p := range a.Paths {
-			rel := p
-			if root != "" {
-				if rr, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rr, "..") {
-					rel = rr
-				}
-			}
-			if ok, _ := doublestar.Match(r.Pattern, filepath.ToSlash(rel)); ok {
-				return true
-			}
-			if ok, _ := doublestar.Match(r.Pattern, filepath.ToSlash(p)); ok {
+			if r.pathMatches(p, root) {
 				return true
 			}
 		}
@@ -203,10 +197,59 @@ func (r Rule) matches(a tools.Action, root string) bool {
 	}
 }
 
+// matchesAll is matches for allow rules: a file action is allowed only
+// when every path it touches matches, the target of a symlink included,
+// so edit(modules/**) does not cover modules/x.tf linking to ~/.bashrc.
+func (r Rule) matchesAll(a tools.Action, root string) bool {
+	switch a.Tool {
+	case "edit", "write", "read", "hcl_edit":
+		if !r.coversTool(a.Tool) || r.Pattern == "" || len(a.Paths) == 0 {
+			return r.matches(a, root)
+		}
+		for _, p := range a.Paths {
+			if !r.pathMatches(p, root) {
+				return false
+			}
+		}
+		return true
+	}
+	return r.matches(a, root)
+}
+
+// foldCase is true where file names are case-insensitive: a rule for
+// prod/** must also match Prod/x.tf there.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// pathMatches matches the rule's glob against p, relative to root when p
+// lies inside it, and absolute.
+func (r Rule) pathMatches(p, root string) bool {
+	pattern := r.Pattern
+	rel := p
+	if root != "" {
+		if rr, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rr, "..") {
+			rel = rr
+		}
+	}
+	rel, abs := filepath.ToSlash(rel), filepath.ToSlash(p)
+	if foldCase {
+		pattern, rel, abs = strings.ToLower(pattern), strings.ToLower(rel), strings.ToLower(abs)
+	}
+	if ok, _ := doublestar.Match(pattern, rel); ok {
+		return true
+	}
+	ok, _ := doublestar.Match(pattern, abs)
+	return ok
+}
+
 // partMatches reports whether one part of a bash action matches the rule.
 func (r Rule) partMatches(part string) bool {
 	if r.Pattern == "" {
 		return true
+	}
+	// Claude Code writes prefix rules as Bash(npm run test:*): the command
+	// itself or the command followed by arguments.
+	if prefix, ok := strings.CutSuffix(r.Pattern, ":*"); ok {
+		return part == prefix || strings.HasPrefix(part, prefix+" ")
 	}
 	return wildcard(r.Pattern, part) || (strings.HasSuffix(r.Pattern, " *") && part == strings.TrimSuffix(r.Pattern, " *"))
 }
@@ -335,7 +378,7 @@ func (e *Engine) Check(a tools.Action) Verdict {
 		}
 	}
 	for _, r := range e.deny {
-		if e.denyMatches(r, a) {
+		if e.anyPartMatches(r, a) {
 			return Verdict{Deny, "denied by rule " + r.Raw}
 		}
 	}
@@ -348,13 +391,20 @@ func (e *Engine) Check(a tools.Action) Verdict {
 	if len(a.Sensitive) > 0 {
 		return Verdict{Ask, strings.Join(a.Sensitive, "; ")}
 	}
-	if e.allowMatches(a) {
-		return Verdict{Allow, "allowed by rule"}
+	// Dangerous actions ask in every mode, and no allow rule lifts that:
+	// a rule written for terraform init also matches terraform state rm.
+	if a.Risk == tools.RiskDangerous {
+		return Verdict{Ask, strings.Join(a.Reasons, "; ")}
 	}
+	// Ask rules come before allow rules (deny, then ask, then allow), and
+	// like deny rules they match any part of a chained command.
 	for _, r := range e.ask {
-		if r.matches(a, e.root) {
+		if e.anyPartMatches(r, a) {
 			return Verdict{Ask, "rule " + r.Raw}
 		}
+	}
+	if e.allowMatches(a) {
+		return Verdict{Allow, "allowed by rule"}
 	}
 	// Files outside the project are the user's other work: reaching them
 	// needs approval in every mode, as reads outside the working directory
@@ -364,9 +414,6 @@ func (e *Engine) Check(a tools.Action) Verdict {
 	}
 	if a.Risk == tools.RiskSafe {
 		return Verdict{Allow, "read-only"}
-	}
-	if a.Risk == tools.RiskDangerous {
-		return Verdict{Ask, strings.Join(a.Reasons, "; ")}
 	}
 	switch e.mode {
 	case ModeAuto:
@@ -382,8 +429,9 @@ func (e *Engine) Check(a tools.Action) Verdict {
 	return Verdict{Ask, strings.Join(a.Reasons, "; ")}
 }
 
-// denyMatches: any part of a shell line matching a deny rule denies it.
-func (e *Engine) denyMatches(r Rule, a tools.Action) bool {
+// anyPartMatches: a deny or ask rule applies when any part of a shell line
+// matches it.
+func (e *Engine) anyPartMatches(r Rule, a tools.Action) bool {
 	if a.Tool == "bash" && r.coversTool("bash") && len(a.Parts) > 0 {
 		for _, p := range a.Parts {
 			if r.partMatches(p) {
@@ -423,7 +471,7 @@ func (e *Engine) allowMatches(a tools.Action) bool {
 		return true
 	}
 	for _, r := range rules {
-		if r.matches(a, e.root) {
+		if r.matchesAll(a, e.root) {
 			return true
 		}
 	}

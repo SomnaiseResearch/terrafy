@@ -65,6 +65,8 @@ func (c *Command) isKnown(i int) bool { return i < len(c.known) && c.known[i] }
 
 // Analysis is the classification of a full command line.
 type Analysis struct {
+	// Line is the analyzed command line.
+	Line     string
 	Risk     Risk
 	Reasons  []string
 	Commands []Command
@@ -100,7 +102,7 @@ const maxDepth = 4
 
 // Analyze classifies a command line.
 func Analyze(line string, opts Options) Analysis {
-	var a Analysis
+	a := Analysis{Line: line}
 	a.line(line, opts, 0)
 	if len(a.Commands) == 0 && a.Risk == Safe && strings.TrimSpace(line) == "" {
 		a.raise(Normal, "empty command")

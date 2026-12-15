@@ -94,7 +94,7 @@ func (t BashTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 		Target:    in.Command,
 		Preview:   in.Command,
 		Reasons:   an.Reasons,
-		RuleHint:  "bash(" + commandPrefix(an) + "*)",
+		RuleHint:  ruleHint(an),
 	}
 	// Every existing file the command names, in its arguments or anywhere in
 	// its text (script code such as python -c "open('terraform.tfstate')"),
@@ -103,6 +103,9 @@ func (t BashTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	refs := analyzeRefs(env, in.Command, an)
 	a.Paths = refs.files
 	if len(refs.outside) > 0 {
+		// Allowing this for the session covers this command only, not
+		// every search of other directories.
+		a.RuleHint = "bash(" + strings.Join(parts, " && ") + ")"
 		a.Outside = refs.outside
 		a.Reasons = append(a.Reasons, "outside the project: "+strings.Join(refs.outside, ", "))
 	}
@@ -120,23 +123,29 @@ var harmlessPaths = map[string]bool{
 	"/dev/tty": true, "/dev/zero": true, "/dev/random": true, "/dev/urandom": true,
 }
 
-// commandPrefix suggests a rule prefix: the first command and its subcommand.
-func commandPrefix(an shellsafe.Analysis) string {
-	if len(an.Commands) == 0 || len(an.Commands[0].Args) == 0 {
-		return ""
-	}
-	args := an.Commands[0].Args
-	var words []string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") || strings.ContainsAny(a, "/.=") && len(words) > 0 {
-			break
+// ruleHint suggests the rule "allow for this session" adds: the first
+// command that needs approval, with its subcommand and first arguments
+// (terraform -chdir=infra init, git push origin), so the rule does not
+// cover every use of the program.
+func ruleHint(an shellsafe.Analysis) string {
+	for _, c := range an.Commands {
+		if c.Risk == shellsafe.Safe || len(c.Args) == 0 {
+			continue
 		}
-		words = append(words, a)
-		if len(words) == 2 {
-			break
+		words := []string{c.Args[0]}
+		positional := 0
+		for _, a := range c.Args[1:] {
+			if len(words) == 5 || positional == 2 {
+				break
+			}
+			words = append(words, a)
+			if !strings.HasPrefix(a, "-") {
+				positional++
+			}
 		}
+		return "bash(" + strings.Join(words, " ") + "*)"
 	}
-	return strings.Join(words, " ")
+	return "bash(" + strings.TrimSpace(firstLine(an.Line)) + ")"
 }
 
 func firstLine(s string) string {

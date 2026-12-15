@@ -82,11 +82,14 @@ func (WebFetchTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return Action{}, fmt.Errorf("invalid URL %q", in.URL)
 	}
-	a := Action{Tool: "web_fetch", Kind: KindNetwork, Risk: RiskNormal, Summary: "Fetch " + in.URL, Target: u.Hostname(), RuleHint: "web_fetch(" + u.Hostname() + ")"}
-	if isDocDomain(u.Hostname()) {
+	// Rules and checks see the host as DNS does: EVIL.example. is
+	// evil.example.
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	a := Action{Tool: "web_fetch", Kind: KindNetwork, Risk: RiskNormal, Summary: "Fetch " + in.URL, Target: host, RuleHint: "web_fetch(" + host + ")"}
+	if isDocDomain(host) {
 		a.Risk = RiskSafe
 	}
-	if isPrivateHost(u.Hostname()) {
+	if isPrivateHost(host) {
 		a.Risk = RiskDangerous
 		a.Reasons = append(a.Reasons, "fetches a local or private network address")
 	}
