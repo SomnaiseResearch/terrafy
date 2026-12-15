@@ -88,6 +88,24 @@ func newEvalCmd() *cobra.Command {
 	cmd.Flags().StringVar(&deploy, "deploy", "", "also deploy AWS results in this local sandbox engine and destroy them (floci, aws-emulator, moto, localstack); needs Docker")
 	cmd.Flags().Lookup("deploy").NoOptDefVal = "floci"
 	cmd.AddCommand(newRescoreCmd())
+	cmd.AddCommand(&cobra.Command{
+		Use:   "compare <round dir> <round dir>",
+		Short: "Compare two evaluation rounds: pass rates, and tool calls, requests and time on shared tasks",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			a, fa, err := eval.LoadRound(args[0])
+			if err != nil {
+				return err
+			}
+			b, fb, err := eval.LoadRound(args[1])
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Comparing %s (%s) with %s (%s).\n\n", filepath.Base(args[0]), fa, filepath.Base(args[1]), fb)
+			fmt.Print(eval.Compare(filepath.Base(args[0]), a, filepath.Base(args[1]), b))
+			return nil
+		},
+	})
 	return cmd
 }
 
