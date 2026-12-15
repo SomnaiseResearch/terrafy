@@ -91,6 +91,9 @@ All notable changes to this project are documented here. The format follows
   that no Terraform files changed.
 - `terrafy review` reports a module the branch deletes with all its files: the summary says it was deleted and warns
   that every resource and module call it declared at the merge base would be destroyed. It used to be left out.
+- A `terrafy:ignore` comment with the policy pack's rule id accepts the same problem from every scanner, as
+  docs/policies.md says: `# terrafy:ignore:TFY-AWS-006 <reason>` left Trivy's AVD-AWS-0180 and Checkov's
+  CKV_AWS_17 for a public database in the report.
 
 ## [0.1.0] - 2026-12-15
 
