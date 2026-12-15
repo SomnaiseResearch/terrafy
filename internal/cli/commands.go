@@ -143,6 +143,16 @@ func newDoctorCmd() *cobra.Command {
 			}
 			add("Security, lint and cost", sc)
 
+			// Shell sandbox: the second line behind the static checks.
+			switch {
+			case cfg.Permissions.ShellSandbox == "off":
+				add("Shell sandbox", []check{{"shell sandbox", "off", "[permissions] shell_sandbox = \"off\": only the static checks guard state files and keys in shell commands", 0}})
+			case tools.NewShellSandbox(cfg.Permissions.ProtectedPaths) != nil:
+				add("Shell sandbox", []check{{"shell sandbox", "on", "sandbox-exec: shell commands cannot read state files or private keys", 1}})
+			default:
+				add("Shell sandbox", []check{{"shell sandbox", "not available", "this platform has no sandbox-exec: only the static checks guard state files and keys in shell commands", 0}})
+			}
+
 			// Web search: DuckDuckGo needs no key but limits automated use.
 			search := tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL}
 			if b := search.ResolvedBackend(); b == "duckduckgo" {

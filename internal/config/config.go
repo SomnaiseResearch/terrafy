@@ -119,6 +119,10 @@ type Permissions struct {
 	AllowApply bool `toml:"allow_apply" json:"allow_apply"`
 	// ProtectedPaths are never read or written (state files, credentials).
 	ProtectedPaths []string `toml:"protected_paths" json:"protected_paths,omitempty"`
+	// ShellSandbox confines shell commands so they cannot read state files
+	// and private keys ("auto", the default, where the platform supports
+	// it; "off").
+	ShellSandbox string `toml:"shell_sandbox" json:"shell_sandbox,omitempty"`
 }
 
 // Terraform configures the Terraform or OpenTofu binary.

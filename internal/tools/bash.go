@@ -217,7 +217,8 @@ func RunCommand(ctx context.Context, env *Env, command string, timeout time.Dura
 	if _, err := os.Stat(shell); err != nil {
 		shell = "sh"
 	}
-	cmd := exec.CommandContext(cctx, shell, "-c", command)
+	prog, args := env.Sandbox.Command(shell, command)
+	cmd := exec.CommandContext(cctx, prog, args...)
 	cmd.Dir = env.WorkDir
 	cmd.Env = CommandEnv(env.ExtraEnv)
 	cmd.Stdin = nil

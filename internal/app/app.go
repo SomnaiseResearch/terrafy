@@ -202,6 +202,9 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	if a.Perms != nil {
 		a.Env.Protected = a.Perms.IsProtected
 	}
+	if cfg.Permissions.ShellSandbox != "off" {
+		a.Env.Sandbox = tools.NewShellSandbox(cfg.Permissions.ProtectedPaths)
+	}
 	a.Tools = tools.NewRegistry(
 		tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{},
 		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},

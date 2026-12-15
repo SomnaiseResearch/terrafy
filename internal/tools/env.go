@@ -59,6 +59,9 @@ type Env struct {
 	// Protected reports whether a path is protected (state, credentials,
 	// keys); tools that print file contents in bulk skip such files.
 	Protected func(abs string) bool
+	// Sandbox, when set, confines shell commands at the operating system
+	// level (see ShellSandbox).
+	Sandbox *ShellSandbox
 }
 
 // WithCall returns a copy of env bound to one tool call.

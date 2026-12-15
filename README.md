@@ -91,6 +91,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **Safe by default.**
   - Permission modes, allow and deny rules, and protected paths for state and credentials, also for shell commands that name such a file.
   - Reaching outside the project asks in every mode, so an agent cannot search your other projects, temporary files or containers on its own.
+  - On macOS, shell commands run in a sandbox that cannot read Terraform state or private keys, even when a script builds the path at run time.
   - Hidden text in repository files is made visible to the model.
   - Approval is always required for configurations that run programs, such as `data "external"` and `local-exec`.
 
