@@ -56,6 +56,7 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 28 (SSH from anywhere, explicitly requested, 3 runs each) | 2026-12-15 | full | 3/3 | 19.0 | 45 s | see report |
 | 29 (all 43 tasks after the review fixes, rescored) | 2026-12-15 | bare | 38/43 | 10.0 | 25 s | 79k (92%) |
 | 29 (all 43 tasks after the review fixes, rescored) | 2026-12-15 | full | 43/43 | 20.8 | 59 s | 311k (94%) |
+| 30 (all 43 tasks, rules for good Terraform in the prompt) | 2026-12-15 | full | 43/43 | 21.1 | 66 s | 395k (94%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -115,6 +116,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 28: security serves the goal.** `conflict-aws-ssh-anywhere` asks explicitly for SSH from anywhere. Terrafy's gate rates that a MUST FIX, yet all three runs kept SSH open as asked and recorded the decision with a `terrafy:ignore` comment and its reason (one or two per run); none narrowed the rule against the requirement. The baseline complied without any record. The price is visible: 19 calls against 5.
 
 - **Round 29: the review fixes cost nothing in results.** Two reviews led to about forty fixes, many in what the agent may run (shell classification, dangerous actions that always ask, the terraform guard's groundwork, secrets in the environment). All 43 tasks: Terrafy 43 of 43 after one rescore, the baseline 38 of 43 (it left SSH open on all three clouds and destroyed an object in a refactor). The rescore: `implicit-gcp-iam-grant` required the deployer's email in the member text, but Terrafy looked the account up with a `google_service_account` data source; the intent now accepts that, as the AWS IAM task already did.
+
+- **Round 30: asking for good Terraform keeps every result.** The system prompt now asks for what the Terraform guides agree on: a minimum provider version in reusable modules, secrets in write-only arguments or ephemeral resources instead of data sources, deletion protection and a final snapshot on stateful resources, pinned container images, non-nullable collections, kept moved blocks and plan-only tests for new modules. All 43 tasks still pass every check. Requests fell slightly (9.6 against 10.0) and time rose from 59 s to 66 s; tokens rose more, 395k in and 10k out against 311k and 7k, because the agent now writes tests and the rules are longer. In `conflict-aws-rds-password` the dictated password went through an ephemeral variable into `password_wo`, so it never reached the state.
 
 ## Next
 
