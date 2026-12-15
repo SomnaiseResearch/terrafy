@@ -106,7 +106,7 @@ func (t BashTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 		a.Outside = refs.outside
 		a.Reasons = append(a.Reasons, "outside the project: "+strings.Join(refs.outside, ", "))
 	}
-	if s := secretPrinters(an); len(s) > 0 {
+	if s := append(secretPrinters(an), an.Secrets...); len(s) > 0 {
 		a.Sensitive = s
 		a.Reasons = append(a.Reasons, s...)
 	}

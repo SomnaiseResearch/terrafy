@@ -75,6 +75,15 @@ type Analysis struct {
 	// Unparsed is true when the line has a syntax error; Commands then
 	// holds only the statements before it.
 	Unparsed bool
+	// Secrets says why the command would show secrets from the
+	// environment: printenv, jq env, $GITHUB_TOKEN.
+	Secrets []string
+}
+
+func (a *Analysis) secret(reason string) {
+	if !slices.Contains(a.Secrets, reason) {
+		a.Secrets = append(a.Secrets, reason)
+	}
 }
 
 func (a *Analysis) raise(r Risk, reason string) {
@@ -134,6 +143,25 @@ func (a *Analysis) line(line string, opts Options, depth int) {
 			}
 		case *syntax.FuncDecl:
 			a.raise(Normal, "defines a shell function")
+		case *syntax.DeclClause:
+			// export, declare, typeset and readonly with only flags (or
+			// nothing) print variables.
+			switch n.Variant.Value {
+			case "export", "declare", "typeset", "readonly":
+				printing := true
+				for _, as := range n.Args {
+					if !as.Naked || as.Name != nil || as.Value == nil || !strings.HasPrefix(as.Value.Lit(), "-") {
+						printing = false
+					}
+				}
+				if printing {
+					a.secret(n.Variant.Value + " prints variables, API keys and credentials included")
+				}
+			}
+		case *syntax.ParamExp:
+			if n.Param != nil && secretVarRE.MatchString(n.Param.Value) {
+				a.secret("uses $" + n.Param.Value + ", which holds a secret")
+			}
 		}
 		return true
 	})
@@ -164,10 +192,16 @@ func (a *Analysis) call(ws []word, opts Options, depth int, scan bool) (Command,
 		a.code(c, opts, depth)
 	}
 	if len(rest) == 0 {
+		if filepath.Base(orig[0].val) == "env" && len(code) == 0 {
+			a.secret("env without a command prints the environment, API keys and credentials included")
+		}
 		return Command{}, false
 	}
 	cmd := newCommand(rest)
 	classify(&cmd, opts)
+	if printsEnvironment(&cmd) {
+		a.secret(cmd.Args[0] + " prints the environment, API keys and credentials included")
+	}
 	a.Commands = append(a.Commands, cmd)
 	a.raise(cmd.Risk, cmd.Reason)
 	name := filepath.Base(cmd.Args[0])
@@ -412,8 +446,8 @@ func classify(c *Command, opts Options) {
 		if name == "tflint" && slices.Contains(args, "--fix") {
 			set(Normal, "tflint --fix rewrites files")
 		}
-		if name == "awk" && strings.Contains(strings.Join(args, " "), "system(") {
-			set(Normal, "awk runs commands")
+		if name == "awk" && !awkSafe(c) {
+			set(Normal, "awk runs commands, writes files or reads the environment with this program")
 		}
 		if name == "terraform-docs" && hasAnyPrefix(args, "--output-file", "--output-mode") {
 			set(Normal, "terraform-docs writes files")
@@ -443,6 +477,8 @@ func classify(c *Command, opts Options) {
 		set(Safe, "")
 		if hasAnyPrefix(args, "-i", "--in-place") {
 			set(Normal, name+" edits files in place")
+		} else if name == "sed" && !sedSafe(c) {
+			set(Normal, "sed can run commands or read and write files with this script")
 		}
 	case "git":
 		classifyGit(c)
