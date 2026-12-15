@@ -105,6 +105,7 @@ All notable changes to this project are documented here. The format follows
 - The hints for a missing model (in the interface, `terrafy init` and `terrafy doctor`) and for MCP servers
   (`terrafy mcp`) name the configuration file Terrafy reads, also when `TERRAFY_HOME` moves it away from
   `~/.terrafy`.
+- The text output of a headless run no longer prints a line of spaces before its summary.
 
 ## [0.1.0] - 2026-12-15
 
