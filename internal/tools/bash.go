@@ -328,7 +328,9 @@ func (t BashTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Res
 	if output == "" {
 		output = "(no output)"
 	}
-	b.WriteString(env.Limit(output))
+	shown := env.Limit(output)
+	b.WriteString(shown)
+	markShownFiles(env, in.Command, shown)
 	switch {
 	case d.TimedOut:
 		fmt.Fprintf(&b, "\n\n[timed out after %s]", timeout)
@@ -406,4 +408,65 @@ func namedFiles(env *Env, command string) []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+// readerRE finds commands that print file contents.
+var readerRE = regexp.MustCompile(`(^|[\s;|&(])(cat|nl|bat|head|tail|sed|awk|less|more)(\s|$)`)
+
+// lineNumberRE matches the prefixes of cat -n and nl.
+var lineNumberRE = regexp.MustCompile(`(?m)^ *\d+\t`)
+
+// markShownFiles records project files whose whole content a command
+// printed and the model saw, so an agent that read files with cat *.tf can
+// edit them without reading them again. Partial output never counts.
+func markShownFiles(env *Env, command, shown string) {
+	if env == nil || env.Files == nil || env.WorkDir == "" || len(shown) < 2 || !readerRE.MatchString(command) {
+		return
+	}
+	candidates := map[string]bool{}
+	for _, p := range namedFiles(env, command) {
+		candidates[p] = true
+	}
+	// Globs such as *.tf in the command, expanded like the shell would.
+	for _, w := range strings.Fields(command) {
+		w = strings.Trim(w, `"';()`)
+		if strings.ContainsAny(w, "*?[") && !strings.Contains(w, "..") {
+			matches, _ := filepath.Glob(filepath.Join(env.WorkDir, w))
+			for _, m := range matches {
+				candidates[m] = true
+			}
+		}
+	}
+	// Names that loops print as headers (=== main.tf).
+	for _, p := range namedFiles(env, shown) {
+		candidates[p] = true
+	}
+	numbered := ""
+	for p := range candidates {
+		if !env.Within(p) {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > 512<<10 {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		content := strings.TrimRight(string(data), "\n")
+		if content == "" {
+			continue
+		}
+		if strings.Contains(shown, content) {
+			env.Files.MarkRead(p)
+			continue
+		}
+		if numbered == "" {
+			numbered = lineNumberRE.ReplaceAllString(shown, "")
+		}
+		if strings.Contains(numbered, content) {
+			env.Files.MarkRead(p)
+		}
+	}
 }

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -56,5 +57,43 @@ func TestReadOutsideIsMarked(t *testing.T) {
 	}
 	if len(a.Outside) != 1 {
 		t.Errorf("read outside the project not marked: %+v", a)
+	}
+}
+
+func TestBashOutputMarksShownFilesRead(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("shell commands")
+	}
+	root := t.TempDir()
+	long := "resource \"aws_s3_bucket\" \"a\" {\n  bucket = \"a\"\n}\n\nresource \"aws_s3_bucket\" \"b\" {\n  bucket = \"b\"\n}\n"
+	files := map[string]string{"main.tf": long, "variables.tf": "variable \"name\" {\n  type = string\n}\n", "outputs.tf": "output \"x\" {\n  value = 1\n}\n"}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(cmd string) *Env {
+		env := &Env{Root: root, WorkDir: root, Files: NewFileTracker()}
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		if r := (BashTool{}).Run(context.Background(), env, in); r.IsError {
+			t.Fatalf("%s: %s", cmd, r.Content)
+		}
+		return env
+	}
+	read := func(env *Env, name string) bool { return env.Files.CheckFresh(filepath.Join(root, name)) == nil }
+
+	env := run(`for f in *.tf; do echo "=== $f"; cat "$f"; done`)
+	for name := range files {
+		if !read(env, name) {
+			t.Errorf("loop: %s not marked read", name)
+		}
+	}
+	env = run("cat -n main.tf")
+	if !read(env, "main.tf") || read(env, "variables.tf") {
+		t.Errorf("cat -n: main.tf %v, variables.tf %v", read(env, "main.tf"), read(env, "variables.tf"))
+	}
+	env = run("head -3 main.tf")
+	if read(env, "main.tf") {
+		t.Error("partial output marked main.tf read")
 	}
 }
