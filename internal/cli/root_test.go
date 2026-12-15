@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -42,6 +43,28 @@ func TestMistypedCommand(t *testing.T) {
 	for _, prompt := range [][]string{{"fix the bug"}, {"chek", "the", "bucket"}, {"hello"}} {
 		if _, err := runCmd(t, newRoot(), headlessArgs(t, prompt...)...); err != nil {
 			t.Errorf("prompt %q: %v", prompt, err)
+		}
+	}
+}
+
+// TestUnknownArgumentsAreErrors: commands without arguments refuse them,
+// and help, completion and config fail on a topic or subcommand they do
+// not know instead of printing help with exit 0.
+func TestUnknownArgumentsAreErrors(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{{"version", "bogus"}, {"doctor", "bogus"}, {"sessions", "bogus"}, {"mcp", "bogus"}, {"config", "bogus"}, {"config", "show", "bogus"}, {"completion", "bogus"}} {
+		want := `unknown command "bogus" for "terrafy ` + strings.Join(args[:len(args)-1], " ") + `"`
+		if _, err := runCmd(t, newRoot(), args...); err == nil || err.Error() != want {
+			t.Errorf("%v: got %v, want %q", args, err, want)
+		}
+	}
+	if _, err := runCmd(t, newRoot(), "help", "bogus"); err == nil || err.Error() != `unknown help topic "bogus"` {
+		t.Errorf("help bogus: got %v", err)
+	}
+	// What these commands take still works.
+	for _, args := range [][]string{{"help"}, {"help", "scan"}, {"help", "mcp", "serve"}, {"config"}, {"completion"}, {"completion", "bash"}, {"version"}} {
+		if _, err := runCmd(t, newRoot(), args...); err != nil {
+			t.Errorf("%v: %v", args, err)
 		}
 	}
 }

@@ -32,6 +32,7 @@ func newVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Print the version",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			info := buildinfo.Get()
 			if asJSON {
@@ -56,6 +57,7 @@ func newDoctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check models, Terraform, scanners, sandbox and cloud tooling",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			t := ui.Current()
@@ -235,6 +237,7 @@ func newSessionsCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "sessions",
 		Short: "List the sessions of this project",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, _ := os.Getwd()
 			root := config.ProjectRoot(cwd)
@@ -258,10 +261,13 @@ func newSessionsCmd() *cobra.Command {
 }
 
 func newConfigCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "config", Short: "Show or create configuration"}
+	// Runnable, so that an unknown subcommand is an error, not help.
+	cmd := &cobra.Command{Use: "config", Short: "Show or create configuration", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() }}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "show",
 		Short: "Print the merged configuration",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, _ := os.Getwd()
 			loaded, err := config.Load(config.Options{Cwd: cwd})
@@ -279,6 +285,7 @@ func newConfigCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "path",
 		Short: "Print the configuration file locations",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, _ := os.Getwd()
 			root := config.ProjectRoot(cwd)
@@ -291,6 +298,7 @@ func newConfigCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "trust",
 		Short: "Trust this project's configuration (hooks, MCP servers, allow rules)",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, _ := os.Getwd()
 			root := config.ProjectRoot(cwd)

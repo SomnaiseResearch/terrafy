@@ -633,6 +633,7 @@ func newMCPCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Connect to the configured MCP servers and list their tools",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, _ := os.Getwd()
 			loaded, err := config.Load(config.Options{Cwd: cwd})

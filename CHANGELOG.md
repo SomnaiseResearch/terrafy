@@ -109,6 +109,9 @@ All notable changes to this project are documented here. The format follows
   (`terrafy mcp`) name the configuration file Terrafy reads, also when `TERRAFY_HOME` moves it away from
   `~/.terrafy`.
 - The text output of a headless run no longer prints a line of spaces before its summary.
+- `terrafy help <unknown>`, `terrafy completion <unknown>` and `terrafy config <unknown>` fail instead of printing
+  help with exit code 0, and `version`, `doctor`, `sessions`, `mcp` and the `config` subcommands refuse arguments
+  they used to ignore.
 
 ## [0.1.0] - 2026-12-15
 

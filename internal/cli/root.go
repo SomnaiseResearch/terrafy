@@ -137,8 +137,33 @@ func newRoot() *cobra.Command {
 	for _, fn := range extraCommands {
 		cmd.AddCommand(fn())
 	}
+	strictHelpCommands(cmd)
 	cmd.SetContext(signalContext())
 	return cmd
+}
+
+// strictHelpCommands makes cobra's help and completion commands fail on a
+// topic or subcommand they do not know; they printed help with exit 0.
+func strictHelpCommands(root *cobra.Command) {
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	for _, c := range root.Commands() {
+		switch c.Name() {
+		case "help":
+			show := c.Run
+			c.Run = nil
+			c.RunE = func(c *cobra.Command, args []string) error {
+				if target, rest, err := c.Root().Find(args); err != nil || target == nil || len(rest) > 0 {
+					return fmt.Errorf("unknown help topic %q", strings.Join(args, " "))
+				}
+				show(c, args)
+				return nil
+			}
+		case "completion":
+			// Its Args (cobra.NoArgs) are checked only when it can run.
+			c.RunE = func(c *cobra.Command, args []string) error { return c.Help() }
+		}
+	}
 }
 
 // check rejects flag values the session would ignore, before the
