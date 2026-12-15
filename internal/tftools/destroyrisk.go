@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/SomnaiseResearch/terra/internal/terraform"
@@ -148,6 +149,8 @@ func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
 	return out
 }
 
+var moveHintRE = regexp.MustCompile(`from = (\S+)\s+to\s+= (\S+)`)
+
 // offlineRisks plans the module offline against its local state file when
 // there is one: exact where the static comparison guesses, and it also sees
 // replacements that changed arguments force. ok is false when no such plan
@@ -166,12 +169,23 @@ func (g *Gate) offlineRisks(ctx context.Context, dir string) ([]terraform.Destro
 	if err != nil {
 		return nil, false
 	}
+	// The plan pairs deletes with creates that look like the same object.
+	hintFor := map[string]string{}
+	for _, h := range res.Analysis.MoveHints {
+		if m := moveHintRE.FindStringSubmatch(h); m != nil {
+			hintFor[m[1]] = "moved { from = " + m[1] + " to = " + m[2] + " }"
+		}
+	}
 	var risks []terraform.DestroyRisk
 	for _, c := range res.Analysis.Changes {
 		switch c.Action {
 		case "delete":
+			fix := "If it was renamed or moved into a module, add moved { from = " + c.Address + " to = <new address> }"
+			if h, ok := hintFor[c.Address]; ok {
+				fix = "The plan creates a matching object at a new address; if it is the same, add " + h
+			}
 			risks = append(risks, terraform.DestroyRisk{Address: c.Address, Message: c.Address + " is in the state, and a plan against it destroys it. " +
-				"If it was renamed or moved into a module, add moved { from = " + c.Address + " to = <new address> }; to stop managing it without destroying it, add removed { from = " + c.Address + " } with lifecycle { destroy = false }."})
+				fix + "; to stop managing it without destroying it, add removed { from = " + c.Address + " } with lifecycle { destroy = false }."})
 		case "replace":
 			why := "a changed argument forces a new resource"
 			if len(c.ReplacePaths) > 0 {
