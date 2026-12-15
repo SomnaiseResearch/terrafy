@@ -11,6 +11,12 @@ All notable changes to this project are documented here. The format follows
   cloud keys instead of OIDC, `terraform init` without `-lockfile=readonly`, applies on pull request triggers, a
   `pull_request_target` checkout of the pull request's code, jobs without token permissions, and applies without a saved
   plan. The agent sees each finding with its line and the fix.
+- `terrafy review` checks a changed module's interface: it compares variables, outputs and `moved` blocks with the base,
+  and checks every module in the repository that calls it. A caller that sets a removed variable, misses a new required
+  one or reads a removed output blocks the review with its file and line; changed types and defaults and removed `moved`
+  blocks are warnings, and a breaking change without callers in the repository asks for a new major version.
+- `terrafy review` also checks the modules whose variable files (`.tfvars`), lock file or tests a branch changes; a
+  branch that only changed `prod.tfvars` used to report no Terraform change.
 - TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
   DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
   snapshot, so a destroy also takes its automated backups.
@@ -37,6 +43,12 @@ All notable changes to this project are documented here. The format follows
   installs the latest release (or `TERRAFY_VERSION`) after checking the archive against the release's checksums.
 - The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
   "implement docs/architecture.png" works without attaching the diagram with `@`.
+
+### Fixed
+
+- `tf_init` says when the lock file has checksums only for this machine's platform, which the interface hid: init
+  on a Linux CI runner then fails its checksum check. The result names the `terraform providers lock` command for the
+  other platforms.
 
 ## [0.2.0] - 2026-12-15
 
