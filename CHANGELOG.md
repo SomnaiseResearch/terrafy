@@ -22,6 +22,12 @@ All notable changes to this project are documented here. The format follows
 - The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
   "implement docs/architecture.png" works without attaching the diagram with `@`.
 
+### Fixed
+
+- `tf_init` says when the lock file has checksums only for this machine's platform, which the interface hid: init
+  on a Linux CI runner then fails its checksum check. The result names the `terraform providers lock` command for the
+  other platforms.
+
 ## [0.2.0] - 2026-12-15
 
 Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens
