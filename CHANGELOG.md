@@ -76,6 +76,8 @@ All notable changes to this project are documented here. The format follows
   terraform failing to start, an empty `map` or an error about a configuration file below a file.
 - `terrafy check` on a directory without Terraform files fails with `no Terraform files in <dir>` instead of reporting
   a passed quality gate.
+- `terrafy scan` fails when no scanner could run or `--tools` names an unknown scanner, instead of reporting no
+  findings.
 
 ## [0.1.0] - 2026-12-15
 

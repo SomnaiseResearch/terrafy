@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -87,6 +88,9 @@ func newScanCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if err := knownScanners(only); err != nil {
+				return err
+			}
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]
@@ -100,6 +104,10 @@ func newScanCmd() *cobra.Command {
 			}
 			abs, _ := filepath.Abs(dir)
 			rep := scan.Run(ctx, abs, e.ScanOptions(only))
+			if len(rep.Ran) == 0 {
+				// Nothing was checked, which must not read as no findings.
+				return noScanner(rep)
+			}
 			rep.Findings = scan.Filter(rep.Findings, minSev, nil)
 			rep.Counts = map[string]int{}
 			for _, f := range rep.Findings {
@@ -131,6 +139,41 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", "", "policy profile: baseline, cis or off")
 	cmd.Flags().StringSliceVar(&only, "tools", nil, "only these tools: policy, trivy, checkov, tflint, kics, tfsec, terrascan")
 	return cmd
+}
+
+// knownScanners rejects a --tools name that no scanner has (compared as
+// the scanner selection compares them).
+func knownScanners(names []string) error {
+	var all []string
+	for _, s := range scan.All() {
+		all = append(all, s.Name())
+	}
+	for _, n := range names {
+		if !slices.ContainsFunc(all, func(a string) bool { return strings.EqualFold(a, strings.TrimSpace(n)) }) {
+			return fmt.Errorf("unknown scanner %q in --tools: use %s", n, orList(all))
+		}
+	}
+	return nil
+}
+
+// noScanner explains why a scan ran no scanner at all.
+func noScanner(rep *scan.Report) error {
+	var why []string
+	if len(rep.Missing) > 0 {
+		why = append(why, "not installed: "+strings.Join(rep.Missing, ", "))
+	}
+	failed := make([]string, 0, len(rep.Errors))
+	for tool := range rep.Errors {
+		failed = append(failed, tool)
+	}
+	sort.Strings(failed)
+	for _, tool := range failed {
+		why = append(why, tool+" failed: "+firstLineOf(rep.Errors[tool]))
+	}
+	if len(why) == 0 {
+		why = append(why, "the configuration disables every selected scanner")
+	}
+	return fmt.Errorf("no scanner could run (%s)", strings.Join(why, "; "))
 }
 
 func printScan(rep *scan.Report) {

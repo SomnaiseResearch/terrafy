@@ -74,3 +74,26 @@ func TestCheckNeedsTerraformFiles(t *testing.T) {
 		t.Fatalf("check of a directory without Terraform files: got %v", err)
 	}
 }
+
+// TestScanNeedsAScanner: an unknown --tools name, and a scan in which no
+// scanner could run, are errors (exit 1) instead of "no findings".
+func TestScanNeedsAScanner(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("output \"x\" {\n  value = 1\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runCmd(t, newScanCmd(), dir, "--tools", "bogus")
+	if err == nil || err.Error() != `unknown scanner "bogus" in --tools: use policy, trivy, checkov, tflint, kics, tfsec or terrascan` {
+		t.Errorf("unknown scanner: got %v", err)
+	}
+	// The scanner selection compares names without case, and so does the check.
+	if _, err := runCmd(t, newScanCmd(), dir, "--tools", "Policy"); err != nil {
+		t.Errorf("--tools Policy: %v", err)
+	}
+	// With nothing on PATH, trivy is not installed and nothing runs.
+	t.Setenv("PATH", t.TempDir())
+	_, err = runCmd(t, newScanCmd(), dir, "--tools", "trivy")
+	if err == nil || err.Error() != "no scanner could run (not installed: trivy)" {
+		t.Errorf("no scanner ran: got %v", err)
+	}
+}
