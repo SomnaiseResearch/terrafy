@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
   `run_in_background`, reads their new output with `shell_output`, stops them with `kill_shell` and is told when they end.
   The status line counts the running ones (`auto mode on · 1 shell`), `/shells` lists them, shows their output and stops
   them, and Terrafy stops them when it exits.
+- The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
+  "implement docs/architecture.png" works without attaching the diagram with `@`.
 
 ## [0.2.0] - 2026-12-15
 
