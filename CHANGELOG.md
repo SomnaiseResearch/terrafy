@@ -41,6 +41,11 @@ All notable changes to this project are documented here. The format follows
   resources get deletion protection and a final snapshot, container images are pinned, collections are not nullable,
   values that differ per environment get no default, old moved blocks stay, and new reusable modules come with
   plan-only tests. The security and database skills no longer suggest secret manager data sources.
+### Fixed
+
+- `tf_init` says when the lock file has checksums only for this machine's platform, which the interface hid: init
+  on a Linux CI runner then fails its checksum check. The result names the `terraform providers lock` command for the
+  other platforms.
 
 ## [0.2.0] - 2026-12-15
 
