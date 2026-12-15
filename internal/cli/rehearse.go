@@ -126,11 +126,14 @@ func extractRevision(ctx context.Context, top, rev, dst string) error {
 			_ = cmd.Wait()
 			return fmt.Errorf("reading git archive: %w", err)
 		}
-		name := filepath.Clean(filepath.FromSlash(h.Name))
-		if name == "." || strings.HasPrefix(name, "..") || filepath.IsAbs(name) {
+		// Only names inside dst: no "..", no absolute paths.
+		if !filepath.IsLocal(h.Name) {
 			continue
 		}
-		target := filepath.Join(dst, name)
+		target := filepath.Join(dst, filepath.FromSlash(h.Name))
+		if !strings.HasPrefix(target, filepath.Clean(dst)+string(os.PathSeparator)) {
+			continue
+		}
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, 0o755); err != nil {
