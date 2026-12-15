@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -78,7 +79,9 @@ func (c *ImportChecker) Setup(ctx context.Context, t Task, workDir string) ([]st
 				why = strings.Join(errs, "; ")
 			}
 			if res.CopyDir != "" {
-				_ = sandbox.Destroy(ctx, c.Runner, inst, res.CopyDir)
+				// Clean up even when the round was cancelled: leftovers
+				// would make the next setup fail with "already exists".
+				_ = sandbox.Destroy(context.WithoutCancel(ctx), c.Runner, inst, res.CopyDir)
 			}
 			return fmt.Errorf("the setup files do not deploy in the %s sandbox: %s", eng.Name, why)
 		}
@@ -110,6 +113,7 @@ func (c *ImportChecker) Check(ctx context.Context, t Task, dir string, checks *C
 	}
 	work := dir + "-import"
 	_ = os.RemoveAll(work)
+	defer os.RemoveAll(work) // a throwaway copy with its own .terraform
 	if err := copyTerraform(dir, work); err != nil {
 		fail("copy: " + firstLine(err.Error()))
 		return
@@ -132,6 +136,10 @@ func (c *ImportChecker) Check(ctx context.Context, t Task, dir string, checks *C
 			return fmt.Errorf("setup: %w", err)
 		}
 		plan, planErr = sandbox.ImportPlanJSON(ctx, c.Runner, inst, work)
+		if planErr != nil && transportRE.MatchString(planErr.Error()) {
+			// The emulator dropped a connection: one more try, not a failure.
+			plan, planErr = sandbox.ImportPlanJSON(ctx, c.Runner, inst, work)
+		}
 		return nil
 	})
 	if err != nil {
@@ -193,3 +201,7 @@ func (c *ImportChecker) Teardown(ctx context.Context) {
 		return nil
 	})
 }
+
+// transportRE matches errors of the connection to the emulator, not of the
+// configuration.
+var transportRE = regexp.MustCompile(`(?i)connection refused|connection reset|EOF|i/o timeout|StatusCode: 0|request canceled`)

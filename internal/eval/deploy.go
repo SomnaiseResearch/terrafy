@@ -19,6 +19,9 @@ type Deployer struct {
 	Engine string // sandbox engine (default floci)
 	Home   string
 	Runner *terraform.Runner
+	// KeepRunning keeps the emulator up after a failed deployment, because
+	// emulator tasks of the same round use its objects.
+	KeepRunning bool
 
 	mu sync.Mutex
 }
@@ -100,8 +103,11 @@ func (d *Deployer) Check(ctx context.Context, t Task, dir string, c *Checks) {
 			})
 			if !res.Applied || !res.Destroyed {
 				// A failed apply or destroy can leave objects behind that
-				// would collide with the next run of the task: start fresh.
-				_ = sandbox.Stop(ctx, eng)
+				// would collide with the next run of the task: start fresh,
+				// unless emulator tasks need the objects they deployed.
+				if !d.KeepRunning {
+					_ = sandbox.Stop(ctx, eng)
+				}
 			}
 			return nil
 		})

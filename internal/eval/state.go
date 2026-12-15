@@ -24,6 +24,9 @@ type StateChecker struct {
 	Engine string // sandbox engine (default floci)
 	Home   string
 	Runner *terraform.Runner
+	// KeepRunning keeps the emulator up after a failed build (see
+	// Deployer.KeepRunning).
+	KeepRunning bool
 
 	mu sync.Mutex
 }
@@ -69,7 +72,9 @@ func (s *StateChecker) Build(ctx context.Context, t Task, workDir string) ([]byt
 			WorkDir:   filepath.Join(s.Home, "sandbox", "eval-state"),
 		})
 		if !res.Applied {
-			_ = sandbox.Stop(ctx, eng) // a half-applied start would collide with the next build
+			if !s.KeepRunning {
+				_ = sandbox.Stop(ctx, eng) // a half-applied start would collide with the next build
+			}
 			why := firstLine(res.Error)
 			if errs := sandbox.ApplyErrors(res.ApplyLog); len(errs) > 0 {
 				why = strings.Join(errs, "; ")
@@ -78,7 +83,9 @@ func (s *StateChecker) Build(ctx context.Context, t Task, workDir string) ([]byt
 		}
 		data, rerr := os.ReadFile(sandbox.StateFile(res.CopyDir))
 		if derr := sandbox.Destroy(ctx, s.Runner, inst, res.CopyDir); derr != nil {
-			_ = sandbox.Stop(ctx, eng) // leftovers would collide with the next task
+			if !s.KeepRunning {
+				_ = sandbox.Stop(ctx, eng) // leftovers would collide with the next task
+			}
 		}
 		state = data
 		return rerr

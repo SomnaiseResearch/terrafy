@@ -109,8 +109,22 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 			emulatorTasks = append(emulatorTasks, t)
 		}
 	}
-	defer o.Imports.Teardown(context.WithoutCancel(ctx))
+	if len(emulatorTasks) > 0 {
+		// Emulator tasks keep objects in the emulator for the whole round.
+		o.States.KeepRunning = true
+		if o.Deployer != nil {
+			o.Deployer.KeepRunning = true
+		}
+	}
+	// Tear the setups down after the background deployments finished, also
+	// when the round was cancelled while one was still running.
+	bgDone := make(chan struct{})
+	defer func() {
+		<-bgDone
+		o.Imports.Teardown(context.WithoutCancel(ctx))
+	}()
 	go func() {
+		defer close(bgDone)
 		for _, t := range emulatorTasks {
 			s := o.setups[t.ID]
 			if o.Progress != nil {
@@ -430,8 +444,10 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 	imports := &ImportChecker{Engine: deployEngine, Home: home, Runner: runner}
 	defer imports.Teardown(context.WithoutCancel(ctx))
 	setupErr := map[string]string{}
-	work, _ := os.MkdirTemp("", "terrafy-rescore-")
-	defer os.RemoveAll(work) // setup sources only; the deployed copies live under home
+	work, werr := os.MkdirTemp("", "terrafy-rescore-")
+	if werr == nil {
+		defer os.RemoveAll(work) // setup sources only; the deployed copies live under home
+	}
 	for _, r := range results {
 		t, ok := byID[r.Task]
 		if !ok || t.Emulator == nil {
@@ -441,6 +457,10 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 			continue
 		}
 		setupErr[t.ID] = ""
+		if werr != nil {
+			setupErr[t.ID] = werr.Error()
+			continue
+		}
 		if _, err := imports.Setup(ctx, t, work); err != nil {
 			setupErr[t.ID] = err.Error()
 		}
