@@ -12,6 +12,8 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"github.com/zclconf/go-cty/cty"
 )
 
 // Existing describes what exists before a change: instance addresses from
@@ -44,7 +46,15 @@ type config struct {
 	resources map[string]string // type.name -> "", "count" or "for_each"
 	modules   map[string]string // call name -> source
 	moved     [][2]string       // from, to (relative to this module)
-	removed   []string
+	removed   []removedBlock
+}
+
+// removedBlock is a removed block: keep is true only with
+// lifecycle { destroy = false }; without it Terraform destroys the object
+// (checked with Terraform 1.13: "will be destroyed").
+type removedBlock struct {
+	from string
+	keep bool
 }
 
 func readConfig(dir string) (*config, error) {
@@ -106,7 +116,18 @@ func (c *config) add(src []byte, name string) {
 			}
 		case b.Type == "removed":
 			if from, ok := b.Body.Attributes["from"]; ok {
-				c.removed = append(c.removed, text(from.Expr))
+				keep := false
+				for _, lb := range b.Body.Blocks {
+					if lb.Type != "lifecycle" {
+						continue
+					}
+					if a, ok := lb.Body.Attributes["destroy"]; ok {
+						if v, d := a.Expr.Value(nil); !d.HasErrors() && v.Type() == cty.Bool && v.IsKnown() && v.False() {
+							keep = true
+						}
+					}
+				}
+				c.removed = append(c.removed, removedBlock{from: text(from.Expr), keep: keep})
 			}
 		}
 	}
@@ -178,12 +199,13 @@ func (c *config) declared(addr string, cache map[string]*config) bool {
 	}
 }
 
-// resolve follows moved blocks from addr; it returns the final address and
-// whether a removed block covers it.
-func (c *config) resolve(addr string, cache map[string]*config) (string, bool) {
+// resolve follows moved blocks from addr; it returns the final address,
+// whether a removed block covers it, and whether that block keeps the
+// object (destroy = false).
+func (c *config) resolve(addr string, cache map[string]*config) (string, bool, bool) {
 	for step := 0; step < 10; step++ {
-		if c.isRemoved(addr) {
-			return addr, true
+		if removed, keep := c.isRemoved(addr); removed {
+			return addr, true, keep
 		}
 		next := ""
 		for _, mv := range c.allMoved(cache) {
@@ -201,11 +223,11 @@ func (c *config) resolve(addr string, cache map[string]*config) (string, bool) {
 			}
 		}
 		if next == "" {
-			return addr, false
+			return addr, false, false
 		}
 		addr = next
 	}
-	return addr, false
+	return addr, false, false
 }
 
 // allMoved returns the moved blocks of c and of its local children, with
@@ -224,14 +246,14 @@ func (c *config) allMoved(cache map[string]*config) [][2]string {
 	return out
 }
 
-func (c *config) isRemoved(addr string) bool {
+func (c *config) isRemoved(addr string) (removed, keep bool) {
 	res, _ := splitInstance(addr)
 	for _, r := range c.removed {
-		if r == addr || r == res || strings.HasPrefix(addr, r+".") {
-			return true
+		if r.from == addr || r.from == res || strings.HasPrefix(addr, r.from+".") {
+			return true, r.keep
 		}
 	}
-	return false
+	return false, false
 }
 
 // DestroyRisks compares what exists with the configuration in dir and lists
@@ -245,7 +267,11 @@ func DestroyRisks(dir string, before Existing) ([]DestroyRisk, error) {
 	cache := map[string]*config{}
 	var out []DestroyRisk
 	check := func(addr, hint string) {
-		target, removed := c.resolve(addr, cache)
+		target, removed, keep := c.resolve(addr, cache)
+		if removed && !keep {
+			out = append(out, DestroyRisk{Address: addr, Message: addr + " is covered by a removed block without lifecycle { destroy = false }, so Terraform destroys it. To stop managing it and keep the object, add lifecycle { destroy = false } to the removed block."})
+			return
+		}
 		if removed || c.declared(target, cache) {
 			return
 		}

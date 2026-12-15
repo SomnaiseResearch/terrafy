@@ -136,3 +136,31 @@ func TestExistingFromState(t *testing.T) {
 		t.Fatalf("instances = %s", got)
 	}
 }
+
+// TestRemovedWithoutKeepDestroys: a removed block without
+// lifecycle { destroy = false } destroys the object (Terraform 1.13 plans
+// "will be destroyed"), so it is a destroy risk, not a safe removal.
+func TestRemovedWithoutKeepDestroys(t *testing.T) {
+	ex := Existing{Source: "state", Instances: []string{"aws_db_instance.main"}}
+	dir := t.TempDir()
+	writeTF(t, dir, map[string]string{"main.tf": `
+removed {
+  from = aws_db_instance.main
+}
+`})
+	got := risksOf(t, dir, ex)
+	if len(got) != 1 || got[0] != "aws_db_instance.main" {
+		t.Fatalf("risks = %v, want the database", got)
+	}
+	writeTF(t, dir, map[string]string{"main.tf": `
+removed {
+  from = aws_db_instance.main
+  lifecycle {
+    destroy = true
+  }
+}
+`})
+	if got := risksOf(t, dir, ex); len(got) != 1 {
+		t.Fatalf("destroy = true: risks = %v, want the database", got)
+	}
+}
