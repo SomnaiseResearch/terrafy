@@ -316,7 +316,9 @@ func (inst *Instance) Env() []string {
 
 // ClientEnv returns only the variables that point AWS clients at the
 // emulator, to add to an existing environment: endpoint, region and the
-// emulator's credentials, with real profiles and session tokens blanked.
+// emulator's credentials. Static keys in the environment take precedence
+// over profiles. It must not blank AWS_PROFILE: the AWS CLI reads an empty
+// value as a profile named "" and fails.
 func (inst *Instance) ClientEnv() []string {
 	env := []string{
 		"AWS_ENDPOINT_URL=" + inst.Endpoint,
@@ -325,8 +327,6 @@ func (inst *Instance) ClientEnv() []string {
 		"AWS_EC2_METADATA_DISABLED=true",
 		"AWS_DISABLE_HOST_PREFIX_INJECTION=true",
 		"AWS_ENDPOINT_URL_S3_CONTROL=" + strings.Replace(inst.Endpoint, "127.0.0.1", "localhost", 1),
-		"AWS_PROFILE=",
-		"AWS_SESSION_TOKEN=",
 	}
 	if inst.Engine.Name == "aws-emulator" {
 		return append(env,

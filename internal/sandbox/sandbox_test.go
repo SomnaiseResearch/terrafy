@@ -112,3 +112,12 @@ resource "aws_s3_bucket_versioning" "logs" {
 		t.Errorf("destroy failed")
 	}
 }
+
+func TestClientEnvLeavesProfilesAlone(t *testing.T) {
+	inst := &Instance{Engine: Engine{Name: "floci"}, Endpoint: "http://127.0.0.1:4566"}
+	for _, kv := range inst.ClientEnv() {
+		if strings.HasPrefix(kv, "AWS_PROFILE=") || strings.HasPrefix(kv, "AWS_SESSION_TOKEN=") {
+			t.Errorf("ClientEnv sets %s; the AWS CLI fails on an empty profile", kv)
+		}
+	}
+}

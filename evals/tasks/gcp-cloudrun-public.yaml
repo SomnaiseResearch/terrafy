@@ -40,6 +40,14 @@ intent: |
   	object.get(sc, "min_instance_count", 0) == 0
   }
 
+  # Newer provider versions also have service-level scaling.
+  scaling_ok if {
+  	some s in services
+  	sc := lib.first(s.values, "scaling")
+  	object.get(sc, "max_instance_count", 0) == 3
+  	object.get(sc, "min_instance_count", 0) == 0
+  }
+
   deny contains "no dedicated service account" if not sa_ok
 
   sa_ok if {
