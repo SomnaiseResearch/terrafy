@@ -6,7 +6,7 @@ What to build next, ranked by evidence from the evaluation (`evals/results`) and
 
 The full history is in `evals/results/README.md`. In short:
 
-- A capable model already writes valid, intent-conforming Terraform for common AWS, Azure and Google Cloud tasks. The baseline (same model, generic agent) failed where nobody spelled out what a professional does anyway: it opened SSH to the world in five of five web server runs, destroyed existing queues once in a refactor, and left an S3 ACL that S3 rejects. On all 32 tasks: Terrafy 32/32 (round 9), the baseline 31/32 (round 10).
+- A capable model already writes valid, intent-conforming Terraform for common AWS, Azure and Google Cloud tasks. The baseline (same model, generic agent) failed where nobody spelled out what a professional does anyway: it opened SSH to the world in eight of eight web server runs on AWS and Azure, destroyed existing queues once in a refactor, and left an S3 ACL that S3 rejects. On all 32 tasks: Terrafy 32/32 (round 9), the baseline 31/32 (round 10).
 - Terrafy passed every task except one run with that S3 ACL, which the policy pack now catches. It inspects state before refactors and adds `moved` blocks unprompted.
 - Verification overhead was the cost: three times slower than the baseline in round 3. Rounds 4 and 8 cut it (fast scanners, just-in-time schemas, batched lookups, docs outlines): fewer tool calls and requests, but large tasks still take minutes.
 - Evaluation runs found more bugs in Terrafy than any review: a TUI crash, a provider cache race, false mocked-plan errors, an over-rated scanner rule that bent the design. Keep running them after every change.
