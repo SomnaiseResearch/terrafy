@@ -191,10 +191,10 @@ Use a read-only identity for this: the tool only reads, but your credentials are
 
 | Key | Default | Meaning |
 |---|---|---|
-| `search` | `auto` | `brave`, `tavily`, `exa`, `searxng` or `duckduckgo`. `auto` uses the first one with a key (`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`), then SearXNG, then DuckDuckGo. |
+| `search` | `auto` | `brave`, `tavily`, `exa`, `searxng`, `parallel`, `exa-free` or `duckduckgo`. `auto` tries the services with a key (`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`), then SearXNG, then the free services that need no key (Parallel and Exa through their MCP search), then DuckDuckGo; a service that fails or hits its limit hands over to the next. |
 | `searx_url` | none | Base URL of a SearXNG instance |
 
-DuckDuckGo needs no key but limits automated queries: after heavy use it answers with a challenge page or not at all. Terrafy then reports the refusal instead of "no results" and pauses DuckDuckGo for ten minutes, so later searches fail at once instead of waiting for a timeout. For reliable search set one of the API keys or a SearXNG URL.
+Without any key, search works out of the box: Parallel offers its search to agents for free and Exa has a free rate limit without sign-in, both through MCP, the way Hermes Agent rotates through free tiers. The queries go to those services. DuckDuckGo needs no key either but limits automated queries: after heavy use it answers with a challenge page or not at all. Terrafy then reports the refusal instead of "no results" and pauses DuckDuckGo for ten minutes, so later searches fail at once instead of waiting for a timeout. For reliable search set one of the API keys or a SearXNG URL.
 
 ## `[ui]`
 

@@ -267,24 +267,33 @@ func (t WebSearchTool) Describe(env *Env, input json.RawMessage) (Action, error)
 	return Action{Tool: "web_search", Kind: KindNetwork, Risk: RiskSafe, Summary: "Search the web for " + in.Query, Target: t.backend()}, nil
 }
 
-// ResolvedBackend names the search backend this configuration uses.
+// ResolvedBackend names the search backend this configuration tries first.
 func (t WebSearchTool) ResolvedBackend() string { return t.backend() }
 
-func (t WebSearchTool) backend() string {
+// Backends lists the search backends in the order they are tried.
+func (t WebSearchTool) Backends() []string { return t.backends() }
+
+func (t WebSearchTool) backend() string { return t.backends()[0] }
+
+// backends returns the search backends to try, in order: a configured one
+// alone; otherwise the services with a key, a SearXNG instance, then the
+// free services that need no key (Parallel and Exa through MCP), and
+// DuckDuckGo last. A backend that fails (rate limit, outage) hands over to
+// the next.
+func (t WebSearchTool) backends() []string {
 	if t.Backend != "" && t.Backend != "auto" {
-		return t.Backend
+		return []string{t.Backend}
 	}
-	switch {
-	case os.Getenv("BRAVE_API_KEY") != "":
-		return "brave"
-	case os.Getenv("TAVILY_API_KEY") != "":
-		return "tavily"
-	case os.Getenv("EXA_API_KEY") != "":
-		return "exa"
-	case t.SearxURL != "" || os.Getenv("SEARXNG_URL") != "":
-		return "searxng"
+	var out []string
+	for _, k := range []struct{ env, name string }{{"BRAVE_API_KEY", "brave"}, {"TAVILY_API_KEY", "tavily"}, {"EXA_API_KEY", "exa"}} {
+		if os.Getenv(k.env) != "" {
+			out = append(out, k.name)
+		}
 	}
-	return "duckduckgo"
+	if t.SearxURL != "" || os.Getenv("SEARXNG_URL") != "" {
+		out = append(out, "searxng")
+	}
+	return append(out, "parallel", "exa-free", "duckduckgo")
 }
 
 func (t WebSearchTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Result {
@@ -300,45 +309,81 @@ func (t WebSearchTool) Run(ctx context.Context, env *Env, input json.RawMessage)
 		n = 8
 	}
 	n = min(n, 20)
-	backend := t.backend()
-	var (
-		results []SearchResult
-		err     error
-	)
+	var errs []string
+	for _, backend := range t.backends() {
+		text, results, err := t.searchWith(ctx, backend, in.Query, n)
+		if err != nil {
+			errs = append(errs, backend+": "+oneLineErr(err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		if text != "" {
+			// Free MCP services answer with formatted text: hidden
+			// characters are made visible, as for fetched pages.
+			shown, _ := textsafe.Reveal(text)
+			return &Result{Content: env.Limit(shown), Summary: "results via " + backend}
+		}
+		return searchResults(results, in.Query, backend)
+	}
+	return Errorf("web search failed (%s). Meanwhile use tf_docs for provider documentation, aws_iam_actions for IAM, and "+
+		"web_fetch on documentation pages you know. For more reliable search the user can set BRAVE_API_KEY, TAVILY_API_KEY "+
+		"or EXA_API_KEY, or a SearXNG URL ([web] searx_url).", strings.Join(errs, "; "))
+}
+
+// searchWith runs one backend: structured results, or text from the free
+// MCP services.
+func (t WebSearchTool) searchWith(ctx context.Context, backend, q string, n int) (string, []SearchResult, error) {
 	switch backend {
 	case "brave":
-		results, err = searchBrave(ctx, in.Query, n)
+		r, err := searchBrave(ctx, q, n)
+		return "", r, err
 	case "tavily":
-		results, err = searchTavily(ctx, in.Query, n)
+		r, err := searchTavily(ctx, q, n)
+		return "", r, err
 	case "exa":
-		results, err = searchExa(ctx, in.Query, n)
+		r, err := searchExa(ctx, q, n)
+		return "", r, err
 	case "searxng":
 		base := t.SearxURL
 		if base == "" {
 			base = os.Getenv("SEARXNG_URL")
 		}
-		results, err = searchSearx(ctx, base, in.Query, n)
-	default:
-		results, err = searchDuckDuckGo(ctx, in.Query, n)
+		r, err := searchSearx(ctx, base, q, n)
+		return "", r, err
+	case "parallel":
+		r, err := searchParallel(ctx, q, n)
+		return "", r, err
+	case "exa-free":
+		text, err := searchExaFree(ctx, q, n)
+		return text, nil, err
+	case "duckduckgo":
+		r, err := searchDuckDuckGo(ctx, q, n)
+		return "", r, err
 	}
-	if err != nil {
-		msg := fmt.Sprintf("web search (%s): %v", backend, err)
-		if backend == "duckduckgo" {
-			msg += ". Without a search API key Terrafy uses DuckDuckGo, which limits automated queries. Meanwhile use tf_docs for " +
-				"provider documentation, aws_iam_actions for IAM, and web_fetch on documentation pages you know. For reliable search " +
-				"the user can set BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY, or a SearXNG URL ([web] searx_url)."
-		}
-		return Errorf("%s", msg)
+	return "", nil, fmt.Errorf("unknown search backend %q (use auto, brave, tavily, exa, searxng, parallel, exa-free or duckduckgo)", backend)
+}
+
+func oneLineErr(err error) string {
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if len(s) > 160 {
+		s = s[:157] + "..."
 	}
+	return s
+}
+
+// searchResults formats structured results for the model.
+func searchResults(results []SearchResult, query, backend string) *Result {
 	if len(results) == 0 {
-		return &Result{Content: "No results.", Summary: "no results for " + in.Query}
+		return &Result{Content: "No results.", Summary: "no results for " + query}
 	}
 	var b strings.Builder
 	for i, r := range results {
 		fmt.Fprintf(&b, "%d. %s\n   %s\n", i+1, textsafe.StripHidden(r.Title), r.URL)
-		if s := strings.TrimSpace(textsafe.StripHidden(r.Snippet)); s != "" {
-			if len(s) > 400 {
-				s = s[:400] + "..."
+		if s := strings.Join(strings.Fields(textsafe.StripHidden(r.Snippet)), " "); s != "" {
+			if len(s) > 700 {
+				s = strings.ToValidUTF8(s[:700], "") + "..."
 			}
 			fmt.Fprintf(&b, "   %s\n", s)
 		}

@@ -164,12 +164,16 @@ func newDoctorCmd() *cobra.Command {
 				add("Terraform guard", []check{{"terraform guard", "not available", "Windows: only the static checks see terraform in shell commands", 0}})
 			}
 
-			// Web search: DuckDuckGo needs no key but limits automated use.
+			// Web search: services with a key first, then the free ones.
 			search := tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL}
-			if b := search.ResolvedBackend(); b == "duckduckgo" {
-				add("Web search", []check{{"web search", "duckduckgo", "no API key: DuckDuckGo limits automated queries; set BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY, or [web] searx_url, for reliable search", 0}})
-			} else {
-				add("Web search", []check{{"web search", b, "", 1}})
+			order := search.Backends()
+			switch order[0] {
+			case "parallel":
+				add("Web search", []check{{"web search", "free services", "no key needed: Parallel and Exa (free MCP search, lower rate limits), DuckDuckGo last; a BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY raises the limits", 1}})
+			case "duckduckgo":
+				add("Web search", []check{{"web search", "duckduckgo", "DuckDuckGo limits automated queries; [web] search = \"auto\" also uses the free services", 0}})
+			default:
+				add("Web search", []check{{"web search", strings.Join(order, " → "), "", 1}})
 			}
 
 			// Sandbox and cloud.
