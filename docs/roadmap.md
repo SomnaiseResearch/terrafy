@@ -14,32 +14,26 @@ The full history is in `evals/results/README.md`. In short:
 ## Next steps, ranked
 
 ### 1. Brownfield evaluation with real state
-**Bottleneck:** The tasks that pass everywhere do not test what loses data in real projects: refactors that destroy or replace existing objects.
+**Bottleneck:** Most tasks pass for both variants; the differences show where nobody spells out what a professional does.
 
-**Build (started):**
-- State tasks deploy their start files in the sandbox once and give every run the resulting state; each result is planned against it, and every destroyed, replaced or dropped object fails the run (`state-aws-split-modules`, `state-aws-count-to-foreach`).
-- More of them: provider upgrades with state, moves across nested modules, `removed` blocks, renames that force replacement.
-- Several runs per task, and a weaker model next to a strong one: grounding should help weaker models more.
+**Build:**
+- More state tasks: provider upgrades with state, moves across nested modules, renames that force replacement.
+- A weaker model next to a strong one: grounding should help weaker models more.
 
-### 2. HCP Terraform and other runners
+### 2. HCP Terraform runs
 **Bottleneck:** Teams that plan in HCP Terraform, Spacelift or Atlantis see Terrafy's checks only locally.
 
-**Build:** With a `cloud` block, read the speculative plan of the run (HCP API or the HashiCorp Terraform MCP server) into the same plan analysis, and post `terrafy review` next to the runner's plan.
+**Build:** Read the speculative plan of a remote run (HCP API or the HashiCorp Terraform MCP server) into the same plan analysis, and post `terrafy review` next to the runner's plan.
 
-### 3. Drift and import at scale
-**Bottleneck:** Brownfield work starts from existing cloud resources.
+### 3. Import at scale
+**Bottleneck:** Brownfield work starts from existing cloud resources, one import block at a time.
 
-**Build:**
-- Combine `cloud_context` inventories with `terraform query` (Terraform 1.14 and later) or aztfexport to generate import blocks for many resources at once.
-- Generate a drift report from a refresh-only plan, with each change classified by risk.
+**Build:** Combine `cloud_context` inventories with `terraform query` (Terraform 1.14 and later) or aztfexport to write import blocks for many resources at once, then generate and clean the configuration.
 
-### 4. Model routing
-**Bottleneck:** One model does everything, from reading files to final reviews.
+### 4. Releases
+**Bottleneck:** There is no release yet, so the GitHub Action and binary downloads wait.
 
-**Build:**
-- Use `small_model` for exploration and summaries (already wired for explore sub-agents).
-- Add a cheap model for the goal check.
-- Measure whether quality holds.
+**Build:** Tag v0.1.0 once CI runs on the self-hosted runner; then a Homebrew tap and signed checksums.
 
 ## Done recently
 
@@ -49,6 +43,7 @@ The full history is in `evals/results/README.md`. In short:
 - Cost: plans show the monthly cost change from Infracost when it is installed and configured (`[cost] infracost`).
 - Terragrunt: units are planned and validated with terragrunt (run_cmd and hooks need approval), the gate checks changed terragrunt.hcl files, and the workspace map lists the units. Modules that run in HCP Terraform are marked in the workspace map.
 - Model routing for goals: `goal_model` lets a second model judge goals from a transcript.
+- Drift: rated by what the next apply would undo, checked end to end in the sandbox (a queue changed outside Terraform).
 
 - Gate: offline plan with mocked providers for every cloud; optional deploy stage in the AWS sandbox with content caching; blocking only on each tool's own rating; structure stage; fast scanners; one suppression covering every scanner; TFLint with the cloud rulesets; configuration errors during init blocking.
 - `terrafy review` for pull requests (the gate on the changed modules, Markdown summary, `--post`, `--ai` reviewer notes) and the `review` input of the GitHub Action.
