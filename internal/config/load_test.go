@@ -49,6 +49,14 @@ func TestFilterUntrusted(t *testing.T) {
 	if d := filterUntrusted(deploy); !slices.Equal(d, []string{"gate.deploy", "gate.deploy_timeout"}) {
 		t.Errorf("an untrusted project turned sandbox deployments on: dropped %v", d)
 	}
+	costOn := map[string]any{"cost": map[string]any{"infracost": "auto"}}
+	if d := filterUntrusted(costOn); !slices.Equal(d, []string{"cost.infracost"}) {
+		t.Errorf("an untrusted project turned Infracost on: dropped %v", d)
+	}
+	costOff := map[string]any{"cost": map[string]any{"infracost": "off"}}
+	if d := filterUntrusted(costOff); len(d) != 0 {
+		t.Errorf("an untrusted project could not turn Infracost off: dropped %v", d)
+	}
 	off := map[string]any{"policy": map[string]any{"profile": "off"}}
 	if d := filterUntrusted(off); !slices.Equal(d, []string{"policy.profile"}) {
 		t.Errorf("policy off: dropped %v", d)
