@@ -31,7 +31,7 @@ The full history is in `evals/results/README.md`. In short:
 **Build:** Emulator tasks for drift (an object changed by hand after the setup, to adopt or revert) and for imports into existing modules with `for_each`, checked the same way: the plan against the emulator shows exactly the expected changes.
 
 ### 4. Releases
-**Bottleneck:** v0.1.0 ships binaries and the GitHub Action, but installing still needs a download or Go.
+**Bottleneck:** Releases ship binaries, the GitHub Action and an install script that checks the checksums, but no package manager installs Terrafy yet and the checksums are not signed.
 
 **Build:** A Homebrew tap, signed checksums and a container image published with each release.
 

@@ -36,10 +36,17 @@ changelog:
     exclude: ["^docs:", "^test:", "^chore:"]
 
 release:
+  name_template: "Terrafy {{ .Version }}"
   footer: |
     ## Install
 
-    Download the archive for your platform below and put `terrafy` on your PATH, or build it with Go 1.26 or later:
+    On macOS and Linux, the install script checks the archive against `checksums.txt` and puts `terrafy` on your PATH:
+
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | TERRAFY_VERSION={{ .Tag }} sh
+    ```
+
+    Or download the archive for your platform below and put `terrafy` on your PATH, or build it with Go 1.26 or later:
 
     ```sh
     go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@{{ .Tag }}
