@@ -127,6 +127,35 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 	// State tasks last, so the workers do not wait for their start states.
 	jobs = append(jobs, stateJobs...)
 	results := make([]Result, len(jobs))
+	// Deployments run one at a time (they share the emulator), so they get
+	// their own queue: a worker hands its result over and starts the next
+	// run instead of waiting for the emulator.
+	deployQ := make(chan int, len(jobs))
+	var dwg sync.WaitGroup
+	if o.Deployer != nil {
+		dwg.Add(1)
+		go func() {
+			defer dwg.Done()
+			for i := range deployQ {
+				r := &results[i]
+				if ctx.Err() != nil || r.Workspace == "" {
+					continue
+				}
+				dir := r.Workspace + "-check"
+				if _, err := os.Stat(dir); err != nil {
+					continue
+				}
+				o.Deployer.Check(ctx, jobs[i].task, dir, &r.Checks)
+				if o.Progress != nil {
+					note := r.Checks.DeployNote
+					if len(r.Checks.DeployErrors) > 0 {
+						note = r.Checks.DeployErrors[0]
+					}
+					o.Progress(fmt.Sprintf("%-26s %-5s run %d  deploy=%s %s", r.Task, r.Variant, r.Run, r.Checks.Deploy, firstLine(note)))
+				}
+			}
+		}()
+	}
 	sem := make(chan struct{}, o.Parallel)
 	var wg sync.WaitGroup
 	for i, j := range jobs {
@@ -151,9 +180,14 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 				o.Progress(fmt.Sprintf("%-26s %-5s run %d  validate=%-5v intent=%-5v secure=%-5v%s  %3d tools  %4.0fs  $%.4f%s",
 					r.Task, r.Variant, r.Run, r.Checks.Validate, r.Checks.Intent, r.Checks.Secure, extra, r.ToolCalls, r.Seconds, r.Cost, errNote(r)))
 			}
+			if o.Deployer != nil {
+				deployQ <- i
+			}
 		}(i, j)
 	}
 	wg.Wait()
+	close(deployQ)
+	dwg.Wait()
 	return results, ctx.Err()
 }
 
@@ -261,9 +295,6 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		res.Checks = Check(ctx, t, checkDir, runner)
 		if t.State && o.States != nil {
 			o.States.Check(ctx, t, ws, startStatePath(ws), &res.Checks)
-		}
-		if o.Deployer != nil {
-			o.Deployer.Check(ctx, t, checkDir, &res.Checks)
 		}
 	} else {
 		res.Checks = Check(ctx, t, ws, runner)
