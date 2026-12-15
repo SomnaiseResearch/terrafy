@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
+  Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
+  image. A registry port (`registry:5000/app`) is not taken for a tag.
+
 ## [0.2.0] - 2026-12-15
 
 Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens

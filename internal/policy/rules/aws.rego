@@ -356,3 +356,48 @@ findings contains f if {
 policy_attachment_severity(r) := "high" if {
 	startswith(lib.text(r, "policy_arn"), "arn:aws:iam::aws:policy/")
 } else := "medium"
+
+# Container images without a fixed version: no tag, the latest tag, and
+# no digest. The same Terraform then runs whatever was pushed last, so two
+# deployments of one commit can differ and a rollback does not return to
+# the old image.
+mutable_image(img) if {
+	is_string(img)
+	img != ""
+	not contains(img, "@sha256:")
+	image_tag(img) in {"", "latest"}
+}
+
+# image_tag is the tag of an image reference; a registry port
+# (registry:5000/app) is not a tag.
+image_tag(img) := tag if {
+	segments := split(img, "/")
+	last := segments[count(segments) - 1]
+	contains(last, ":")
+	parts := split(last, ":")
+	tag := parts[count(parts) - 1]
+} else := ""
+
+container_images(r) := [img |
+	defs := json.unmarshal(r.values.container_definitions)
+	some d in defs
+	img := object.get(d, "image", "")
+]
+
+title_mutable_image := "Container image has no fixed version (no tag, or latest)"
+
+fix_mutable_image := "Pin the image to a version tag or, better, a digest (repository@sha256:...), so every deployment of the same code runs the same image and a rollback returns to the old one."
+
+findings contains f if {
+	some r in lib.resources("aws_ecs_task_definition")
+	is_string(r.values.container_definitions)
+	some img in container_images(r)
+	mutable_image(img)
+	f := lib.finding("TFY-AWS-026", r, "medium", "baseline", title_mutable_image, fix_mutable_image)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_lambda_function")
+	mutable_image(object.get(r.values, "image_uri", ""))
+	f := lib.finding("TFY-AWS-026", r, "medium", "baseline", title_mutable_image, fix_mutable_image)
+}

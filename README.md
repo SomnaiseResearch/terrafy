@@ -30,7 +30,7 @@ General coding agents write Terraform from memory, but provider schemas change w
 ## What it does
 
 - **Grounded in your provider version.** Every file is checked against the exact schema in your lock file before `terraform validate` runs.
-- **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 53 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
+- **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 54 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker, runs your checks against it and destroys it.
 - **Plans you can read.** Blast radius, forced replacements, `moved` blocks for renames, drift, and the cost change with Infracost.
 - **From a diagram.** `@architecture.png` in a prompt lets the model see the image, so a diagram or a whiteboard photo becomes Terraform that passes the gate.
