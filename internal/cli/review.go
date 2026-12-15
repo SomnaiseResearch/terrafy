@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/graph"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,10 @@ func newReviewCmd() *cobra.Command {
 						b.WriteString("- " + n + "\n")
 					}
 					b.WriteString("\n</details>\n\n")
+				}
+				// A picture of the module, for modules small enough to read.
+				if g, err := graph.Build(dir); err == nil && len(g.Nodes) > 1 && len(g.Nodes) <= 60 {
+					fmt.Fprintf(&b, "<details><summary>Resource graph (%d objects)</summary>\n\n```mermaid\n%s```\n\n</details>\n\n", len(g.Nodes), graph.Mermaid(g))
 				}
 			}
 			if ai && len(dirs) > 0 {
