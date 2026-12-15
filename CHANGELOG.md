@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
+  argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
+  ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from
+  the exact provider schema, notes it after every write and in the gate, and names the Terraform version each needs.
 - TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
   Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
   image. A registry port (`registry:5000/app`) is not taken for a tag.
