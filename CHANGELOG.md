@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Images in prompts: `@diagram.png` (PNG, JPEG, GIF or WebP up to 5 MB) shows the model the image, so an architecture
+  diagram, a whiteboard photo or a console screenshot can become Terraform. Both provider adapters send images (Claude,
+  and OpenAI compatible APIs such as GPT, Gemini and DeepSeek V4.1 Flash); a model that refuses an image gets it taken
+  out of the conversation with a note. `@path` attachments now also work in `terrafy -p`.
 - `terrafy upgrade <provider> [dir] --to <version>` shows what a provider upgrade breaks before anything changes: the code
   is checked against the schemas of the current and the target version, and the arguments the target removed, requires
   or computes, the removed resource types and the deprecations are listed with the provider's upgrade guide from the

@@ -40,6 +40,12 @@ Then describe what you want:
 
 Terrafy explores the workspace and reads the schemas it needs. It writes the code, validates and scans it, and applies it to the local emulator. Then it reports what it verified.
 
+`@path` in a prompt attaches a file: text files up to 200 kB come inline, and images (PNG, JPEG, GIF or WebP up to 5 MB) go to the model as images. So an architecture diagram, a whiteboard photo or a console screenshot can be the starting point:
+
+> Write the Terraform for @docs/architecture.png as one root module, with security groups that only allow the arrows in the diagram.
+
+Claude, GPT, Gemini and DeepSeek V4.1 Flash read images. When a model refuses one, Terrafy takes it out of the conversation and says so, and `/model` picks one that reads images. `@` works the same in `terrafy -p`.
+
 For one prompt, scripts or CI:
 
 ```sh

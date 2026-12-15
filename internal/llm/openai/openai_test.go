@@ -141,3 +141,41 @@ func TestHTTPErrorsAreReported(t *testing.T) {
 		t.Fatalf("error %#v", err)
 	}
 }
+
+// TestImagesUseTheArrayForm: a user message with an image is sent as text
+// plus an image_url data URL; one without stays a plain string.
+func TestImagesUseTheArrayForm(t *testing.T) {
+	p := New(Options{ID: "deepseek", BaseURL: "http://unused"})
+	data, err := p.BuildBody(&llm.Request{Model: "deepseek-flash", Messages: []llm.Message{
+		{Role: llm.RoleUser, Parts: []llm.Part{{Kind: llm.PartText, Text: "hi"}}},
+		{Role: llm.RoleAssistant, Parts: []llm.Part{{Kind: llm.PartText, Text: "hello"}}},
+		{Role: llm.RoleUser, Parts: []llm.Part{
+			{Kind: llm.PartText, Text: "what does this diagram show?"},
+			{Kind: llm.PartImage, MediaType: "image/png", Data: []byte("png bytes")},
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := body.Messages[0]["content"].(string); !ok || s != "hi" {
+		t.Errorf("a text message changed form: %v", body.Messages[0]["content"])
+	}
+	parts, ok := body.Messages[2]["content"].([]any)
+	if !ok || len(parts) != 2 {
+		t.Fatalf("image message content: %v", body.Messages[2]["content"])
+	}
+	img, _ := parts[1].(map[string]any)
+	url, _ := img["image_url"].(map[string]any)
+	if img["type"] != "image_url" || url["url"] != "data:image/png;base64,cG5nIGJ5dGVz" {
+		t.Errorf("image part %v", img)
+	}
+	if txt, _ := parts[0].(map[string]any); txt["text"] != "what does this diagram show?" {
+		t.Errorf("text part %v", parts[0])
+	}
+}

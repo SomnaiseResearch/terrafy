@@ -14,6 +14,7 @@ import (
 
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/app"
+	"github.com/SomnaiseResearch/terrafy/internal/attach"
 	"github.com/SomnaiseResearch/terrafy/internal/commands"
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
@@ -237,7 +238,9 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 	if f.goal != "" {
 		a.Agent.SetGoal(f.goal, f.goalRounds)
 	}
-	runErr := a.Agent.Run(runCtx, prompt)
+	// @path mentions attach files and images, as in the interface.
+	expanded, _, images := attach.Mentions(prompt, a.WorkDir, a.Perms.IsProtected)
+	runErr := a.Agent.Run(runCtx, expanded, images...)
 	total, cost, _ := a.Agent.Usage()
 	unfinished := ""
 	if runErr == nil {
