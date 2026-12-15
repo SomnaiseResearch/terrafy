@@ -48,7 +48,7 @@ Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SA
 
 - TFLint needs a short `TMPDIR` on macOS (its plugin socket path); the adapter sets `/tmp`.
 - KICS can hang when several instances run at once; it is not in the gate by default (`[gate] scanners`).
-- The AWS Emulator cannot create `aws_s3_bucket` with hashicorp/aws 6.23 or later yet (upstream issue 56); moto lacks the S3 Control tag API too, Floci works. Engine auto picks Floci; with the AWS Emulator, `sandbox_apply` retries known gaps on Floci. S3 Control prefixes the host with the account id, so the sandbox points `AWS_ENDPOINT_URL_S3_CONTROL` at `localhost` (subdomains of localhost resolve to loopback).
+- The AWS Emulator cannot create `aws_s3_bucket` with hashicorp/aws 6.23 or later yet (upstream issue 56); moto lacks the S3 Control tag API too, Floci works. Engine auto picks Floci. S3 Control prefixes the host with the account id, so the sandbox points `AWS_ENDPOINT_URL_S3_CONTROL` at `localhost` (subdomains of localhost resolve to loopback).
 - Scrollback output in the TUI must go through `model.out` so it stays in order; compute commands before `return m, cmd`.
 - Compaction and goal checks reuse the main request's tools, system prompt and effort so they hit the prompt cache.
 - Terraform rewrites a plugin cache entry in place when it initializes a directory without lock file, and parallel inits that use the entry then see a half-written provider. Throwaway directories init with `InitScratch` (`TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE`); `Runner.Init` writes the lock file first when the cache already holds the providers. Never init a user workspace with the scratch setting: its lock file would only hold the local checksum.
