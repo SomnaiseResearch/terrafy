@@ -188,6 +188,8 @@ Use a read-only identity for this: the tool only reads, but your credentials are
 | `search` | `auto` | `brave`, `tavily`, `exa`, `searxng` or `duckduckgo`. `auto` uses the first one with a key (`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`), then SearXNG, then DuckDuckGo. |
 | `searx_url` | none | Base URL of a SearXNG instance |
 
+DuckDuckGo needs no key but limits automated queries: after heavy use it answers with a challenge page or not at all. Terrafy then reports the refusal instead of "no results" and pauses DuckDuckGo for ten minutes, so later searches fail at once instead of waiting for a timeout. For reliable search set one of the API keys or a SearXNG URL.
+
 ## `[ui]`
 
 | Key | Default | Meaning |

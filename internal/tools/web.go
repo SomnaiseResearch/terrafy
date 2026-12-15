@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -309,7 +311,13 @@ func (t WebSearchTool) Run(ctx context.Context, env *Env, input json.RawMessage)
 		results, err = searchDuckDuckGo(ctx, in.Query, n)
 	}
 	if err != nil {
-		return Errorf("web search (%s): %v", backend, err)
+		msg := fmt.Sprintf("web search (%s): %v", backend, err)
+		if backend == "duckduckgo" {
+			msg += ". Without a search API key Terrafy uses DuckDuckGo, which limits automated queries. Meanwhile use tf_docs for " +
+				"provider documentation, aws_iam_actions for IAM, and web_fetch on documentation pages you know. For reliable search " +
+				"the user can set BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY, or a SearXNG URL ([web] searx_url)."
+		}
+		return Errorf("%s", msg)
 	}
 	if len(results) == 0 {
 		return &Result{Content: "No results.", Summary: "no results for " + in.Query}
@@ -452,27 +460,60 @@ func searchSearx(ctx context.Context, base, q string, n int) ([]SearchResult, er
 var (
 	ddgMu      sync.Mutex
 	ddgLast    time.Time
+	ddgFailed  time.Time // last refusal or network failure
 	ddgResult  = regexp.MustCompile(`(?s)<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?(?:<a[^>]+class="result__snippet"[^>]*>(.*?)</a>)?`)
 	ddgBlockRE = regexp.MustCompile(`(?s)<div class="result results_links.*?</div>\s*</div>`)
 )
 
 // searchDuckDuckGo uses the HTML endpoint, which allows automated access in
 // its robots.txt. Requests are throttled to one per second.
+// ddgURL is DuckDuckGo's HTML endpoint (a variable for tests).
+var ddgURL = "https://html.duckduckgo.com/html/"
+
+// ddgPause is how long DuckDuckGo is not asked again after it refused or
+// did not answer: it rate-limits automated queries for a while, and every
+// further try would wait for the timeout.
+const ddgPause = 10 * time.Minute
+
+// errSearchUnavailable is returned while DuckDuckGo is paused.
+var errSearchUnavailable = errors.New("DuckDuckGo refused or did not answer a recent query, so web search is paused for a few minutes")
+
+// ddgClient fails fast when DuckDuckGo does not accept the connection.
+var ddgClient = &http.Client{Timeout: 25 * time.Second, Transport: &http.Transport{
+	Proxy:               http.ProxyFromEnvironment,
+	DialContext:         (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+	TLSHandshakeTimeout: 8 * time.Second,
+}}
+
 func searchDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, error) {
 	ddgMu.Lock()
+	if !ddgFailed.IsZero() && time.Since(ddgFailed) < ddgPause {
+		ddgMu.Unlock()
+		return nil, errSearchUnavailable
+	}
 	if wait := time.Second - time.Since(ddgLast); wait > 0 {
 		time.Sleep(wait)
 	}
 	ddgLast = time.Now()
 	ddgMu.Unlock()
+	rs, err := queryDuckDuckGo(ctx, q, n)
+	if err != nil && ctx.Err() == nil {
+		ddgMu.Lock()
+		ddgFailed = time.Now()
+		ddgMu.Unlock()
+	}
+	return rs, err
+}
+
+func queryDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, error) {
 	form := url.Values{"q": {q}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://html.duckduckgo.com/html/", strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ddgURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", UserAgent())
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := httpClient.Do(req)
+	res, err := ddgClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -480,6 +521,11 @@ func searchDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, err
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if err != nil {
 		return nil, err
+	}
+	if res.StatusCode == http.StatusAccepted {
+		// DuckDuckGo answers suspected automation with 202 and a challenge
+		// page instead of results; that is a refusal, not "no results".
+		return nil, fmt.Errorf("DuckDuckGo refused the automated query (HTTP 202)")
 	}
 	if res.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
