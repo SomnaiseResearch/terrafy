@@ -20,6 +20,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/config"
 	"github.com/SomnaiseResearch/terrafy/internal/graph"
 	"github.com/SomnaiseResearch/terrafy/internal/mcpclient"
+	"github.com/SomnaiseResearch/terrafy/internal/mcpserve"
 	"github.com/SomnaiseResearch/terrafy/internal/policy"
 	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
 	"github.com/SomnaiseResearch/terrafy/internal/scan"
@@ -28,6 +29,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func init() {
@@ -527,7 +529,7 @@ func newSkillsCmd() *cobra.Command {
 }
 
 func newMCPCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Connect to the configured MCP servers and list their tools",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -556,6 +558,8 @@ func newMCPCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.AddCommand(newMCPServeCmd())
+	return cmd
 }
 
 func newGraphCmd() *cobra.Command {
@@ -715,5 +719,36 @@ func newImportCmd() *cobra.Command {
 	discover.Flags().StringVar(&out, "out", "", "write the blocks to this file in the module instead of printing them")
 	discover.Flags().BoolVar(&inSandbox, "sandbox", false, "AWS: discover in the running local AWS emulator instead of the real account")
 	cmd.AddCommand(discover)
+	return cmd
+}
+
+func newMCPServeCmd() *cobra.Command {
+	var sandbox, cloud bool
+	cmd := &cobra.Command{
+		Use:   "serve [dir]",
+		Short: "Offer Terrafy's Terraform tools to another agent over MCP (stdio)",
+		Long: "Runs an MCP server on standard input and output that offers Terrafy's checks to another coding agent: the exact " +
+			"provider schema, registry documentation, validate, the quality gate, offline plans with a blast radius, the policy " +
+			"pack and IAM action names. Real applies, state changes and terraform test are never offered.\n\n" +
+			"Claude Code:  claude mcp add terrafy -- terrafy mcp serve\n" +
+			"Cursor:       {\"mcpServers\": {\"terrafy\": {\"command\": \"terrafy\", \"args\": [\"mcp\", \"serve\"]}}}\n" +
+			"Codex:        [mcp_servers.terrafy] command = \"terrafy\", args = [\"mcp\", \"serve\"]",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			e, env, err := engineFor(cmd.Context(), dir)
+			if err != nil {
+				return err
+			}
+			env.OutputLimit = 200_000
+			s := mcpserve.NewServer(mcpserve.Tools(e, env, mcpserve.Options{Sandbox: sandbox, Cloud: cloud}), env)
+			return s.Run(cmd.Context(), &mcp.StdioTransport{})
+		},
+	}
+	cmd.Flags().BoolVar(&sandbox, "sandbox", false, "also offer deployments to the local AWS emulator (needs Docker)")
+	cmd.Flags().BoolVar(&cloud, "cloud", false, "also offer read-only lookups in your cloud accounts and import discovery")
 	return cmd
 }
