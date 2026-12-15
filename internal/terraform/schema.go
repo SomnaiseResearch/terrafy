@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	goversion "github.com/hashicorp/go-version"
 	tfjson "github.com/hashicorp/terraform-json"
 )
 
@@ -104,7 +105,9 @@ func (s *SchemaStore) put(addr, version string, ps *tfjson.ProviderSchema, persi
 }
 
 // Cached returns schemas for a module without running Terraform: from the
-// lock file versions, or the newest cached version when there is no lock.
+// lock file versions, or, without a lock, the newest cached version that
+// meets the module's version constraint (a 6.x schema would call 5.x
+// arguments unsupported).
 func (s *SchemaStore) Cached(m *Module) map[string]Loaded {
 	out := map[string]Loaded{}
 	for _, addr := range moduleProviders(m) {
@@ -115,7 +118,7 @@ func (s *SchemaStore) Cached(m *Module) map[string]Loaded {
 			}
 		}
 		if version == "" {
-			version = s.newestCached(addr)
+			version = s.newestCached(addr, constraintFor(m, addr))
 		}
 		if version == "" {
 			continue
@@ -127,11 +130,36 @@ func (s *SchemaStore) Cached(m *Module) map[string]Loaded {
 	return out
 }
 
-func (s *SchemaStore) newestCached(addr string) string {
+// constraintFor returns the version constraint a module sets for a
+// provider address, or "".
+func constraintFor(m *Module, addr string) string {
+	for _, req := range m.RequiredProviders {
+		if FullAddress(req.Source) == addr {
+			return req.Version
+		}
+	}
+	return ""
+}
+
+// meets reports whether version satisfies constraint; an empty or
+// unparsable constraint is met by any version.
+func meets(version, constraint string) bool {
+	if strings.TrimSpace(constraint) == "" {
+		return true
+	}
+	c, err := goversion.NewConstraint(constraint)
+	if err != nil {
+		return true
+	}
+	v, err := goversion.NewVersion(version)
+	return err == nil && c.Check(v)
+}
+
+func (s *SchemaStore) newestCached(addr, constraint string) string {
 	s.mu.Lock()
 	v := s.latest[addr]
 	s.mu.Unlock()
-	if v != "" {
+	if v != "" && meets(v, constraint) {
 		return v
 	}
 	entries, err := os.ReadDir(filepath.Join(s.CacheDir, filepath.FromSlash(addr)))
@@ -145,10 +173,12 @@ func (s *SchemaStore) newestCached(addr string) string {
 		}
 	}
 	sort.Slice(versions, func(i, j int) bool { return compareVersions(versions[i], versions[j]) > 0 })
-	if len(versions) == 0 {
-		return ""
+	for _, v := range versions {
+		if meets(v, constraint) {
+			return v
+		}
 	}
-	return versions[0]
+	return ""
 }
 
 // moduleProviders lists the provider addresses a module needs.
@@ -356,4 +386,17 @@ func Find(loaded map[string]Loaded, kind, typ string) (LookupResult, bool) {
 	}
 	res.Suggestions = Suggest(typ, candidates, 5)
 	return res, false
+}
+
+// IsOverrideFile reports whether Terraform merges a file into the blocks
+// of other files (override.tf, *_override.tf): its blocks are partial and
+// repeat addresses on purpose.
+func IsOverrideFile(name string) bool {
+	name = filepath.Base(name)
+	for _, n := range []string{"override.tf", "override.tf.json"} {
+		if name == n || strings.HasSuffix(name, "_"+n) {
+			return true
+		}
+	}
+	return false
 }

@@ -241,6 +241,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			blocks []terraform.Block
 		}{{"", m.Resources}, {"data.", m.DataSources}} {
 			for _, b := range group.blocks {
+				if terraform.IsOverrideFile(b.File) {
+					continue
+				}
 				addr := group.prefix + b.Address()
 				where := fmt.Sprintf("%s:%d", b.File, b.Line)
 				if first, ok := seen[addr]; ok {
@@ -252,6 +255,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			}
 		}
 		for _, f := range targets {
+			if terraform.IsOverrideFile(f) {
+				continue // partial blocks: required arguments live elsewhere
+			}
 			src, err := os.ReadFile(f)
 			if err != nil {
 				continue
