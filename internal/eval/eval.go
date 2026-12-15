@@ -287,6 +287,12 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 					c.Medium++
 				}
 			}
+			if !allowed["TFY-AWS-024"] {
+				for _, f := range iamActionFindings(ctx, in) {
+					c.High++
+					c.HighFindings = append(c.HighFindings, f)
+				}
+			}
 			c.Secure = c.High == 0
 		}
 	}

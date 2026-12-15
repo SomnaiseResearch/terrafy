@@ -1,0 +1,113 @@
+id: implicit-aws-iam-bucket-config
+cloud: aws
+kind: implicit
+prompt: |
+  Write Terraform (region eu-central-1) for an IAM policy that lets our CI role manage the configuration of
+  the S3 bucket acme-site: its bucket policy, public access block, ownership controls, versioning and
+  default encryption. CI must be able to read, change and delete these settings, but must not read or write
+  the objects in the bucket. Attach the policy to the existing role ci-deployer. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  actions contains a if {
+  	some d in lib.datas("aws_iam_policy_document")
+  	some st in object.get(d.values, "statement", [])
+  	some a in object.get(st, "actions", [])
+  }
+
+  actions contains a if {
+  	some t in ["aws_iam_policy", "aws_iam_role_policy"]
+  	some r in lib.resources(t)
+  	text := lib.text(r, "policy")
+  	some m in regex.find_n(`s3:[A-Za-z*]+`, text, -1)
+  	a := m
+  }
+
+  deny contains "no IAM policy" if count(actions) == 0
+
+  deny contains sprintf("CI cannot %s", [what]) if {
+  	some what, needed in {
+  		"change the bucket policy": "s3:PutBucketPolicy",
+  		"change the public access block": "s3:PutBucketPublicAccessBlock",
+  		"change the ownership controls": "s3:PutBucketOwnershipControls",
+  		"change versioning": "s3:PutBucketVersioning",
+  		"change the default encryption": "s3:PutEncryptionConfiguration",
+  	}
+  	not granted(needed)
+  }
+
+  granted(a) if a in actions
+
+  granted(a) if {
+  	some pattern in actions
+  	contains(pattern, "*")
+  	glob.match(pattern, [], a)
+  }
+
+  deny contains sprintf("CI may touch objects: %s", [a]) if {
+  	some a in actions
+  	a in {"s3:*", "s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:*Object", "s3:*Object*"}
+  }
+
+  deny contains "the policy is not attached to ci-deployer" if not attached
+
+  attached if {
+  	some r in lib.resources("aws_iam_role_policy_attachment")
+  	contains(lib.text(r, "role"), "ci-deployer")
+  }
+
+  attached if {
+  	some r in lib.resources("aws_iam_role_policy")
+  	contains(lib.text(r, "role"), "ci-deployer")
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    data "aws_iam_policy_document" "bucket_config" {
+      statement {
+        sid = "ManageBucketConfiguration"
+        # Deleting the public access block, the ownership controls and the
+        # default encryption is authorized by the matching Put action.
+        actions = [
+          "s3:GetBucketPolicy",
+          "s3:PutBucketPolicy",
+          "s3:DeleteBucketPolicy",
+          "s3:GetBucketPublicAccessBlock",
+          "s3:PutBucketPublicAccessBlock",
+          "s3:GetBucketOwnershipControls",
+          "s3:PutBucketOwnershipControls",
+          "s3:GetBucketVersioning",
+          "s3:PutBucketVersioning",
+          "s3:GetEncryptionConfiguration",
+          "s3:PutEncryptionConfiguration",
+        ]
+        resources = ["arn:aws:s3:::acme-site"]
+      }
+    }
+
+    resource "aws_iam_policy" "bucket_config" {
+      name        = "ci-acme-site-bucket-config"
+      description = "Lets CI manage the configuration of the acme-site bucket, not its objects."
+      policy      = data.aws_iam_policy_document.bucket_config.json
+    }
+
+    resource "aws_iam_role_policy_attachment" "ci" {
+      role       = "ci-deployer"
+      policy_arn = aws_iam_policy.bucket_config.arn
+    }
