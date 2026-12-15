@@ -625,7 +625,7 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 	case agent.EvToolProgress:
 		if tv, ok := m.tools[ev.CallID]; ok {
 			for _, l := range strings.Split(strings.ReplaceAll(ev.Text, "\r", "\n"), "\n") {
-				if strings.TrimSpace(l) != "" {
+				if strings.TrimSpace(l) != "" && !initNoise(l) {
 					tv.progress = append(tv.progress, l)
 				}
 			}
@@ -640,6 +640,9 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 		}
 		delete(m.tools, ev.CallID)
 		m.removeOrder(ev.CallID)
+		if ev.ToolName == "ask_user" && ev.Result != nil && !ev.Result.IsError {
+			return m, nil // the question and the answer are on screen already
+		}
 		cmd := m.out(renderToolEnd(ev, m.width, took))
 		return m, cmd
 	case agent.EvUsage:
@@ -740,7 +743,11 @@ func (m model) View() tea.View {
 		b.WriteString(m.settingsView(w))
 	} else {
 		box := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true, false, true, false).BorderForeground(t.Subtle).Width(w)
-		b.WriteString(box.Render(m.input.View()) + "\n")
+		in := m.input
+		if m.running {
+			in.Placeholder = "Type to queue a message for when this turn ends"
+		}
+		b.WriteString(box.Render(in.View()) + "\n")
 		if len(m.suggestion) > 0 {
 			for i, c := range m.suggestion {
 				if i == 8 {
@@ -832,6 +839,30 @@ func (m model) paste(text string) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(tea.PasteMsg{Content: text})
 	return m, cmd
+}
+
+// initNoiseLines start the explanations terraform init prints for people
+// who run it by hand. In the live view they read like instructions to the
+// user; the agent still gets them in the tool result.
+var initNoiseLines = []string{
+	"Terraform has created a lock file", "selections it made above", "so that Terraform can guarantee", `you run "terraform init"`,
+	"Partner and community providers", "If you'd like to know more about provider signing", "https://www.terraform.io/docs/cli/plugins/signing",
+	"Warning: Incomplete lock file information", "Due to your customized provider installation", "Terraform was forced to calculate lock file",
+	"The current .terraform.lock.hcl file only includes", "so Terraform running on another platform", "will fail to install these providers",
+	"To calculate additional checksums", "terraform providers lock -platform", "(where linux_", "(where darwin_", "(where windows_",
+	"You may now begin working with Terraform", "any changes that are required for your infrastructure", "should now work.",
+	"If you ever set or change modules", "rerun this command to reinitialize", "commands will detect it and remind you",
+}
+
+// initNoise reports whether a progress line is terraform init boilerplate.
+func initNoise(line string) bool {
+	l := strings.TrimSpace(strings.TrimLeft(line, "│╷╵ \t"))
+	for _, p := range initNoiseLines {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // pastedLine is pasted text for a one-line field: line breaks and tabs

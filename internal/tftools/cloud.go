@@ -184,6 +184,17 @@ func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		if msg == "" {
 			msg = err.Error()
 		}
+		if IsCredentialError(msg) {
+			// Missing credentials are a fact about this machine, not a
+			// failed tool: shown as an error, they looked like a mistake
+			// of the user, who needs none for the sandbox.
+			return &tools.Result{
+				Content: fmt.Sprintf("No usable %s credentials on this machine (%s: %s). Writing code, validating and offline plans need none, "+
+					"and neither does the AWS sandbox; real plans and applies do. Mention it only when the user wants to work with a real "+
+					"account, and do not set up credentials yourself.", cloudName(in.Cloud), strings.Join(argv[:3], " "), firstLine(msg)),
+				Summary: "no " + cloudName(in.Cloud) + " credentials on this machine",
+			}
+		}
 		return tools.Errorf("%s failed: %s", strings.Join(argv[:3], " "), msg)
 	}
 	text := out.String()
@@ -195,4 +206,30 @@ func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		}
 	}
 	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%d bytes)", in.Cloud, in.Op, len(text))}
+}
+
+// cloudName is how a cloud is called in messages.
+func cloudName(cloud string) string {
+	switch cloud {
+	case "aws":
+		return "AWS"
+	case "azure":
+		return "Azure"
+	case "gcp", "google":
+		return "Google Cloud"
+	}
+	return cloud
+}
+
+// firstLine is the first non-empty line of s, cut to 200 bytes.
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if len(l) > 200 {
+				l = l[:200] + "..."
+			}
+			return l
+		}
+	}
+	return ""
 }
