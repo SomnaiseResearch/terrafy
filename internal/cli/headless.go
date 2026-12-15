@@ -133,7 +133,7 @@ func (h *headless) emit(e agent.Event) {
 			} else {
 				head := fmt.Sprintf("  ◎ goal not yet (round %d of %d): ", e.GoalRound+1, e.GoalMax)
 				if e.GoalRound >= e.GoalMax {
-					head = fmt.Sprintf("  ◎ goal not achieved after %d rounds: ", e.GoalMax)
+					head = fmt.Sprintf("  ◎ goal not achieved after %d %s: ", e.GoalMax, plural(e.GoalMax, "round", "rounds"))
 				}
 				lipgloss.Fprintln(h.err, t.Fg(t.Warning).Render(head)+e.Text)
 			}
@@ -274,7 +274,10 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 		if a.Model.PriceKnown {
 			costText = fmt.Sprintf("  ·  $%.4f", cost)
 		}
-		lipgloss.Fprintln(os.Stderr, t.Faint.Render(fmt.Sprintf("\n%s  ·  in %d (cached %d)  ·  out %d%s  ·  session %s",
+		// The blank line apart: rendered together, it would be padded
+		// with spaces to the width of the summary.
+		fmt.Fprintln(os.Stderr)
+		lipgloss.Fprintln(os.Stderr, t.Faint.Render(fmt.Sprintf("%s  ·  in %d (cached %d)  ·  out %d%s  ·  session %s",
 			a.ModelKey, in, total.CacheReadTokens, total.OutputTokens, costText, a.Session.ID)))
 	}
 	if runErr != nil || h.errText != "" {

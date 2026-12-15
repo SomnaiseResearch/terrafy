@@ -551,7 +551,11 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			case len(reason) < 8:
 				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d adds %q without a reason. Fix the finding instead, or state why it does not apply.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
 			default:
-				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). Make sure the user agrees.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100))})
+				ask := "Make sure the user agrees."
+				if g.Review {
+					ask = "Check that the reason holds."
+				}
+				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100), ask)})
 			}
 		}
 	}

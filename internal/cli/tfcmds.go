@@ -3,11 +3,14 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/SomnaiseResearch/terrafy/internal/cost"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -39,10 +42,7 @@ func init() {
 
 // engineFor loads configuration and builds the Terraform engine for dir.
 func engineFor(ctx context.Context, dir string) (*tftools.Engine, *tools.Env, error) {
-	if dir == "" {
-		dir = "."
-	}
-	abs, err := filepath.Abs(dir)
+	abs, err := dirArg(dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -56,6 +56,29 @@ func engineFor(ctx context.Context, dir string) (*tftools.Engine, *tools.Env, er
 	return e, env, nil
 }
 
+// dirArg resolves a directory argument and checks that it is one: a
+// mistyped path must be named as such, not show up later as a failing
+// terraform, an empty workspace or a configuration file below a file.
+func dirArg(dir string) (string, error) {
+	if dir == "" {
+		dir = "."
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(abs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("no such directory: %s", dir)
+	case err != nil:
+		return "", err
+	case !st.IsDir():
+		return "", fmt.Errorf("not a directory: %s", dir)
+	}
+	return abs, nil
+}
+
 func newScanCmd() *cobra.Command {
 	var format, minSev, failOn, profile string
 	var only []string
@@ -65,6 +88,18 @@ func newScanCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			failOnErr := error(nil)
+			if failOn != "" {
+				failOnErr = oneOf("fail-on", failOn, severities...)
+			}
+			if err := firstError(
+				oneOf("format", format, "text", "json", "sarif"),
+				oneOf("min-severity", minSev, severities...),
+				failOnErr,
+				knownScanners(only),
+			); err != nil {
+				return err
+			}
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]
@@ -78,6 +113,10 @@ func newScanCmd() *cobra.Command {
 			}
 			abs, _ := filepath.Abs(dir)
 			rep := scan.Run(ctx, abs, e.ScanOptions(only))
+			if len(rep.Ran) == 0 {
+				// Nothing was checked, which must not read as no findings.
+				return noScanner(rep)
+			}
 			rep.Findings = scan.Filter(rep.Findings, minSev, nil)
 			rep.Counts = map[string]int{}
 			for _, f := range rep.Findings {
@@ -109,6 +148,41 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", "", "policy profile: baseline, cis or off")
 	cmd.Flags().StringSliceVar(&only, "tools", nil, "only these tools: policy, trivy, checkov, tflint, kics, tfsec, terrascan")
 	return cmd
+}
+
+// knownScanners rejects a --tools name that no scanner has (compared as
+// the scanner selection compares them).
+func knownScanners(names []string) error {
+	var all []string
+	for _, s := range scan.All() {
+		all = append(all, s.Name())
+	}
+	for _, n := range names {
+		if !slices.ContainsFunc(all, func(a string) bool { return strings.EqualFold(a, strings.TrimSpace(n)) }) {
+			return fmt.Errorf("unknown scanner %q in --tools: use %s", n, orList(all))
+		}
+	}
+	return nil
+}
+
+// noScanner explains why a scan ran no scanner at all.
+func noScanner(rep *scan.Report) error {
+	var why []string
+	if len(rep.Missing) > 0 {
+		why = append(why, "not installed: "+strings.Join(rep.Missing, ", "))
+	}
+	failed := make([]string, 0, len(rep.Errors))
+	for tool := range rep.Errors {
+		failed = append(failed, tool)
+	}
+	sort.Strings(failed)
+	for _, tool := range failed {
+		why = append(why, tool+" failed: "+firstLineOf(rep.Errors[tool]))
+	}
+	if len(why) == 0 {
+		why = append(why, "the configuration disables every selected scanner")
+	}
+	return fmt.Errorf("no scanner could run (%s)", strings.Join(why, "; "))
 }
 
 func printScan(rep *scan.Report) {
@@ -196,13 +270,23 @@ func toSARIF(rep *scan.Report, relDir string) map[string]any {
 }
 
 func newPolicyCmd() *cobra.Command {
-	var profile string
+	var profile, failOn string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "policy [dir]",
 		Short: "Evaluate the Rego policy pack (inspired by the CIS benchmarks) on a module",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// off, which the configuration knows, would run nothing here
+			// and report no violations.
+			if err := oneOf("profile", profile, "baseline", "cis"); err != nil {
+				return err
+			}
+			if failOn != "" {
+				if err := oneOf("fail-on", failOn, severities...); err != nil {
+					return err
+				}
+			}
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]
@@ -224,26 +308,36 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
 			if asJSON {
 				data, _ := json.MarshalIndent(fs, "", "  ")
-				fmt.Println(string(data))
-				return nil
+				fmt.Fprintln(out, string(data))
+			} else {
+				t := ui.Current()
+				n := len(in.Resources)
+				lipgloss.Fprintln(out, t.Title.Render("Policy")+t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d %s", profile, n, plural(n, "resource", "resources"))))
+				for _, f := range fs {
+					sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
+					lipgloss.Fprintln(out, "  "+sev+" "+f.ID+"  "+f.Title)
+					lipgloss.Fprintln(out, t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
+				}
+				if len(fs) == 0 {
+					lipgloss.Fprintln(out, t.Fg(t.Success).Render("  ✓ no policy violations"))
+				}
 			}
-			t := ui.Current()
-			lipgloss.Println(t.Title.Render("Policy") + t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d resources", profile, len(in.Resources))))
-			for _, f := range fs {
-				sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
-				lipgloss.Println("  " + sev + " " + f.ID + "  " + f.Title)
-				lipgloss.Println(t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
-			}
-			if len(fs) == 0 {
-				lipgloss.Println(t.Fg(t.Success).Render("  ✓ no policy violations"))
+			if failOn != "" {
+				for _, f := range fs {
+					if scan.AtLeast(f.Severity, failOn) {
+						return exitError{code: 2}
+					}
+				}
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&profile, "profile", "cis", "baseline or cis")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit with code 2 when a finding has at least this severity")
 	return cmd
 }
 
@@ -251,7 +345,10 @@ func newCheckCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check [dir]",
 		Short: "Run the full quality gate on a module (schema, validate, lint, policies, scanners)",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Runs the quality gate on a module, as the agent does before it answers: provider schema, terraform validate,\n" +
+			"an offline plan with mocked providers, objects the change would destroy, structure, the policy pack and the\n" +
+			"installed scanners.\n\nExit code 0: the gate passed; 2: something must be fixed; 1: an error.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
 			if len(args) > 0 {
@@ -262,6 +359,10 @@ func newCheckCmd() *cobra.Command {
 				return err
 			}
 			abs, _ := filepath.Abs(dir)
+			// Nothing to check is not a passed check.
+			if m, err := terraform.ScanModule(abs); err != nil || len(m.Files) == 0 {
+				return fmt.Errorf("no Terraform files in %s", dir)
+			}
 			g := &tftools.Gate{E: e, Env: env}
 			t := ui.Current()
 			text, ok := g.CheckModule(cmd.Context(), abs, nil, func(ev agent.Event) {
@@ -271,7 +372,7 @@ func newCheckCmd() *cobra.Command {
 				mark := map[string]string{"pass": t.Fg(t.Success).Render("✓"), "fail": t.Fg(t.Error).Render("✗"), "skip": t.Faint.Render("–"), "note": t.Fg(t.Warning).Render("•")}[ev.GateStatus]
 				lipgloss.Println("  " + mark + " " + ev.GateStage + t.Faint.Render("  "+ev.Text))
 			})
-			fmt.Print(text)
+			fmt.Fprint(cmd.OutOrStdout(), tftools.UserReport(text))
 			if !ok {
 				return exitError{code: 2}
 			}
@@ -343,7 +444,7 @@ func newPlanCmd() *cobra.Command {
 			}
 			if asJSON {
 				data, _ := json.MarshalIndent(analysis, "", "  ")
-				fmt.Println(string(data))
+				fmt.Fprintln(cmd.OutOrStdout(), string(data))
 				return nil
 			}
 			fmt.Print(analysis.Summary())
@@ -364,14 +465,21 @@ func newPlanCmd() *cobra.Command {
 	return cmd
 }
 
-func runToolOnce(ctx context.Context, dir string, tool tools.Tool, input map[string]any) error {
+// runToolOnce runs an agent tool for a command and prints its result;
+// forPeople, when set, rewrites what the tool says to the agent.
+func runToolOnce(cmd *cobra.Command, dir string, tool tools.Tool, input map[string]any, forPeople func(string) string) error {
+	ctx := cmd.Context()
 	_, env, err := engineFor(ctx, dir)
 	if err != nil {
 		return err
 	}
 	raw, _ := json.Marshal(input)
 	res := tool.Run(ctx, env, raw)
-	fmt.Println(res.Content)
+	text := res.Content
+	if forPeople != nil {
+		text = forPeople(text)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), text)
 	if res.IsError {
 		return exitError{code: 1}
 	}
@@ -386,11 +494,14 @@ func newSchemaCmd() *cobra.Command {
 		Short: "Show the exact schema of a resource, data source or provider for the locked provider version",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := oneOf("kind", kind, "resource", "data", "ephemeral", "provider"); err != nil {
+				return err
+			}
 			e, _, err := engineFor(cmd.Context(), dir)
 			if err != nil {
 				return err
 			}
-			return runToolOnce(cmd.Context(), dir, tftools.SchemaTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "dir": dir, "computed": computed})
+			return runToolOnce(cmd, dir, tftools.SchemaTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "dir": dir, "computed": computed}, tftools.UserSchema)
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "resource", "resource, data, ephemeral or provider")
@@ -408,11 +519,14 @@ func newDocsCmd() *cobra.Command {
 		Short: "Show registry documentation for a resource, data source, function or guide",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := oneOf("section", section, "all", "example", "arguments", "attributes", "import"); err != nil {
+				return err
+			}
 			e, _, err := engineFor(cmd.Context(), ".")
 			if err != nil {
 				return err
 			}
-			return runToolOnce(cmd.Context(), ".", tftools.DocsTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "section": section})
+			return runToolOnce(cmd, ".", tftools.DocsTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "section": section}, nil)
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "resource", "resource, data, ephemeral, function or guide")
@@ -452,6 +566,9 @@ func newSandboxCmd() *cobra.Command {
 			op := "status"
 			if len(args) > 0 {
 				op = args[0]
+			}
+			if !slices.Contains([]string{"status", "up", "start", "down", "stop"}, op) {
+				return fmt.Errorf("unknown operation %q: use status, up or down", op)
 			}
 			eng, err := sandbox.Resolve(engine)
 			if err != nil {
@@ -532,6 +649,7 @@ func newMCPCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Connect to the configured MCP servers and list their tools",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, _ := os.Getwd()
 			loaded, err := config.Load(config.Options{Cwd: cwd})
@@ -540,7 +658,7 @@ func newMCPCmd() *cobra.Command {
 			}
 			t := ui.Current()
 			if len(loaded.Config.MCPServers) == 0 {
-				fmt.Println("No MCP servers configured. Add one to ~/" + brand.HomeDirName + "/config.toml, for example:\n\n[mcp_servers.terraform]\ncommand = \"docker\"\nargs = [\"run\", \"-i\", \"--rm\", \"hashicorp/terraform-mcp-server\"]")
+				fmt.Fprintln(cmd.OutOrStdout(), "No MCP servers configured. Add one to "+config.UserConfigHint()+", for example:\n\n[mcp_servers.terraform]\ncommand = \"docker\"\nargs = [\"run\", \"-i\", \"--rm\", \"hashicorp/terraform-mcp-server\"]")
 				return nil
 			}
 			m := mcpclient.Connect(cmd.Context(), loaded.Config.MCPServers)
@@ -569,6 +687,9 @@ func newGraphCmd() *cobra.Command {
 		Short: "Show the resources of a module as a dependency tree (or as a Mermaid flowchart)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := oneOf("format", format, "tree", "mermaid"); err != nil {
+				return err
+			}
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]

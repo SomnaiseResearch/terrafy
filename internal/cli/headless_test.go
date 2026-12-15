@@ -2,9 +2,13 @@ package cli
 
 import (
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
@@ -30,6 +34,42 @@ func TestUnfinishedRuns(t *testing.T) {
 		}
 		if got := h.unfinished(c.goal) != ""; got != c.want {
 			t.Errorf("%s: unfinished = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestGoalOfOneRound: a goal with one round left says "after 1 round".
+func TestGoalOfOneRound(t *testing.T) {
+	var errOut strings.Builder
+	h := &headless{format: "text", out: io.Discard, err: &errOut}
+	h.emit(agent.Event{Kind: agent.EvGoal, Text: "tests fail", GoalRound: 1, GoalMax: 1})
+	if !strings.Contains(errOut.String(), "goal not achieved after 1 round: tests fail") {
+		t.Fatalf("got %q", errOut.String())
+	}
+}
+
+// TestHeadlessSummaryHasNoLineOfSpaces: the line before the summary of a
+// headless run is empty, not padded with spaces.
+func TestHeadlessSummaryHasNoLineOfSpaces(t *testing.T) {
+	t.Setenv(brand.EnvVar("HOME"), t.TempDir())
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = f
+	_, err = execCmd(newRoot(), headlessArgs(t, "hello")...)
+	os.Stderr = stderr
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(f.Name())
+	if !strings.Contains(string(data), "\nmock/scripted  ·  in ") {
+		t.Fatalf("no summary in %q", data)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line != "" && strings.TrimSpace(line) == "" {
+			t.Fatalf("a line of spaces in %q", data)
 		}
 	}
 }

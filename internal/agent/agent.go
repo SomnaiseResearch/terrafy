@@ -498,7 +498,7 @@ func (a *Agent) loop(ctx context.Context) error {
 						a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: "Quality gate passed."})
 					}
 				case len(a.gateFailed) > 0:
-					a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("The quality gate still had blocking findings after %d rounds, and the last changes were not checked. Review the findings above before you apply.", a.opts.GateRounds)})
+					a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "The quality gate still had blocking findings after " + plural(a.opts.GateRounds, "round") + ", and the last changes were not checked. Review the findings above before you apply."})
 					a.gateFailed = nil
 				}
 			}
@@ -532,7 +532,7 @@ func (a *Agent) loop(ctx context.Context) error {
 			return nil
 		}
 	}
-	a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Stopped after %d model requests (max_turns).", a.opts.MaxTurns)})
+	a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "Stopped after " + plural(a.opts.MaxTurns, "model request") + " (max_turns)."})
 	a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
 	return nil
 }
@@ -1017,4 +1017,12 @@ func sanitize(h []llm.Message) []llm.Message {
 		}
 	}
 	return out
+}
+
+// plural writes a count with its noun: 1 round, 2 rounds.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

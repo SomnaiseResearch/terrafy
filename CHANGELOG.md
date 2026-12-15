@@ -46,6 +46,7 @@ All notable changes to this project are documented here. The format follows
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
   are never offered; `--sandbox` and `--cloud` add the emulator and read-only cloud lookups.
+- `terrafy policy --fail-on <severity>` exits with code 2 when a finding has at least that severity, as `scan` does.
 
 ### Changed
 
@@ -53,6 +54,9 @@ All notable changes to this project are documented here. The format follows
   off).
 - `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
   off settings with enter, opens a list for the others, and searches every section as you type.
+- `terrafy plan --json` writes the top-level keys in the style of the nested ones: `create`, `changes`, `move_hints`,
+  `output_changes` and so on instead of `Create`, `Changes`, `MoveHints`. Scripts that read the old keys need the new
+  names.
 
 ### Fixed
 
@@ -76,6 +80,54 @@ All notable changes to this project are documented here. The format follows
   cleared value says so and leaves no empty table in `config.toml`; `none` removes a saved API key.
 - A command's error shows the whole message instead of a line cut before the reason; a `/sandbox` choice no longer
   echoes the command twice; long lines in `/settings` end in an ellipsis instead of being cut by the terminal.
+- Commands that take a module directory say `no such directory` or `not a directory` for a bad path, instead of
+  terraform failing to start, an empty `map` or an error about a configuration file below a file.
+- `terrafy check` on a directory without Terraform files fails with `no Terraform files in <dir>` instead of reporting
+  a passed quality gate.
+- `terrafy scan` fails when no scanner could run or `--tools` names an unknown scanner, instead of reporting no
+  findings.
+- Flag values the commands do not take fail with the values they do take: `scan --format`, `--min-severity` and
+  `--fail-on`, `graph --format`, `policy --profile` (`off` too, which would run nothing), `schema --kind` and
+  `docs --section`.
+- `--effort`, `--context` and `--theme` fail with the values they take instead of starting with a value that is
+  ignored.
+- A mistyped command such as `terrafy chek` fails with `unknown command "chek"; did you mean check?` instead of
+  starting the interface with it as the prompt. Prompts of several words work as before.
+- `terrafy sandbox <unknown>` and `/sandbox <unknown>` fail with the valid operations instead of showing the status
+  of the emulators.
+- `terrafy review` finds the changed modules from any directory of the repository; from a subdirectory it reported
+  that no Terraform files changed.
+- `terrafy review` reports a module the branch deletes with all its files: the summary says it was deleted and warns
+  that every resource and module call it declared at the merge base would be destroyed. It used to be left out.
+- A `terrafy:ignore` comment with the policy pack's rule id accepts the same problem from every scanner, as
+  docs/policies.md says: `# terrafy:ignore:TFY-AWS-006 <reason>` left Trivy's AVD-AWS-0180 and Checkov's
+  CKV_AWS_17 for a public database in the report.
+- `terraform_data` and `terraform_remote_state` belong to the provider built into Terraform
+  (`terraform.io/builtin/terraform`), not to the old registry provider `hashicorp/terraform`: `terrafy schema` and
+  `tf_schema` show their schema, the schema check knows them, and `terrafy docs` links Terraform's pages for them.
+- `terrafy check` prints the report without the guidance written for the agent, `terrafy schema` without the note
+  that tells the agent not to fetch the schema again, and a suppression in a `terrafy review` summary asks the
+  reviewer to check its reason instead of saying "Make sure the user agrees."
+- Counts of one are singular: "1 Terraform module, 1 resource" in the workspace map, "1 module", "1 resource" in
+  `terrafy policy`, "Stopped after 1 model request" and "after 1 round" for the quality gate and goals.
+- The hints for a missing model (in the interface, `terrafy init` and `terrafy doctor`) and for MCP servers
+  (`terrafy mcp`) name the configuration file Terrafy reads, also when `TERRAFY_HOME` moves it away from
+  `~/.terrafy`.
+- The text output of a headless run no longer prints a line of spaces before its summary.
+- `terrafy help <unknown>`, `terrafy completion <unknown>` and `terrafy config <unknown>` fail instead of printing
+  help with exit code 0, and `version`, `doctor`, `sessions`, `mcp` and the `config` subcommands refuse arguments
+  they used to ignore.
+- `terrafy review` says what is wrong when it cannot compare (no git repository, no commits, no remote for
+  `--base origin/main` or not fetched, an unknown `--base`, no common history) instead of
+  `git merge-base origin/main HEAD: exit status 128`.
+- The `--mode` help and the documentation call the asking mode `normal`, as errors and the interface do; `default`
+  still works.
+- `terrafy docs` and `tf_docs` for a type whose prefix names no provider say that no such type exists instead of
+  `not found in the registry: /v2/providers/hashicorp/not?include=provider-versions`.
+- `terrafy check --help` names the exit codes: 0 when the gate passed, 2 when something must be fixed, 1 on an error.
+- A secret in the code (the unsuppressible TFY-GEN rules) can no longer be accepted through the id another scanner
+  gave the same finding; a `terrafy:ignore` comment with a trivy or checkov id used to drop the whole merged group.
+
 
 ## [0.1.0] - 2026-12-15
 

@@ -120,15 +120,22 @@ type Change struct {
 	ChangedKeys     []string `json:"changed_keys,omitempty"`
 }
 
-// Analysis summarizes the blast radius of a plan.
+// Analysis summarizes the blast radius of a plan. Its JSON keys are
+// lowercase with underscores, like those of Change.
 type Analysis struct {
-	Create, Update, Replace, Delete, Read, Import, Move int
-	Changes                                             []Change
-	Drift                                               []Change
-	Deferred                                            int
-	MoveHints                                           []string
-	OutputChanges                                       []string
-	Complete                                            bool
+	Create        int      `json:"create"`
+	Update        int      `json:"update"`
+	Replace       int      `json:"replace"`
+	Delete        int      `json:"delete"`
+	Read          int      `json:"read"`
+	Import        int      `json:"import"`
+	Move          int      `json:"move"`
+	Changes       []Change `json:"changes"`
+	Drift         []Change `json:"drift"`
+	Deferred      int      `json:"deferred"`
+	MoveHints     []string `json:"move_hints"`
+	OutputChanges []string `json:"output_changes"`
+	Complete      bool     `json:"complete"`
 }
 
 // HasChanges reports whether the plan changes infrastructure.

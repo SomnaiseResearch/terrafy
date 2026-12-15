@@ -206,6 +206,6 @@ func DefaultModel(cfg *config.Config) (string, error) {
 			return id + "/" + p.DefaultModel, nil
 		}
 	}
-	return "", errors.New("no model configured: set ANTHROPIC_API_KEY (or another provider key), or set `model` in ~/" + brand.HomeDirName +
-		"/config.toml, e.g. model = \"deepseek/deepseek-flash\", or model = \"ollama/<name>\" for a local model; terrafy doctor lists what it finds")
+	return "", errors.New("no model configured: set ANTHROPIC_API_KEY (or another provider key), or set `model` in " + config.UserConfigHint() +
+		", e.g. model = \"deepseek/deepseek-flash\", or model = \"ollama/<name>\" for a local model; terrafy doctor lists what it finds")
 }
