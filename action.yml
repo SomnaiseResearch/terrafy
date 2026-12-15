@@ -60,7 +60,11 @@ runs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -uo pipefail
-        git fetch --no-tags --depth=200 origin "$BASE_REF"
+        # The default checkout is shallow; the review needs the merge base.
+        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+          git fetch --no-tags --unshallow origin
+        fi
+        git fetch --no-tags origin "$BASE_REF"
         terrafy review --base "origin/$BASE_REF" --post --pr "$PR_NUMBER"
         echo "review_exit=$?" >> "$GITHUB_ENV"
     - name: Upload SARIF
