@@ -337,9 +337,14 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 					{value: "start", label: "start", desc: "start the emulator now instead of at the first sandbox apply"},
 					{value: "stop", label: "stop", desc: "stop it and free its memory"},
 				},
+				// The list was opened by /sandbox, which is on screen
+				// already: the choice runs without a second echo.
 				apply: func(m model, v string) (model, tea.Cmd) {
-					nm, cmd := m.runCommand("/sandbox " + v)
-					return nm.(model), cmd
+					if m.running {
+						return m, m.say(ui.Current().Faint.Render("  Terrafy is working. Wait or press esc first."))
+					}
+					cmd := m.runTool("sandbox", map[string]any{"op": v})
+					return m, cmd
 				}}
 			return m, echo
 		}

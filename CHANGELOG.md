@@ -65,6 +65,8 @@ All notable changes to this project are documented here. The format follows
 - Conversation text wraps between words and keeps its indent.
 - The settings search matches every word and skips the links in hints ("settings" found the Anthropic key). A
   cleared value says so and leaves no empty table in `config.toml`; `none` removes a saved API key.
+- A command's error shows the whole message instead of a line cut before the reason; a `/sandbox` choice no longer
+  echoes the command twice; long lines in `/settings` end in an ellipsis instead of being cut by the terminal.
 
 ## [0.1.0] - 2026-12-15
 
