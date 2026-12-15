@@ -28,6 +28,16 @@ func StateFile(moduleDir string) string {
 // the recorded state only, the way a reviewer reads a plan. The emulator
 // answers data sources. It returns terraform show -json of the plan.
 func PlanJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDir string) ([]byte, error) {
+	return planJSON(ctx, r, inst, moduleDir, "-refresh=false")
+}
+
+// DriftJSON runs a refresh-only plan of moduleDir (a copy with a local
+// state) against the emulator: what changed outside Terraform.
+func DriftJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDir string) ([]byte, error) {
+	return planJSON(ctx, r, inst, moduleDir, "-refresh-only")
+}
+
+func planJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDir, mode string) ([]byte, error) {
 	m, err := terraform.ScanModule(moduleDir)
 	if err != nil {
 		return nil, err
@@ -49,7 +59,7 @@ func PlanJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDi
 	if err != nil || out.ExitCode != 0 {
 		return nil, fmt.Errorf("init: %v", errOr(err, out))
 	}
-	out, err = runClean(ctx, r, moduleDir, env, nil, "plan", "-refresh=false", "-lock=false", "-input=false", "-no-color", "-out=terrafy-check.tfplan")
+	out, err = runClean(ctx, r, moduleDir, env, nil, "plan", mode, "-lock=false", "-input=false", "-no-color", "-out=terrafy-check.tfplan")
 	if err != nil || out.ExitCode != 0 {
 		return nil, fmt.Errorf("plan: %v\n%s", errOr(err, out), tail(outText(out), 2000))
 	}
