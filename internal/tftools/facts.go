@@ -1,12 +1,16 @@
 package tftools
 
 import (
+	"context"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -123,6 +127,7 @@ func (e *Engine) ProjectFacts() string {
 	}
 	sort.Strings(locks)
 	list("Locked provider versions", locks, 12)
+	list("Provider versions behind the latest major version", e.providerLag(locked), 12)
 	list("required_version", keys(tfVersions), 5)
 	var bk []string
 	for k, n := range backends {
@@ -226,4 +231,44 @@ What needs a moved, removed or import block; resources that must never be destro
 Non-obvious things an agent would get wrong here (provider quirks, ordering, ignored attributes, manual steps).
 
 Keep it factual and specific to this repository; skip generic Terraform advice the agent already knows.`
+}
+
+// providerLag compares locked provider versions with the newest stable
+// release in the registry and lists those a major version or more behind.
+// Offline it lists nothing.
+func (e *Engine) providerLag(locked map[string]map[string]bool) []string {
+	if e.Registry == nil || len(locked) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var out []string
+	for addr, vs := range locked {
+		ns, name := terraform.SplitSource(addr)
+		versions, err := e.Registry.ProviderVersions(ctx, ns, name)
+		if err != nil {
+			continue
+		}
+		latest := ""
+		for _, v := range versions {
+			if !strings.Contains(v.Version, "-") {
+				latest = v.Version
+				break
+			}
+		}
+		if latest == "" {
+			continue
+		}
+		major := func(v string) int {
+			n, _ := strconv.Atoi(strings.SplitN(v, ".", 2)[0])
+			return n
+		}
+		for _, v := range keys(vs) {
+			if behind := major(latest) - major(v); behind >= 1 {
+				out = append(out, fmt.Sprintf("%s/%s %s (latest %s, %d major version(s) behind; a major upgrade is a migration, see the provider-upgrade skill)", ns, name, v, latest, behind))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
