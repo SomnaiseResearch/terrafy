@@ -45,6 +45,27 @@ All notable changes to this project are documented here. The format follows
 - `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
   off settings with enter, opens a list for the others, and searches every section as you type.
 
+### Fixed
+
+- `/effort`, `/mode`, `/target`, `/context`, `/gate` and `/theme` with a value check it against the values their list
+  offers and save it like a choice in the list; `/gate bogus` and `/theme bogus` used to report success, and `/effort`
+  took levels the model does not accept. The permission mode is for the session in every path, as shift+tab is.
+- `/theme auto` takes effect after light or dark, and a theme change restyles the input box.
+- A space in the `/settings` search is part of the search; it used to change and save the chosen setting. Web appears
+  once in the tab bar.
+- `/settings` no longer changes the model while a turn runs, and the explore and goal check models must be
+  provider/model with a known provider.
+- Choosing cloud in the `/target` list warns about real applies, as `/target cloud` does.
+- `/check`, `/map` and `/sandbox status` show their result, not only a one-line summary; `/check` leaves out the
+  guidance meant for the agent.
+- The last `/goal` check says the rounds are used up instead of "round 9 of 8".
+- `/help` aligns its columns; `/compact` says when there is nothing to compact; `/undo` names files it removed.
+- At 60 columns the header no longer wraps into the logo and the status line keeps the model.
+- After esc interrupts a turn, queued messages wait in the input instead of being sent at once.
+- Conversation text wraps between words and keeps its indent.
+- The settings search matches every word and skips the links in hints ("settings" found the Anthropic key). A
+  cleared value says so and leaves no empty table in `config.toml`; `none` removes a saved API key.
+
 ## [0.1.0] - 2026-12-15
 
 The first release.

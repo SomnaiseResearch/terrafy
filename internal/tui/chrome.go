@@ -191,7 +191,7 @@ func workspaceLine(root string) string {
 		ps = append(ps, p)
 	}
 	sort.Strings(ps)
-	s := fmt.Sprintf("%d root · %d child modules · %d resources", roots, children, resources)
+	s := fmt.Sprintf("%d root · %s · %s", roots, plural(children, "child module"), plural(resources, "resource"))
 	if len(ps) > 0 {
 		if len(ps) > 4 {
 			ps = append(ps[:4], fmt.Sprintf("+%d", len(ps)-4))
@@ -256,4 +256,12 @@ func (m model) sessionSummary() string {
 	b.WriteString("\n" + t.Fg(t.Primary).Render("◆ ") + t.Bold.Render("Session") + t.Faint.Render("  "+strings.Join(parts, "  ·  ")) + "\n")
 	b.WriteString(t.Faint.Render(fmt.Sprintf("  Resume with %s -r %s", brand.Binary, a.Session.ID)))
 	return b.String()
+}
+
+// plural writes a count with its noun: 1 resource, 2 resources.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

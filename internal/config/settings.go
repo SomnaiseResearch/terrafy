@@ -22,6 +22,7 @@ func CredentialsPath(home string) string { return filepath.Join(home, "credentia
 func SetUserValue(home, key string, value any) error {
 	return updateTOML(UserConfigPath(home), func(m map[string]any) {
 		parts := strings.Split(key, ".")
+		path := []map[string]any{m}
 		cur := m
 		for _, p := range parts[:len(parts)-1] {
 			next, ok := cur[p].(map[string]any)
@@ -30,12 +31,17 @@ func SetUserValue(home, key string, value any) error {
 				cur[p] = next
 			}
 			cur = next
+			path = append(path, cur)
 		}
 		last := parts[len(parts)-1]
-		if value == nil {
-			delete(cur, last)
-		} else {
+		if value != nil {
 			cur[last] = value
+			return
+		}
+		delete(cur, last)
+		// Tables the removal left empty go too: no bare [cloud.aws].
+		for i := len(path) - 1; i > 0 && len(path[i]) == 0; i-- {
+			delete(path[i-1], parts[i-1])
 		}
 	})
 }

@@ -50,7 +50,7 @@ terrafy -c                          # continue the last session in this project
 
 The exit code is 0 when the task is done, 1 on an error, and 2 when the run ended without finishing: a `--goal` the check did not confirm, `max_turns` reached, an interrupt or a refusal.
 
-Inside the interface, type `/` for commands. The menu lists the commands that match what you typed; up and down choose, tab completes, enter runs. A command that takes a value opens a list of the values when you give none, each with what it does, the current one marked; `/effort high` sets it directly.
+Inside the interface, type `/` for commands. The menu lists the commands that match what you typed; up and down choose, tab completes, enter runs. A command that takes a value opens a list of the values when you give none, each with what it does, the current one marked; `/effort high` sets it directly. Both ways check the value and save it in `~/.terrafy/config.toml`, except the permission mode and the cloud target, which hold for the session.
 
 | Command | What it does |
 |---|---|

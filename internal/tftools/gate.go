@@ -586,10 +586,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	}
 	var b strings.Builder
 	if len(found) > 0 {
-		b.WriteString("Priorities: first fix functional errors (schema, validate, plan, deploy), then MUST FIX security findings in what you changed. " +
-			"Notes are suggestions: mention them to the user and change code only when the fix is small and keeps the requested behavior. " +
-			"If a rule conflicts with an explicit requirement, keep the requirement and accept the finding with a comment directly above the resource: " +
-			"# terrafy:ignore:<any of its rule ids> <reason>. One such comment covers every scanner that reported the problem; then tell the user.\n")
+		b.WriteString(gateGuidance)
 	}
 	label := strings.Join(relFiles, ", ")
 	if label == "" {
@@ -741,4 +738,17 @@ func (g *Gate) before(ctx context.Context, f string) (string, bool) {
 		return "", true // not in the base revision: a new file
 	}
 	return string(data), true
+}
+
+// gateGuidance tells the agent how to work through a report; people who
+// run the check themselves get the report without it (UserReport).
+const gateGuidance = "Priorities: first fix functional errors (schema, validate, plan, deploy), then MUST FIX security findings in what you changed. " +
+	"Notes are suggestions: mention them to the user and change code only when the fix is small and keeps the requested behavior. " +
+	"If a rule conflicts with an explicit requirement, keep the requirement and accept the finding with a comment directly above the resource: " +
+	"# terrafy:ignore:<any of its rule ids> <reason>. One such comment covers every scanner that reported the problem; then tell the user.\n"
+
+// UserReport is a quality gate report without the guidance meant for the
+// agent.
+func UserReport(text string) string {
+	return strings.Replace(text, gateGuidance, "", 1)
 }

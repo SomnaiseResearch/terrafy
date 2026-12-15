@@ -30,6 +30,9 @@ type Theme struct {
 var (
 	once    sync.Once
 	current *Theme
+	// autoDark is the background found the first time; auto uses it again
+	// instead of asking the terminal while a program reads the keyboard.
+	autoDark *bool
 )
 
 // Current returns the theme for this terminal. name is "auto", "dark" or "light".
@@ -56,8 +59,15 @@ func New(name string) *Theme {
 		case "dark":
 			dark = true
 		default:
-			if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-				dark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+			switch {
+			case autoDark != nil:
+				dark = *autoDark
+			default:
+				if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+					dark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+					found := dark
+					autoDark = &found
+				}
 			}
 		}
 	}
