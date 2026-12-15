@@ -35,17 +35,18 @@ func newReviewCmd() *cobra.Command {
 			"the pull request as a comment through the gh CLI. Exit code 2 when something blocks.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			files, mergeBase, err := changedTerraformFiles(ctx, base)
+			files, mergeBase, top, err := changedTerraformFiles(ctx, base)
 			if err != nil {
 				return err
 			}
-			e, env, err := engineFor(ctx, ".")
+			// The top level, not the working directory: the review is the
+			// same from every directory of the repository.
+			e, env, err := engineFor(ctx, top)
 			if err != nil {
 				return err
 			}
 			byDir := map[string][]string{}
-			for _, f := range files {
-				abs, _ := filepath.Abs(f)
+			for _, abs := range files {
 				if _, err := os.Stat(abs); err != nil {
 					// A deleted file: check what remains of its module, so
 					// the destroy check sees the objects it declared.
@@ -149,7 +150,7 @@ func newReviewCmd() *cobra.Command {
 			}
 			fmt.Fprintf(&b, "<sub>%s checks: provider schema, terraform validate, offline plan with mocked providers, structure, built-in policies and installed scanners.</sub>\n", brand.Name)
 			report := b.String()
-			fmt.Print(report)
+			fmt.Fprint(cmd.OutOrStdout(), report)
 			if post {
 				if err := postComment(ctx, pr, report); err != nil {
 					return err
@@ -169,25 +170,31 @@ func newReviewCmd() *cobra.Command {
 	return cmd
 }
 
-// changedTerraformFiles lists .tf files changed between the merge base of
-// base and the working tree, and returns the merge base.
-func changedTerraformFiles(ctx context.Context, base string) ([]string, string, error) {
-	mbOut, err := exec.CommandContext(ctx, "git", "merge-base", base, "HEAD").Output()
+// changedTerraformFiles lists the .tf files changed between the merge base
+// of base and the working tree as absolute paths, and returns the merge
+// base and the top level of the repository. git names the files relative
+// to the top level, whichever directory review runs in.
+func changedTerraformFiles(ctx context.Context, base string) (files []string, mergeBase, top string, err error) {
+	topOut, err := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		return nil, "", fmt.Errorf("git merge-base %s HEAD: %w", base, err)
+		return nil, "", "", fmt.Errorf("git rev-parse --show-toplevel: %w", err)
 	}
-	mb := strings.TrimSpace(string(mbOut))
-	out, err := exec.CommandContext(ctx, "git", "diff", "--name-only", mb).Output()
+	top = filepath.Clean(strings.TrimSpace(string(topOut)))
+	mbOut, err := exec.CommandContext(ctx, "git", "-C", top, "merge-base", base, "HEAD").Output()
 	if err != nil {
-		return nil, "", fmt.Errorf("git diff: %w", err)
+		return nil, "", "", fmt.Errorf("git merge-base %s HEAD: %w", base, err)
 	}
-	var files []string
+	mergeBase = strings.TrimSpace(string(mbOut))
+	out, err := exec.CommandContext(ctx, "git", "-C", top, "diff", "--name-only", mergeBase).Output()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("git diff: %w", err)
+	}
 	for _, f := range strings.Split(string(out), "\n") {
 		if strings.HasSuffix(f, ".tf") {
-			files = append(files, f)
+			files = append(files, filepath.Join(top, filepath.FromSlash(f)))
 		}
 	}
-	return files, mb, nil
+	return files, mergeBase, top, nil
 }
 
 // reviewMarker identifies Terrafy's review comment, so a new push updates

@@ -87,6 +87,8 @@ All notable changes to this project are documented here. The format follows
   starting the interface with it as the prompt. Prompts of several words work as before.
 - `terrafy sandbox <unknown>` and `/sandbox <unknown>` fail with the valid operations instead of showing the status
   of the emulators.
+- `terrafy review` finds the changed modules from any directory of the repository; from a subdirectory it reported
+  that no Terraform files changed.
 
 ## [0.1.0] - 2026-12-15
 

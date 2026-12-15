@@ -19,6 +19,12 @@ import (
 func runCmd(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
 	t.Helper()
 	t.Setenv(brand.EnvVar("HOME"), t.TempDir())
+	return execCmd(cmd, args...)
+}
+
+// execCmd runs a command with args and returns what it wrote to its output
+// and its error.
+func execCmd(cmd *cobra.Command, args ...string) (string, error) {
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	var out bytes.Buffer
 	cmd.SetOut(&out)
