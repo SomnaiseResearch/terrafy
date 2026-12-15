@@ -188,3 +188,34 @@ func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
+
+// GenerateConfig plans moduleDir (a copy with import blocks) against the
+// emulator with -generate-config-out and returns the configuration
+// Terraform wrote for the imported objects.
+func GenerateConfig(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDir string) ([]byte, error) {
+	m, err := terraform.ScanModule(moduleDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := overrides(moduleDir, m, inst); err != nil {
+		return nil, err
+	}
+	env := inst.Env()
+	out, err := runClean(ctx, r, moduleDir, env, nil, "init", "-input=false", "-no-color")
+	if err != nil || out.ExitCode != 0 {
+		return nil, fmt.Errorf("init: %v", errOr(err, out))
+	}
+	gen := filepath.Join(moduleDir, "generated.tf")
+	_ = os.Remove(gen)
+	out, err = runClean(ctx, r, moduleDir, env, nil, "plan", "-input=false", "-no-color", "-lock=false", "-generate-config-out=generated.tf")
+	data, rerr := os.ReadFile(gen)
+	if rerr != nil {
+		return nil, fmt.Errorf("plan wrote no configuration: %v\n%s", errOr(err, out), tail(outText(out), 2000))
+	}
+	if err != nil || out.ExitCode != 0 {
+		// Terraform writes what it could generate even when the plan fails
+		// afterwards (the generated code usually needs fixing first).
+		return data, fmt.Errorf("plan after generating: %v\n%s", errOr(err, out), tail(outText(out), 3000))
+	}
+	return data, nil
+}

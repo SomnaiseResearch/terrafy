@@ -7,6 +7,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/cost"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -31,7 +32,7 @@ import (
 
 func init() {
 	extraCommands = append(extraCommands, newScanCmd, newPolicyCmd, newCheckCmd, newPlanCmd, newSchemaCmd, newDocsCmd,
-		newMapCmd, newGraphCmd, newSandboxCmd, newSkillsCmd, newMCPCmd, newInitCmd)
+		newMapCmd, newGraphCmd, newSandboxCmd, newSkillsCmd, newMCPCmd, newInitCmd, newImportCmd)
 }
 
 // engineFor loads configuration and builds the Terraform engine for dir.
@@ -601,5 +602,83 @@ func newInitCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&model, "model", "m", "", "model as provider/model")
+	return cmd
+}
+
+func newImportCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "import", Short: "Bring existing cloud objects under Terraform"}
+	var types []string
+	var match, region, out string
+	var inSandbox bool
+	discover := &cobra.Command{
+		Use:   "discover [dir]",
+		Short: "List existing AWS objects of some resource types (read-only) and write import blocks for them",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "."
+			if len(args) > 0 {
+				dir = args[0]
+			}
+			if len(types) == 0 {
+				return fmt.Errorf("--types is required (supported: %s)", strings.Join(tftools.AWSImportableTypes(), ", "))
+			}
+			var re *regexp.Regexp
+			if match != "" {
+				var err error
+				if re, err = regexp.Compile(match); err != nil {
+					return fmt.Errorf("--match: %w", err)
+				}
+			}
+			env := os.Environ()
+			if inSandbox {
+				eng, err := sandbox.Resolve("auto")
+				if err != nil {
+					return err
+				}
+				inst, ok := sandbox.Status(cmd.Context(), eng)
+				if !ok {
+					return fmt.Errorf("the %s sandbox is not running; start it with terrafy sandbox up", eng.Name)
+				}
+				env = inst.Env()
+			} else if region != "" {
+				env = append(env, "AWS_REGION="+region, "AWS_DEFAULT_REGION="+region)
+			}
+			targets, err := tftools.DiscoverAWS(cmd.Context(), env, types, re)
+			if err != nil {
+				return err
+			}
+			declared := map[string]bool{}
+			if m, err := terraform.ScanModule(dir); err == nil {
+				for _, r := range m.Resources {
+					declared[r.Type+"."+r.Name] = true
+				}
+			}
+			blocks, n := tftools.ImportBlocks(targets, declared)
+			if n == 0 {
+				fmt.Fprintln(os.Stderr, "Nothing found to import.")
+				return nil
+			}
+			if out == "" {
+				fmt.Print(blocks)
+				fmt.Fprintf(os.Stderr, "%d import block(s). Next: save them, run terraform plan -generate-config-out=generated.tf, and clean the generated code.\n", n)
+				return nil
+			}
+			path := filepath.Join(dir, out)
+			if _, err := os.Stat(path); err == nil {
+				return fmt.Errorf("%s exists; choose another --out", path)
+			}
+			if err := os.WriteFile(path, []byte(blocks), 0o644); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "Wrote %d import block(s) to %s. Next: terraform plan -generate-config-out=generated.tf, then clean the generated code.\n", n, path)
+			return nil
+		},
+	}
+	discover.Flags().StringSliceVar(&types, "types", nil, "Terraform resource types, e.g. aws_s3_bucket,aws_dynamodb_table")
+	discover.Flags().StringVar(&match, "match", "", "only objects whose import id matches this regular expression")
+	discover.Flags().StringVar(&region, "region", "", "AWS region (default: the CLI's)")
+	discover.Flags().StringVar(&out, "out", "", "write the blocks to this file in the module instead of printing them")
+	discover.Flags().BoolVar(&inSandbox, "sandbox", false, "discover in the running local AWS emulator instead of the real account")
+	cmd.AddCommand(discover)
 	return cmd
 }
