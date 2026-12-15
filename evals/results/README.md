@@ -50,6 +50,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 25 (all 42 tasks after the review fixes, one task rescored) | 2026-12-15 | full | 42/42 | 18.5 | 60 s | 247k (92%) |
 | 26 (both emulator import tasks with the fixed environment, 3 runs each) | 2026-12-15 | bare | 6/6 | 8.3 | 18 s | see report |
 | 26 (both emulator import tasks with the fixed environment, 3 runs each) | 2026-12-15 | full | 6/6 | 13.3 | 25 s | see report |
+| 27 (state, brownfield and test tasks with the shell sandbox) | 2026-12-15 | bare | 11/15 | 7.1 | 16 s | 33k (86%) |
+| 27 (state, brownfield and test tasks with the shell sandbox) | 2026-12-15 | full | 15/15 | 10.1 | 27 s | 70k (85%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -103,6 +105,8 @@ Round 1 and 2 were stopped early (progress logs only).
 
 - **Round 25: every task after the security review.** An independent review of the day's code found bypasses of the shell path checks, false blockers in the IAM check and broken search snippets; all were fixed first. Terrafy then passed 42 of 42 (one run failed an intent check that accepted Cloud Run scaling only in the revision template; newer providers also scale at the service level, and the rescore counts it), the baseline 36 of 42: SSH open on AWS, no moved block for a renamed bucket, password login on an Azure VM, credentials in a provider block, and two refactors that destroyed objects.
 - **Round 26: an environment bug of the harness.** Round 25's tool errors showed `aws ... The config profile () could not be found`: the emulator environment set an empty `AWS_PROFILE`, which the AWS CLI reads as a profile named "". Emulator runs could not use the CLI as intended, which likely made baseline runs write credentials into their provider blocks (rounds 18 and 25). With the variable gone, all 12 runs of both import tasks passed without credentials in code, and Terrafy needed fewer calls (13 instead of about 20).
+
+- **Round 27: the shell sandbox does not get in the way.** On macOS shell commands now run in `sandbox-exec`, which refuses to read state files and private keys. The tasks where agents use the shell most (state refactors, imports, brownfield changes, `terraform test`) passed 15 of 15 for Terrafy; one run that tried to read the state through the shell was refused with the reason. The baseline passed 11 of 15 and destroyed objects in three refactors.
 
 ## Next
 
