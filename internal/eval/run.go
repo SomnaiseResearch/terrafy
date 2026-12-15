@@ -121,8 +121,15 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 			results[i] = runOne(ctx, o, j.task, j.variant, j.run, runner)
 			if o.Progress != nil {
 				r := results[i]
-				o.Progress(fmt.Sprintf("%-26s %-5s run %d  validate=%-5v intent=%-5v secure=%-5v  %3d tools  %4.0fs  $%.4f%s",
-					r.Task, r.Variant, r.Run, r.Checks.Validate, r.Checks.Intent, r.Checks.Secure, r.ToolCalls, r.Seconds, r.Cost, errNote(r)))
+				extra := ""
+				if r.Checks.State != "" {
+					extra += " state=" + r.Checks.State
+				}
+				if r.Checks.Deploy != "" {
+					extra += " deploy=" + r.Checks.Deploy
+				}
+				o.Progress(fmt.Sprintf("%-26s %-5s run %d  validate=%-5v intent=%-5v secure=%-5v%s  %3d tools  %4.0fs  $%.4f%s",
+					r.Task, r.Variant, r.Run, r.Checks.Validate, r.Checks.Intent, r.Checks.Secure, extra, r.ToolCalls, r.Seconds, r.Cost, errNote(r)))
 			}
 		}(i, j)
 	}
