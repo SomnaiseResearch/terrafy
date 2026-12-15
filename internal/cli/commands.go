@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/cost"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,7 +130,12 @@ func newDoctorCmd() *cobra.Command {
 			// Security and lint.
 			var sc []check
 			for _, name := range []string{"tflint", "trivy", "checkov", "tfsec", "conftest", "infracost"} {
-				sc = append(sc, binaryCheck(ctx, name, "--version"))
+				c := binaryCheck(ctx, name, "--version")
+				if name == "infracost" && c.ok == 1 && !cost.Available() {
+					c.ok = -1
+					c.detail = "no API key: set INFRACOST_API_KEY or run infracost auth login, else plans show no costs"
+				}
+				sc = append(sc, c)
 			}
 			for _, name := range []string{"kics", "terrascan", "opa"} {
 				sc = append(sc, binaryCheck(ctx, name, "version"))
