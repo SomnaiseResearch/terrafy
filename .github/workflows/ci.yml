@@ -36,6 +36,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Check the install script
+        run: shellcheck -s sh scripts/install.sh
+
       - name: Test
         run: go test -race ./...
 

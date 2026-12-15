@@ -2,7 +2,15 @@
 
 ## Install
 
-Terrafy is a single Go binary. With Go 1.26 or later:
+Terrafy is a single binary. On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh
+```
+
+The script picks the archive of the latest release for your system, checks it against the release's `checksums.txt` and installs `terrafy` to `/usr/local/bin` when that is writable, otherwise to `~/.local/bin`. `TERRAFY_VERSION=v0.2.0` installs a given release and `TERRAFY_INSTALL_DIR` another directory. Windows archives and all checksums are on the [releases page](https://github.com/SomnaiseResearch/terrafy/releases).
+
+With Go 1.26 or later:
 
 ```sh
 go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest

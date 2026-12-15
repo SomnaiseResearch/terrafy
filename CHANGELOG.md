@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An install script for macOS and Linux: `curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh`
+  installs the latest release (or `TERRAFY_VERSION`) after checking the archive against the release's checksums.
+
 ## [0.2.0] - 2026-12-15
 
 Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens
