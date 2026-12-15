@@ -181,6 +181,7 @@ func (t TaskTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		ContextMode:     agent.ContextSelf,
 		Gate:            gateIf(scope != "", a),
 		GateRounds:      a.Cfg.Gate.MaxRounds,
+		Nested:          true,
 	}, func(ev agent.Event) {
 		if progress == nil {
 			return

@@ -47,6 +47,9 @@ type Options struct {
 	CompactAt float64
 	// GateRounds bounds how often the gate sends the agent back.
 	GateRounds int
+	// Nested marks a sub-agent: its edits belong to the parent's turn, so
+	// it does not start an /undo checkpoint of its own.
+	Nested bool
 	// ToolFilter limits the tools offered to the model (subagents).
 	ToolFilter func(tools.Tool) bool
 	SessionID  string
@@ -332,7 +335,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 		a.mu.Unlock()
 	}()
 
-	if a.opts.Env != nil && a.opts.Env.Checkpoints != nil {
+	if !a.opts.Nested && a.opts.Env != nil && a.opts.Env.Checkpoints != nil {
 		a.opts.Env.Checkpoints.BeginTurn()
 	}
 	text := prompt
