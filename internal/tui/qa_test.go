@@ -373,3 +373,21 @@ func TestSettingsLinesAreClipped(t *testing.T) {
 		}
 	}
 }
+
+// TestUpgradePrompt: /upgrade needs a provider, takes an optional version
+// it checks, and starts with the tf_upgrade report.
+func TestUpgradePrompt(t *testing.T) {
+	if p, note := upgradePrompt(""); p != "" || !strings.Contains(note, "/upgrade <provider>") {
+		t.Fatalf("no provider: %q %q", p, note)
+	}
+	if p, _ := upgradePrompt("aws six"); p != "" {
+		t.Fatal("six was taken as a version")
+	}
+	p, note := upgradePrompt("aws 6")
+	if !strings.Contains(p, `tf_upgrade with provider "aws" and to "6"`) || !strings.Contains(p, "tf_init with upgrade") || !strings.Contains(note, "aws to 6") {
+		t.Fatalf("prompt %q, note %q", p, note)
+	}
+	if p, _ := upgradePrompt("hashicorp/google"); !strings.Contains(p, "to latest") {
+		t.Fatalf("no version: %q", p)
+	}
+}

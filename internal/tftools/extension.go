@@ -39,6 +39,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	gate := &Gate{E: e, Env: a.Env}
 	a.Tools.Add(MapTool{e})
 	a.Tools.Add(SchemaTool{e})
+	a.Tools.Add(UpgradeTool{e})
 	a.Tools.Add(DocsTool{e})
 	a.Tools.Add(RegistryTool{e})
 	a.Tools.Add(InitTool{e})

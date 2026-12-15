@@ -65,6 +65,7 @@ Inside the interface, type `/` for commands. The menu lists the commands that ma
 | `/checks` | Read the failing checks of the branch's pull request, with their logs, and fix them |
 | `/issue` | Work on a GitHub issue and offer a pull request that closes it |
 | `/ci` | Set up GitHub Actions: checks and plans on pull requests, gated applies with OIDC, actions pinned to commit SHAs |
+| `/upgrade` | Upgrade a provider (`/upgrade aws 6`): the report of what breaks, then the constraint, the lock file and the fixes, checked by the gate |
 | `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
 | `/sandbox` | Show, start or stop the local emulator |
 | `/goal` | Keep working until an independent check confirms a goal |
@@ -122,6 +123,18 @@ terrafy drift --issue               # keep a GitHub issue labelled drift up to d
 ```
 
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
+
+## Provider upgrades
+
+`terrafy upgrade <provider> [dir]` shows what moving a module to another provider version breaks, before anything changes. It checks the code against the schema of the version the module uses and of the target version, and lists what only the target reports: resource types and arguments it removed, arguments it now requires or computes itself, and deprecations, with the provider's upgrade guide from the registry. The target version is loaded in a scratch directory; the module and its lock file stay as they are. It exits with 0 when the code needs no change, 2 when it must change, and 1 on an error.
+
+```sh
+terrafy upgrade aws --to 6                 # the newest 6.x
+terrafy upgrade hashicorp/tls modules/pki  # the newest version
+terrafy upgrade google --to 6.2 --json     # the newest 6.2.x, as JSON
+```
+
+`--to` takes `latest` (the default), a major version (`6`), a minor version (`6.2`), an exact version (`6.2.1`) or a constraint (`"~> 6.0"`). Inside the interface, `/upgrade aws 6` has the agent do the whole upgrade with this list; the agent can also call the check as `tf_upgrade`, and so can other agents through `terrafy mcp serve`. A new major version can change behavior that no schema shows, such as defaults, so read the guide and review the plan.
 
 ## Use it without a model
 

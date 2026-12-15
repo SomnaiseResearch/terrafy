@@ -26,6 +26,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/upgrade"
 )
 
 type command struct {
@@ -49,6 +50,7 @@ var commands = []command{
 	{"checks", "", "read the failing checks of this branch's pull request and fix them"},
 	{"issue", "<number>", "work on a GitHub issue"},
 	{"ci", "", "set up CI on GitHub Actions: checks and plans on pull requests, gated applies with OIDC"},
+	{"upgrade", "<provider> [version]", "upgrade a provider: what breaks, then the changes, checked by the gate"},
 	{"context", "[self|auto|off]", "choose who manages the context window"},
 	{"plan", "[dir]", "run terraform plan with blast radius"},
 	{"validate", "[dir]", "run terraform validate"},
@@ -281,6 +283,15 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return busy()
 		}
 		prompt, note := githubPrompt(name, arg)
+		if prompt == "" {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+note)))
+		}
+		return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+note)), m.startRun(prompt))
+	case "upgrade":
+		if m.running {
+			return busy()
+		}
+		prompt, note := upgradePrompt(arg)
 		if prompt == "" {
 			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+note)))
 		}
@@ -552,4 +563,32 @@ func helpText(all []command) string {
 		b.WriteString(row(t.Fg(t.Secondary).Render(k[0]), lipgloss.Width(k[0]), k[1]))
 	}
 	return b.String()
+}
+
+// upgradePrompt turns /upgrade <provider> [version] into the agent's task:
+// the tf_upgrade report first, then the constraint, the lock file, the
+// fixes and the gate.
+func upgradePrompt(arg string) (prompt, note string) {
+	fields := strings.Fields(arg)
+	if len(fields) == 0 || len(fields) > 2 {
+		return "", "Use /upgrade <provider> [version], for example /upgrade aws 6."
+	}
+	provider, to := fields[0], "latest"
+	if len(fields) == 2 {
+		to = fields[1]
+	}
+	if _, err := upgrade.Constraint(to); err != nil {
+		return "", err.Error()
+	}
+	prompt = fmt.Sprintf("Upgrade the %s provider to %s. Work in this order:\n"+
+		"1. Find every module that uses the provider (tf_map) and run tf_upgrade with provider %q and to %q for each: "+
+		"it lists what the target version breaks (removed or newly required arguments, read-only arguments, removed resource types), "+
+		"the deprecations, and the provider's upgrade guide.\n"+
+		"2. Read that guide with tf_docs for changes the schema does not show, such as new defaults.\n"+
+		"3. Raise the version constraint in required_providers of those modules, then run tf_init with upgrade so the lock file moves.\n"+
+		"4. Fix every listed change, preferring the replacement the guide names, and replace deprecated arguments while you are there.\n"+
+		"5. Run tf_check on each changed module and fix what it reports.\n"+
+		"Finish with what changed per module, what the guide says to watch in the plan, and anything left for the user.",
+		provider, to, provider, to)
+	return prompt, fmt.Sprintf("Upgrading %s to %s: first the report of what breaks, then the changes.", provider, to)
 }
