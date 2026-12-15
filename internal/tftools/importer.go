@@ -149,13 +149,15 @@ func (ImportDiscoverTool) Description() string {
 	return "Find existing cloud objects with the cloud's CLI (read-only, the user's credentials) and return import blocks for them, " +
 		"skipping addresses the module already declares. AWS: name the Terraform resource types (supported: " + strings.Join(AWSImportableTypes(), ", ") + "). " +
 		"Azure: name a resource group; its resources are mapped to azurerm types (types narrows them). " +
+		"Google Cloud: name a project; Cloud Asset Inventory results are mapped to google types (supported: " + strings.Join(GCPImportableTypes(), ", ") + "). " +
 		"Next: write the blocks to imports.tf, run tf_plan with generate_config_out=generated.tf, then clean the generated code until the plan shows only imports."
 }
 func (ImportDiscoverTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
-"cloud":{"type":"string","enum":["aws","azure"],"description":"Default aws"},
+"cloud":{"type":"string","enum":["aws","azure","gcp"],"description":"Default aws"},
 "types":{"type":"array","items":{"type":"string"},"description":"Terraform resource types to look for, e.g. [\"aws_s3_bucket\", \"aws_sqs_queue\"]; required for AWS, a filter for Azure"},
 "resource_group":{"type":"string","description":"Azure: the resource group to import (required for Azure)"},
+"project":{"type":"string","description":"Google Cloud: the project id (default: [cloud.gcp] project)"},
 "match":{"type":"string","description":"Regular expression; only objects whose import id matches"},
 "region":{"type":"string","description":"AWS region (default: configured or the CLI's)"},
 "dir":{"type":"string","description":"Module that will hold the imports (to skip declared addresses)"}},
@@ -167,6 +169,7 @@ type importInput struct {
 	Cloud         string   `json:"cloud"`
 	Types         []string `json:"types"`
 	ResourceGroup string   `json:"resource_group"`
+	Project       string   `json:"project"`
 	Match         string   `json:"match"`
 	Region        string   `json:"region"`
 	Dir           string   `json:"dir"`
@@ -183,7 +186,7 @@ func (t ImportDiscoverTool) Describe(env *tools.Env, input json.RawMessage) (too
 	}
 	what := strings.Join(in.Types, ", ")
 	if what == "" {
-		what = "resources of " + in.ResourceGroup
+		what = "resources of " + in.ResourceGroup + in.Project
 	}
 	return tools.Action{Tool: "import_discover", Kind: tools.KindNetwork, Risk: tools.RiskNormal,
 		Summary: "list existing " + what, Target: cloud,
@@ -251,8 +254,34 @@ func (t ImportDiscoverTool) Run(ctx context.Context, env *tools.Env, input json.
 			sort.Strings(parts)
 			skippedNote += "\n\nNot mapped to a Terraform type, import these by hand (tf_docs shows the import id format; virtual machines map to azurerm_linux_virtual_machine or azurerm_windows_virtual_machine): " + strings.Join(parts, ", ") + "."
 		}
+	case "gcp", "google":
+		if !t.E.Cfg.Cloud.GCP.Enabled {
+			return tools.Errorf("cloud access for Google Cloud is disabled in the configuration ([cloud.gcp] enabled = false)")
+		}
+		project := in.Project
+		if project == "" {
+			project = t.E.Cfg.Cloud.GCP.Project
+		}
+		if project == "" {
+			return tools.Errorf("project is required for Google Cloud (or set [cloud.gcp] project)")
+		}
+		found, skipped, err := DiscoverGCP(ctx, cliEnv, project, in.Types, match)
+		if err != nil {
+			return tools.Errorf("%v%s", err, credentialHint(err.Error()))
+		}
+		targets = found
+		skippedNote = "\n\nGoogle Cloud notes: the ids come from Cloud Asset Inventory, which can lag behind changes by a few minutes. " +
+			"Service accounts, IAM bindings and DNS zones are not mapped: add their import blocks by hand (tf_docs shows the id format)."
+		if len(skipped) > 0 {
+			var parts []string
+			for typ, n := range skipped {
+				parts = append(parts, fmt.Sprintf("%s (%d)", typ, n))
+			}
+			sort.Strings(parts)
+			skippedNote += "\n\nNot mapped to a Terraform type: " + strings.Join(parts, ", ") + "."
+		}
 	default:
-		return tools.Errorf("cloud must be aws or azure; for Google Cloud use cloud_context inventory and write the import blocks by hand")
+		return tools.Errorf("cloud must be aws, azure or gcp")
 	}
 	declared := map[string]bool{}
 	if _, m, merr := t.E.ModuleDir(env, in.Dir); merr == nil {
@@ -401,4 +430,128 @@ func DiscoverAzure(ctx context.Context, env []string, subscription, resourceGrou
 		}
 	}
 	return targets, skipped, nil
+}
+
+// gcpTypes maps Cloud Asset Inventory asset types to google resource types.
+// The import id is the asset name without its service prefix, which these
+// resources accept as projects/P/... ids. Types whose asset name is not an
+// accepted import id (service accounts carry a unique id, not the email)
+// are left out on purpose.
+var gcpTypes = map[string]string{
+	"storage.googleapis.com/Bucket":              "google_storage_bucket",
+	"compute.googleapis.com/Network":             "google_compute_network",
+	"compute.googleapis.com/Subnetwork":          "google_compute_subnetwork",
+	"compute.googleapis.com/Firewall":            "google_compute_firewall",
+	"compute.googleapis.com/Instance":            "google_compute_instance",
+	"compute.googleapis.com/Disk":                "google_compute_disk",
+	"compute.googleapis.com/Address":             "google_compute_address",
+	"compute.googleapis.com/GlobalAddress":       "google_compute_global_address",
+	"compute.googleapis.com/Router":              "google_compute_router",
+	"container.googleapis.com/Cluster":           "google_container_cluster",
+	"sqladmin.googleapis.com/Instance":           "google_sql_database_instance",
+	"pubsub.googleapis.com/Topic":                "google_pubsub_topic",
+	"pubsub.googleapis.com/Subscription":         "google_pubsub_subscription",
+	"run.googleapis.com/Service":                 "google_cloud_run_v2_service",
+	"secretmanager.googleapis.com/Secret":        "google_secret_manager_secret",
+	"bigquery.googleapis.com/Dataset":            "google_bigquery_dataset",
+	"cloudkms.googleapis.com/KeyRing":            "google_kms_key_ring",
+	"cloudkms.googleapis.com/CryptoKey":          "google_kms_crypto_key",
+	"artifactregistry.googleapis.com/Repository": "google_artifact_registry_repository",
+	"redis.googleapis.com/Instance":              "google_redis_instance",
+}
+
+var projectNumberPrefix = regexp.MustCompile(`^projects/\d+/`)
+
+// gcpImportID turns a full resource name into an import id.
+func gcpImportID(assetType, name, project string) string {
+	id := name
+	if strings.HasPrefix(id, "//") {
+		if i := strings.Index(id[2:], "/"); i >= 0 {
+			id = id[2+i+1:]
+		}
+	}
+	if project != "" {
+		id = projectNumberPrefix.ReplaceAllString(id, "projects/"+project+"/")
+	}
+	if assetType == "container.googleapis.com/Cluster" {
+		id = strings.Replace(id, "/zones/", "/locations/", 1)
+	}
+	return id
+}
+
+// DiscoverGCP lists the resources of a project with Cloud Asset Inventory
+// (read-only) and maps them to google types; types (optional) keeps only
+// those Terraform types. Objects without a mapping are returned in skipped
+// by asset type.
+func DiscoverGCP(ctx context.Context, env []string, project string, types []string, match *regexp.Regexp) (targets []ImportTarget, skipped map[string]int, err error) {
+	if _, err := exec.LookPath("gcloud"); err != nil {
+		return nil, nil, fmt.Errorf("the gcloud CLI is not installed")
+	}
+	want := map[string]bool{}
+	for _, t := range types {
+		want[t] = true
+	}
+	args := []string{"asset", "search-all-resources", "--scope=projects/" + project, "--format=json"}
+	if len(want) > 0 {
+		var assetTypes []string
+		for at, tf := range gcpTypes {
+			if want[tf] {
+				assetTypes = append(assetTypes, at)
+			}
+		}
+		if len(assetTypes) == 0 {
+			return nil, nil, fmt.Errorf("none of these types is supported for Google Cloud yet (supported: %s)", strings.Join(GCPImportableTypes(), ", "))
+		}
+		sort.Strings(assetTypes)
+		args = append(args, "--asset-types="+strings.Join(assetTypes, ","))
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "gcloud", args...)
+	cmd.Env = env
+	data, err := cmd.Output()
+	if err != nil {
+		msg := err.Error()
+		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+			msg = strings.TrimSpace(string(ee.Stderr))
+		}
+		if strings.Contains(msg, "cloudasset.googleapis.com") {
+			msg += " (enable the API with gcloud services enable cloudasset.googleapis.com)"
+		}
+		return nil, nil, fmt.Errorf("gcloud asset search-all-resources: %s", oneLine(msg, 400))
+	}
+	var res []struct {
+		Name      string `json:"name"`
+		AssetType string `json:"assetType"`
+	}
+	if err := json.Unmarshal(data, &res); err != nil {
+		return nil, nil, fmt.Errorf("gcloud asset search-all-resources: unexpected output")
+	}
+	skipped = map[string]int{}
+	for _, r := range res {
+		tfType := gcpTypes[r.AssetType]
+		if tfType == "" {
+			skipped[r.AssetType]++
+			continue
+		}
+		if len(want) > 0 && !want[tfType] {
+			continue
+		}
+		id := gcpImportID(r.AssetType, r.Name, project)
+		if match != nil && !match.MatchString(id) {
+			continue
+		}
+		targets = append(targets, ImportTarget{Type: tfType, Name: id[strings.LastIndex(id, "/")+1:], ID: id})
+	}
+	return targets, skipped, nil
+}
+
+// GCPImportableTypes lists the google types discovery supports.
+func GCPImportableTypes() []string {
+	var out []string
+	for _, t := range gcpTypes {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
 }

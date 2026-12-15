@@ -158,3 +158,55 @@ func TestDiscoverAzureWithFakeCLI(t *testing.T) {
 		t.Errorf("skipped %v", skipped)
 	}
 }
+
+func TestGCPImportID(t *testing.T) {
+	cases := []struct{ assetType, name, want string }{
+		{"storage.googleapis.com/Bucket", "//storage.googleapis.com/app-logs", "app-logs"},
+		{"compute.googleapis.com/Subnetwork", "//compute.googleapis.com/projects/acme/regions/europe-west3/subnetworks/web", "projects/acme/regions/europe-west3/subnetworks/web"},
+		{"secretmanager.googleapis.com/Secret", "//secretmanager.googleapis.com/projects/123456789/secrets/db", "projects/acme/secrets/db"},
+		{"container.googleapis.com/Cluster", "//container.googleapis.com/projects/acme/zones/europe-west3-a/clusters/gke", "projects/acme/locations/europe-west3-a/clusters/gke"},
+	}
+	for _, c := range cases {
+		if got := gcpImportID(c.assetType, c.name, "acme"); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A fake gcloud prints Cloud Asset Inventory results.
+func TestDiscoverGCPWithFakeCLI(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("shell script fake")
+	}
+	bin := t.TempDir()
+	list := `[
+ {"name": "//storage.googleapis.com/acme-logs", "assetType": "storage.googleapis.com/Bucket"},
+ {"name": "//pubsub.googleapis.com/projects/acme/topics/orders", "assetType": "pubsub.googleapis.com/Topic"},
+ {"name": "//iam.googleapis.com/projects/acme/serviceAccounts/1234", "assetType": "iam.googleapis.com/ServiceAccount"}
+]`
+	if err := os.WriteFile(filepath.Join(bin, "list.json"), []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho \"$@\" > " + filepath.Join(bin, "args") + "\ncat " + filepath.Join(bin, "list.json") + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gcloud"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	targets, skipped, err := DiscoverGCP(context.Background(), os.Environ(), "acme", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 2 || targets[0].ID != "acme-logs" || targets[1].ID != "projects/acme/topics/orders" || targets[1].Name != "orders" {
+		t.Errorf("targets %+v", targets)
+	}
+	if skipped["iam.googleapis.com/ServiceAccount"] != 1 {
+		t.Errorf("skipped %v", skipped)
+	}
+	if _, _, err := DiscoverGCP(context.Background(), os.Environ(), "acme", []string{"google_pubsub_topic"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := os.ReadFile(filepath.Join(bin, "args"))
+	if !strings.Contains(string(args), "--scope=projects/acme") || !strings.Contains(string(args), "--asset-types=pubsub.googleapis.com/Topic") {
+		t.Errorf("args %s", args)
+	}
+}

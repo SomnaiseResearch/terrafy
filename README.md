@@ -66,7 +66,8 @@ Terrafy is built around these findings. It is a complete coding agent with files
 
   Without cloud credentials it plans offline against a local state file.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are Floci (the default), the official AWS Emulator, moto and LocalStack. Real credentials are removed from the environment.
-- **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources. This helps with imports and with references to existing infrastructure.
+- **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources, for references to existing infrastructure.
+- **Imports at scale.** `import_discover` finds existing objects (AWS by resource type, an Azure resource group, a Google Cloud project) and writes import blocks for them; Terraform then generates the configuration, which Terrafy cleans until the plan shows only imports.
 - **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool; whatever it removes is archived and can be recalled by id, and emergency compaction is the fallback.
 - **Goals.** `/goal <what must be true>` or `--goal` keeps Terrafy working across turns until an independent check confirms the goal from evidence in the conversation, within a round budget; `goal_model` lets a second model do that check.
 - **Pull request reviews.** `terrafy review` gates the modules a branch changed, warns about objects the branch would destroy, draws each module as a Mermaid graph, and comments on the pull request (`--post`, one comment that it updates).
@@ -186,7 +187,8 @@ terrafy plan --from plan.json                 # blast radius of an existing plan
 terrafy graph modules/network                 # dependency tree of a module
 terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
 terrafy import discover --types aws_s3_bucket,aws_dynamodb_table --out imports.tf   # import blocks for existing objects
-terrafy import discover --cloud azure --resource-group rg-web --out imports.tf       # the same for an Azure resource group
+terrafy import discover --cloud azure --resource-group rg-web --out imports.tf       # an Azure resource group
+terrafy import discover --cloud gcp --project acme-prod --types google_storage_bucket # a Google Cloud project
 terrafy init                                  # write AGENTS.md for this repository (uses a model)
 terrafy review --base origin/main             # gate the modules this branch changed, Markdown summary
 terrafy schema aws_s3_bucket_lifecycle_configuration

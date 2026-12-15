@@ -8,7 +8,8 @@ description: "Bring existing cloud resources under Terraform management with imp
 1. Discover what exists (read-only) with `import_discover`. It returns import blocks with readable names and skips addresses the module already declares; `match` narrows it by id.
    - AWS: name the resource types (S3 buckets, SQS queues, DynamoDB tables, SNS topics, Lambda functions, IAM roles, ECR repositories, log groups, KMS aliases).
    - Azure: name a resource group; its resources are mapped to azurerm types. Child objects (subnets, security rules, role assignments) are not listed: add them with `az network vnet subnet list` and similar.
-   - Other types and Google Cloud: `aws cloudcontrol list-resources --type-name AWS::S3::Bucket`, `gcloud asset search-all-resources --scope=projects/PROJECT`, and write the blocks by hand.
+   - Google Cloud: name a project; Cloud Asset Inventory results (buckets, networks, subnets, firewalls, instances, disks, addresses, routers, GKE clusters, Cloud SQL, Pub/Sub, Cloud Run, secrets, BigQuery datasets, KMS, Artifact Registry, Redis) are mapped to google types. It needs the Cloud Asset API.
+   - Anything else (service accounts, IAM bindings, DNS zones, other AWS types): `aws cloudcontrol list-resources --type-name AWS::S3::Bucket` or the cloud's CLI, and write the blocks by hand with the id format from `tf_docs`.
 2. Write import blocks (Terraform 1.5+):
    ```hcl
    import {

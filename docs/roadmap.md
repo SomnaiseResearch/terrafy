@@ -25,10 +25,10 @@ The full history is in `evals/results/README.md`. In short:
 
 **Build:** Read the speculative plan of a remote run (HCP API or the HashiCorp Terraform MCP server) into the same plan analysis, and post `terrafy review` next to the runner's plan.
 
-### 3. Import at scale for Google Cloud
-**Bottleneck:** `import_discover` covers common AWS types and whole Azure resource groups; Google Cloud still goes through `gcloud asset` by hand.
+### 3. An import task in the evaluation
+**Bottleneck:** Import discovery is tested end to end, but no evaluation task measures whether the agent then cleans the generated configuration until the plan shows only imports.
 
-**Build:** Map `gcloud asset search-all-resources` results to google resource types with their import ids, and use `terraform query` where a provider supports list resources (Terraform 1.14 and later).
+**Build:** A task whose start state holds objects made outside Terraform in the emulator; it passes when the plan shows only imports and no changes.
 
 ### 4. Releases
 **Bottleneck:** There is no release yet, so the GitHub Action and binary downloads wait.
@@ -44,7 +44,7 @@ The full history is in `evals/results/README.md`. In short:
 - Terragrunt: units are planned and validated with terragrunt (run_cmd and hooks need approval), the gate checks changed terragrunt.hcl files, and the workspace map lists the units. Modules that run in HCP Terraform are marked in the workspace map.
 - Model routing for goals: `goal_model` lets a second model judge goals from a transcript.
 - Drift: rated by what the next apply would undo, checked end to end in the sandbox (a queue changed outside Terraform).
-- Import at scale for AWS and Azure: `import_discover` and `terrafy import discover` list existing objects (AWS by type, Azure by resource group) and write import blocks; checked end to end in the sandbox, where Terraform then generated the configuration.
+- Import at scale for all three clouds: `import_discover` and `terrafy import discover` list existing objects (AWS by type, an Azure resource group, a Google Cloud project through Cloud Asset Inventory) and write import blocks; checked end to end in the sandbox for AWS, where Terraform then generated the configuration.
 
 - Gate: offline plan with mocked providers for every cloud; optional deploy stage in the AWS sandbox with content caching; blocking only on each tool's own rating; structure stage; fast scanners; one suppression covering every scanner; TFLint with the cloud rulesets; configuration errors during init blocking.
 - `terrafy review` for pull requests (the gate on the changed modules, Markdown summary, `--post`, `--ai` reviewer notes) and the `review` input of the GitHub Action.

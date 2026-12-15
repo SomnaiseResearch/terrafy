@@ -608,11 +608,11 @@ func newInitCmd() *cobra.Command {
 func newImportCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "import", Short: "Bring existing cloud objects under Terraform"}
 	var types []string
-	var cloud, resourceGroup, subscription, match, region, out string
+	var cloud, resourceGroup, subscription, project, match, region, out string
 	var inSandbox bool
 	discover := &cobra.Command{
 		Use:   "discover [dir]",
-		Short: "List existing AWS objects of some resource types or the resources of an Azure resource group (read-only) and write import blocks for them",
+		Short: "List existing cloud objects (AWS by type, an Azure resource group, a Google Cloud project; read-only) and write import blocks for them",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
@@ -663,8 +663,20 @@ func newImportCmd() *cobra.Command {
 				for typ, n := range skipped {
 					fmt.Fprintf(os.Stderr, "not mapped, import by hand: %s (%d)\n", typ, n)
 				}
+			case "gcp", "google":
+				if project == "" {
+					return fmt.Errorf("--project is required for Google Cloud")
+				}
+				found, skipped, err := tftools.DiscoverGCP(cmd.Context(), os.Environ(), project, types, re)
+				if err != nil {
+					return err
+				}
+				targets = found
+				for typ, n := range skipped {
+					fmt.Fprintf(os.Stderr, "not mapped, import by hand: %s (%d)\n", typ, n)
+				}
 			default:
-				return fmt.Errorf("--cloud must be aws or azure")
+				return fmt.Errorf("--cloud must be aws, azure or gcp")
 			}
 			declared := map[string]bool{}
 			if m, err := terraform.ScanModule(dir); err == nil {
@@ -693,10 +705,11 @@ func newImportCmd() *cobra.Command {
 			return nil
 		},
 	}
-	discover.Flags().StringVar(&cloud, "cloud", "aws", "aws or azure")
+	discover.Flags().StringVar(&cloud, "cloud", "aws", "aws, azure or gcp")
 	discover.Flags().StringSliceVar(&types, "types", nil, "Terraform resource types, e.g. aws_s3_bucket,aws_dynamodb_table (required for AWS, a filter for Azure)")
 	discover.Flags().StringVar(&resourceGroup, "resource-group", "", "Azure: the resource group to import")
 	discover.Flags().StringVar(&subscription, "subscription", "", "Azure: subscription (default: the CLI's)")
+	discover.Flags().StringVar(&project, "project", "", "Google Cloud: the project id")
 	discover.Flags().StringVar(&match, "match", "", "only objects whose import id matches this regular expression")
 	discover.Flags().StringVar(&region, "region", "", "AWS region (default: the CLI's)")
 	discover.Flags().StringVar(&out, "out", "", "write the blocks to this file in the module instead of printing them")
