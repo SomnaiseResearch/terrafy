@@ -56,8 +56,15 @@ runs:
         gh release download "$tag" --repo SomnaiseResearch/terrafy --pattern "terrafy_${tag#v}_${os}_${arch}.tar.gz" --dir "$RUNNER_TEMP"
         tar -xzf "$RUNNER_TEMP"/terrafy_*.tar.gz -C "$RUNNER_TEMP" terrafy
         echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+    # The commenter's role is checked again here, where GitHub evaluates it
+    # before the checkout: only people with write access get their branch
+    # checked out next to the key.
     - name: Check out the branch
-      if: steps.decide.outputs.run == 'true'
+      if: >-
+        steps.decide.outputs.run == 'true' && (
+        github.event.comment.author_association == 'OWNER' ||
+        github.event.comment.author_association == 'MEMBER' ||
+        github.event.comment.author_association == 'COLLABORATOR')
       id: branch
       shell: bash
       env:
@@ -79,7 +86,7 @@ runs:
     # The comment reaches Terrafy through the environment, never through the
     # shell line, so its text cannot become a command here.
     - name: Run Terrafy
-      if: steps.decide.outputs.run == 'true'
+      if: steps.branch.outcome == 'success'
       id: run
       shell: bash
       env:
@@ -101,7 +108,7 @@ runs:
         terrafy -p "$prompt" -m "$MODEL" --mode auto --target none --output-format json > "$RUNNER_TEMP/terrafy.json"
         echo "exit=$?" >> "$GITHUB_OUTPUT"
     - name: Commit and push
-      if: steps.decide.outputs.run == 'true'
+      if: steps.branch.outcome == 'success'
       id: push
       shell: bash
       env:
@@ -127,7 +134,7 @@ runs:
           echo "pr=$url" >> "$GITHUB_OUTPUT"
         fi
     - name: Reply
-      if: always() && steps.decide.outputs.run == 'true'
+      if: always() && steps.branch.outcome == 'success'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
