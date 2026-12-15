@@ -357,6 +357,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.question = &questionState{q: msg.q, reply: msg.reply}
 		return m, nil
 
+	case tea.PasteMsg:
+		return m.paste(msg.Content)
+
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:
@@ -799,6 +802,43 @@ func (m model) layout(body string) string {
 		vis = append(vis, "")
 	}
 	return strings.Join(vis, "\n") + "\n" + body
+}
+
+// paste puts pasted text where typing would go. A terminal sends a paste
+// as one message, not as key presses, so it has to be routed like keys:
+// text pasted into a dialog went to the chat input behind it.
+func (m model) paste(text string) (tea.Model, tea.Cmd) {
+	switch {
+	case m.approval != nil:
+		// Only the feedback line takes text. The word that confirms a
+		// dangerous action has to be typed.
+		if st := m.approval; st.feedback {
+			st.typed += pastedLine(text)
+		}
+		return m, nil
+	case m.question != nil:
+		if st := m.question; st.custom {
+			st.typed += pastedLine(text)
+		}
+		return m, nil
+	case m.settings != nil:
+		if st := m.settings; st.editing {
+			var cmd tea.Cmd
+			st.input, cmd = st.input.Update(tea.PasteMsg{Content: pastedLine(text)})
+			return m, cmd
+		}
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(tea.PasteMsg{Content: text})
+	return m, cmd
+}
+
+// pastedLine is pasted text for a one-line field: line breaks and tabs
+// become spaces and the ends are trimmed, since a copied key often
+// brings a line break along.
+func pastedLine(s string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(s))
 }
 
 // scrollBy moves the conversation view; positive is up, towards the

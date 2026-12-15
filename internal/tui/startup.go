@@ -55,16 +55,55 @@ func startup(ctx context.Context, opts app.Options) (app.Options, error) {
 			return opts, err
 		}
 	}
-	if opts.Model == "" {
-		if _, err := providers.DefaultModel(loaded.Config); err != nil {
+	model := opts.Model
+	if model == "" {
+		var err error
+		if model, err = providers.DefaultModel(loaded.Config); err != nil {
 			key, err := setupModel(ctx, home, loaded.Config)
 			if err != nil {
 				return opts, err
 			}
 			opts.Model = key
+			return opts, nil
 		}
 	}
-	return opts, nil
+	return opts, askMissingKey(ctx, home, loaded.Config, model)
+}
+
+// askMissingKey asks for the API key when the model's provider has none,
+// for example when the key screen was left during setup; without it the
+// first prompt fails.
+func askMissingKey(ctx context.Context, home string, cfg *config.Config, model string) error {
+	provider, _, ok := strings.Cut(model, "/")
+	if !ok {
+		return nil
+	}
+	if _, err := providers.Build(cfg, provider); !errors.Is(err, llm.ErrNoCredentials) {
+		return nil
+	}
+	key, err := runSecret(ctx, &secretInput{
+		title: "API key for " + provider,
+		url:   keyURLOf(provider),
+		note:  "The model is " + model + ", but no key for " + provider + " is saved.",
+		esc:   "start without a key (/settings takes it later)",
+	})
+	if errors.Is(err, errBack) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return config.SaveAPIKey(home, provider, key)
+}
+
+// keyURLOf is where a provider's API keys are made.
+func keyURLOf(provider string) string {
+	for _, c := range providerChoices {
+		if c.id == provider {
+			return c.keyURL
+		}
+	}
+	return ""
 }
 
 // askTrust is the trust question: may Terrafy read, edit and run files in
@@ -121,14 +160,8 @@ func setupModel(ctx context.Context, home string, cfg *config.Config) (string, e
 		if err != nil {
 			return "", err
 		}
-		var keyURL string
-		for _, c := range providerChoices {
-			if c.id == provider {
-				keyURL = c.keyURL
-			}
-		}
 		if !llm.Presets[provider].Local {
-			key, err := runSecret(ctx, "API key for "+provider, keyURL)
+			key, err := runSecret(ctx, &secretInput{title: "API key for " + provider, url: keyURLOf(provider)})
 			if errors.Is(err, errBack) {
 				continue
 			}
@@ -251,6 +284,11 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
+	case tea.PasteMsg:
+		if p.filterable {
+			p.filter += pastedLine(msg.Content)
+			p.choice = 0
+		}
 	case tea.KeyPressMsg:
 		opts := p.visible()
 		switch msg.String() {
@@ -361,10 +399,12 @@ func runPicker(ctx context.Context, p *picker) (string, error) {
 // secretInput asks for an API key without showing it.
 type secretInput struct {
 	title, url string
-	input      textinput.Model
-	result     string
-	err        error
-	width      int
+	// note explains why the key is asked for; esc says what esc does.
+	note, esc string
+	input     textinput.Model
+	result    string
+	err       error
+	width     int
 }
 
 func (s *secretInput) Init() tea.Cmd { return s.input.Focus() }
@@ -400,24 +440,30 @@ func (s *secretInput) View() tea.View {
 	var b strings.Builder
 	b.WriteString(t.Fg(t.Primary).Render(strings.Repeat("─", w)) + "\n")
 	b.WriteString(t.Fg(t.Primary).Bold(true).Render(s.title) + "\n\n")
+	if s.note != "" {
+		b.WriteString(lipgloss.NewStyle().Width(w).Render(s.note) + "\n\n")
+	}
 	if s.url != "" {
 		b.WriteString("Create a key at " + t.Bold.Render(s.url) + " and paste it here.\n\n")
 	}
 	b.WriteString("It is saved in " + displayRoot(filepath.Join(config.HomeDir(), "credentials.toml")) + ", readable only by you; the agent cannot read it.\n\n")
 	b.WriteString(s.input.View() + "\n\n")
-	b.WriteString(t.Faint.Render("enter to save · esc to go back") + "\n")
+	b.WriteString(t.Faint.Render("enter to save · esc to "+s.esc) + "\n")
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
 }
 
-func runSecret(ctx context.Context, title, url string) (string, error) {
+func runSecret(ctx context.Context, s *secretInput) (string, error) {
 	in := textinput.New()
 	in.Prompt = "❯ "
 	in.EchoMode = textinput.EchoPassword
 	in.EchoCharacter = '•'
 	in.Placeholder = "paste the key"
-	s := &secretInput{title: title, url: url, input: in}
+	s.input = in
+	if s.esc == "" {
+		s.esc = "go back"
+	}
 	final, err := tea.NewProgram(s, tea.WithContext(ctx)).Run()
 	if err != nil {
 		return "", err

@@ -80,7 +80,7 @@ func (m model) settingItems() []setting {
 		id := c.id
 		items = append(items, setting{section: "API keys", label: c.name, secret: true, hint: "paste the key; " + c.keyURL,
 			get: func(m *model) string {
-				if _, ok := m.app.Cfg.StoredKeys[id]; ok {
+				if m.app.Cfg.StoredKeys[id] != "" {
 					return "saved"
 				}
 				return "-"
@@ -310,6 +310,11 @@ func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "enter":
 			st.editing = false
+			if it.secret && strings.TrimSpace(st.input.Value()) == "" {
+				// Enter on an empty field used to delete the saved key.
+				st.message = it.label + ": nothing entered, the key is unchanged"
+				return m, nil
+			}
 			m.applySetting(it, st.input.Value())
 			st.items = m.settingItems()
 			return m, nil
