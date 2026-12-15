@@ -174,12 +174,41 @@ func (t SchemaTool) Describe(env *tools.Env, input json.RawMessage) (tools.Actio
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Action{}, err
 	}
-	// Downloading providers into Terrafy's own cache is safe.
 	what := in.Type
 	if len(in.Types) > 0 {
 		what = strings.Join(in.Types, ", ")
 	}
-	return tools.Action{Tool: "tf_schema", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Schema of " + what, Target: "registry.terraform.io"}, nil
+	a := tools.Action{Tool: "tf_schema", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Schema of " + what, Target: "registry.terraform.io"}
+	// Reading a schema runs the provider's binary. HashiCorp's providers
+	// and those the module declares are what terraform validate runs
+	// anyway; any other provider the model names is a program from the
+	// public registry.
+	if in.Provider != "" && !t.declaredOrOfficial(env, in.Dir, in.Provider) {
+		a.Risk = tools.RiskNormal
+		a.Reasons = append(a.Reasons, "downloads and runs the provider "+in.Provider+", which the module does not declare, to read its schema")
+	}
+	return a, nil
+}
+
+// declaredOrOfficial reports whether a provider is HashiCorp's or one the
+// module in dir requires.
+func (t SchemaTool) declaredOrOfficial(env *tools.Env, dir, provider string) bool {
+	if ns, _ := terraform.SplitSource(provider); ns == "hashicorp" {
+		return true
+	}
+	if dir == "" {
+		dir = "."
+	}
+	_, m, err := t.E.ModuleDir(env, dir)
+	if err != nil {
+		return false
+	}
+	for _, req := range m.RequiredProviders {
+		if terraform.FullAddress(req.Source) == terraform.FullAddress(provider) {
+			return true
+		}
+	}
+	return false
 }
 
 func (t SchemaTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
