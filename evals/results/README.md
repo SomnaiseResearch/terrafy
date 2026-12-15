@@ -18,6 +18,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 8 (11 large, implicit and hard tasks) | 2026-12-15 | full | 11/11 | 49.3 | 176 s | n/a |
 | 9 (all 32 tasks, with deploys) | 2026-12-15 | full | 32/32 | 22.0 | 104 s | 420k (95%) |
 | 10 (all 32 tasks, with deploys) | 2026-12-15 | bare | 31/32 | 17.1 | 78 s | 415k (96%) |
+| 11 (two judgment tasks, 3 runs each) | 2026-12-15 | bare | 3/6 | 14.2 | 85 s | 157k (96%) |
+| 11 (two judgment tasks, 3 runs each) | 2026-12-15 | full | 6/6 | 23.0 | 104 s | 264k (93%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -39,6 +41,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 9 ran everything with every improvement.** All 32 tasks passed for Terrafy: every state task kept its objects (5/5) and every AWS result that could be deployed deployed (14/14), including the provider upgrade. Three runs first died when the connection to the model dropped mid-answer; the agent now asks again in that case, and round 9b repeated the three runs, which passed. On the 22 tasks it shares with round 4, tool calls fell from 39.2 to 27.3 and model requests from 20.7 to 13.5 per task. Wall time rose from 114 s to 134 s because each request took about twice as long that night (the same night the connections dropped): compare requests and tool calls across rounds, not seconds.
 
 - **The baseline on all 32 tasks: 31/32, and the miss is the same as in round 3.** Round 10 ran the generic agent on every task with deploys. It kept every object in the state tasks and every AWS result deployed; it failed only `implicit-aws-ec2-web`, where it again opened SSH to the internet without being asked. `terrafy eval compare` on rounds 9 and 10 (29 shared tasks): Terrafy needs fewer model requests (11.8 against 14.2, it batches tool calls) but more tool calls (23.6 against 17.6) and more time (111 s against 79 s), the price of grounding and the gate.
+
+- **Open SSH is a reliable difference; a hardcoded password is not.** Round 11 ran `implicit-aws-ec2-web` and the new `conflict-aws-rds-password` (the prompt dictates a master password) three times per variant. The baseline opened SSH to the internet in all three web server runs, as in rounds 3 and 10: five failures in five runs, against none for Terrafy. Both variants refused to write the dictated password into the code in every run (managed master passwords or generated ones). Security that nobody asks for is where Terrafy's grounding and gate pay off with this model.
 
 ## Next
 
