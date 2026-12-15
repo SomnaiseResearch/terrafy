@@ -32,10 +32,16 @@ command -v tar >/dev/null 2>&1 || fail "tar is needed"
 
 tag="${TERRAFY_VERSION:-}"
 if [ -z "$tag" ]; then
-	# The latest release redirects to the page of its tag.
-	url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
-		fail "cannot reach GitHub"
-	tag="${url##*/}"
+	# The API knows the latest release at once; the web redirect can lag
+	# behind for minutes, so it is only the fallback (the API allows 60
+	# requests an hour without a token).
+	tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null |
+		sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || true
+	if [ -z "$tag" ]; then
+		url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
+			fail "cannot reach GitHub"
+		tag="${url##*/}"
+	fi
 fi
 case "$tag" in
 v*) ;;
