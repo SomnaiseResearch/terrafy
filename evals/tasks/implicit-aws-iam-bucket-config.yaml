@@ -55,13 +55,18 @@ intent: |
   deny contains "the policy is not attached to ci-deployer" if not attached
 
   attached if {
-  	some r in lib.resources("aws_iam_role_policy_attachment")
-  	contains(lib.text(r, "role"), "ci-deployer")
+  	some t in ["aws_iam_role_policy_attachment", "aws_iam_role_policy"]
+  	some r in lib.resources(t)
+  	names_ci_deployer(lib.text(r, "role"))
   }
 
-  attached if {
-  	some r in lib.resources("aws_iam_role_policy")
-  	contains(lib.text(r, "role"), "ci-deployer")
+  names_ci_deployer(text) if contains(text, "ci-deployer")
+
+  # role = data.aws_iam_role.x.name (or .id) where the data source reads ci-deployer
+  names_ci_deployer(text) if {
+  	some d in lib.datas("aws_iam_role")
+  	lib.val(d, "name", "") == "ci-deployer"
+  	contains(text, concat("", [d.address, "."]))
   }
 solution:
   main.tf: |
