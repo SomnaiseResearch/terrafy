@@ -156,11 +156,13 @@ type Options struct {
 func Select(o Options) (run []Scanner, missing []string) {
 	want := func(s Scanner) bool {
 		name := s.Name()
-		if len(o.Only) > 0 {
-			return contains(o.Only, name)
-		}
+		// [scanners] disabled wins, also over a list of scanners to run
+		// (the gate and the scan tool always pass one).
 		if contains(o.Disabled, name) {
 			return false
+		}
+		if len(o.Only) > 0 {
+			return contains(o.Only, name)
 		}
 		if len(o.Enabled) > 0 {
 			return contains(o.Enabled, name)

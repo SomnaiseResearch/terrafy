@@ -198,7 +198,9 @@ func Start(ctx context.Context, e Engine, progress func(string)) (*Instance, err
 		}
 		args = append(args, e.Image, "-p", fmt.Sprint(e.Port), "--telemetry", "off")
 	case "localstack":
-		args = append(args, "-e", e.TokenEnv+"="+os.Getenv(e.TokenEnv), e.Image)
+		// The name alone: docker takes the value from its environment, so
+		// the token does not show in the process list.
+		args = append(args, "-e", e.TokenEnv, e.Image)
 	default:
 		args = append(args, e.Image)
 	}

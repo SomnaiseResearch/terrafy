@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -13,7 +14,7 @@ import (
 // resources with the same names breaks another session's apply. Callers
 // hold it for a whole sequence (start, apply, destroy, stop), never nested.
 func Exclusive(ctx context.Context, engine string, fn func() error) error {
-	path := filepath.Join(os.TempDir(), "terrafy-sandbox-"+engine+".lock")
+	path := filepath.Join(lockDir(), "terrafy-sandbox-"+engine+".lock")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fn() // no lock file: run unlocked rather than not at all
@@ -35,4 +36,14 @@ func Exclusive(ctx context.Context, engine string, fn func() error) error {
 	}
 	defer unlock(f)
 	return fn()
+}
+
+// lockDir is the same directory for every process on the machine: TMPDIR
+// differs per shell and per run (evaluations set their own), and a lock
+// file in it would lock nothing.
+func lockDir() string {
+	if runtime.GOOS == "windows" {
+		return os.TempDir()
+	}
+	return "/tmp"
 }

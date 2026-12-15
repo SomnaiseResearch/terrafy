@@ -75,3 +75,12 @@ func TestMergeOrderIsFixed(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledWinsOverOnly(t *testing.T) {
+	run, _ := Select(Options{Only: []string{"policy", "trivy"}, Disabled: []string{"trivy"}})
+	for _, s := range run {
+		if s.Name() == "trivy" {
+			t.Fatal("a disabled scanner ran because the gate listed it")
+		}
+	}
+}

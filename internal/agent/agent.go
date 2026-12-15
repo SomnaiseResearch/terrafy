@@ -450,7 +450,7 @@ func (a *Agent) loop(ctx context.Context) error {
 				switch {
 				case len(files) > 0 && a.gateRound < a.opts.GateRounds:
 					a.gateRound++
-					report, pass := gate.Check(ctx, files, a.emit)
+					report, pass := safeCheck(ctx, gate, files, a.emit)
 					if ctx.Err() != nil {
 						a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
 						return nil
@@ -695,7 +695,7 @@ func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.
 		}
 	}
 	env := a.opts.Env.WithCall(call.ToolCallID)
-	action, err := tool.Describe(env, input)
+	action, err := safeDescribe(tool, env, input)
 	if err != nil {
 		msg := err.Error()
 		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Result: &tools.Result{Content: msg, IsError: true, Summary: "invalid input"}})
@@ -762,7 +762,7 @@ func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.
 
 func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, input json.RawMessage) llm.Part {
 	env := a.opts.Env.WithCall(call.ToolCallID)
-	action, _ := tool.Describe(env, input)
+	action, _ := safeDescribe(tool, env, input)
 	a.emit(Event{Kind: EvToolStart, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action})
 	start := time.Now()
 	res := safeRun(ctx, tool, env, input)
@@ -795,6 +795,28 @@ func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, inp
 		content = "(no output)"
 	}
 	return llm.Part{Kind: llm.PartToolResult, ToolCallID: call.ToolCallID, ToolName: call.ToolName, Text: content, IsError: res.IsError}
+}
+
+// safeDescribe turns a panic in a tool's Describe into an error: tools
+// are described in parallel goroutines, where a panic ends the process.
+func safeDescribe(tool tools.Tool, env *tools.Env, input json.RawMessage) (a tools.Action, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("internal error in %s: %v", tool.Name(), r)
+		}
+	}()
+	return tool.Describe(env, input)
+}
+
+// safeCheck turns a panic in the quality gate into a failed check with the
+// reason, instead of ending the session.
+func safeCheck(ctx context.Context, g Gate, files []string, emit func(Event)) (report string, pass bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			report, pass = fmt.Sprintf("The quality gate failed with an internal error (%v); the changes are unchecked. Tell the user.", r), false
+		}
+	}()
+	return g.Check(ctx, files, emit)
 }
 
 // safeRun turns tool panics into error results.

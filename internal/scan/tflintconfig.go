@@ -98,13 +98,26 @@ func managedTFLintConfig(ctx context.Context, bin, dir string, env Env) string {
 	cfgDir := filepath.Join(env.CacheDir, "tflint", hex.EncodeToString(sum[:8]))
 	cfg := filepath.Join(cfgDir, ".tflint.hcl")
 	marker := filepath.Join(cfgDir, "initialized")
+	failed := filepath.Join(cfgDir, "init-failed")
 	if _, err := os.Stat(marker); err == nil {
 		return cfg
+	}
+	// A failed init (offline, rate limited) is not tried again for an
+	// hour: every gate round would wait for it.
+	recentFailure := func() bool {
+		st, err := os.Stat(failed)
+		return err == nil && time.Since(st.ModTime()) < time.Hour
+	}
+	if recentFailure() {
+		return ""
 	}
 	initMu.Lock()
 	defer initMu.Unlock()
 	if _, err := os.Stat(marker); err == nil {
 		return cfg
+	}
+	if recentFailure() {
+		return ""
 	}
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		return ""
@@ -117,8 +130,12 @@ func managedTFLintConfig(ctx context.Context, bin, dir string, env Env) string {
 	defer cancel()
 	_, _, code, err := run(ictx, env, cfgDir, []string{"TMPDIR=/tmp"}, bin, "--init", "--config", cfg)
 	if err != nil || code != 0 {
+		if ctx.Err() == nil {
+			_ = os.WriteFile(failed, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
+		}
 		return ""
 	}
+	_ = os.Remove(failed)
 	_ = os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
 	return cfg
 }
