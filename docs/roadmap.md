@@ -4,17 +4,12 @@ What to build next, ranked by evidence from the evaluation (`evals/results`) and
 
 ## What the evaluation shows so far
 
-| Round | Variant | All checks | Avg tool calls | Avg time |
-|---|---|---|---|---|
-| 3 | Baseline (same model, generic agent) | 24/25 | 12.7 | 61 s |
-| 3 | Terrafy | 25/25 | 39.6 | 334 s |
-| 4 | Terrafy after the performance work | 25/25 | 37.7 | 108 s |
-| 5 | Baseline, repository tasks, 3 runs each | 6/6 | 10.3 | 10 s |
-| 5 | Terrafy, repository tasks, 3 runs each | 6/6 | 9.0 | 16 s |
+The full history is in `evals/results/README.md`. In short:
 
-- A capable model already writes valid, intent-conforming Terraform for common AWS, Azure and Google Cloud tasks. The baseline failed only where security was not spelled out: it opened SSH to the world.
-- Verification overhead made Terrafy slow in round 3 (a hanging KICS, forced plans without credentials, duplicate validate and scan calls, contradicting scanner ratings, schema calls for every type). Round 4 removed it: three times faster at the same pass rate.
-- Single-module tasks and the first repository tasks no longer separate the variants. The evaluation needs checks that see what a reviewer sees: deployments and plans against real state.
+- A capable model already writes valid, intent-conforming Terraform for common AWS, Azure and Google Cloud tasks. The baseline (same model, generic agent) failed where nobody spelled out what a professional does anyway: it opened SSH to the world once, destroyed existing queues once in a refactor, and left an S3 ACL that S3 rejects.
+- Terrafy passed every task except one run with that S3 ACL, which the policy pack now catches. It inspects state before refactors and adds `moved` blocks unprompted.
+- Verification overhead was the cost: three times slower than the baseline in round 3. Rounds 4 and 8 cut it (fast scanners, just-in-time schemas, batched lookups, docs outlines): fewer tool calls and requests, but large tasks still take minutes.
+- Evaluation runs found more bugs in Terrafy than any review: a TUI crash, a provider cache race, false mocked-plan errors, an over-rated scanner rule that bent the design. Keep running them after every change.
 
 ## Next steps, ranked
 
@@ -54,6 +49,10 @@ What to build next, ranked by evidence from the evaluation (`evals/results`) and
 - Measure whether quality holds.
 
 ## Done recently
+
+- Gate: a destroy check against the local state, the last commit or the turn's start, exact with an offline plan when a local state exists, including the moved blocks to add; scanner calibration (open egress is not critical); mocked plans with plausible values for CIDRs, ARNs, policies, zones, keys and network ids.
+- `tf_plan` and `terrafy plan` plan offline against a local state without credentials; plan analysis pairs deletes and creates into exact moved block hints.
+- `tf_schema` looks up several types in one call; `tf_docs` outlines long pages and returns the passages that match.
 
 - Gate: offline plan with mocked providers for every cloud; optional deploy stage in the AWS sandbox with content caching; blocking only on each tool's own rating; structure stage; fast scanners; one suppression covering every scanner; TFLint with the cloud rulesets; configuration errors during init blocking.
 - `terrafy review` for pull requests (the gate on the changed modules, Markdown summary, `--post`, `--ai` reviewer notes) and the `review` input of the GitHub Action.
