@@ -30,6 +30,10 @@ All notable changes to this project are documented here. The format follows
   repository has a DCO file); comments; and resolves action references to commit SHAs for pinned workflows. Pushing,
   pull requests and comments ask in every mode; it never force pushes or pushes to the default branch. New commands:
   `/pr`, `/review`, `/checks`, `/issue` and `/ci`.
+- The agent action (`SomnaiseResearch/terrafy/agent`): a comment with `@terrafy` by someone with write access makes
+  Terrafy work on the pull request or issue in CI, check its changes with the quality gate, push them (on an issue to
+  a new branch with a pull request) and reply. It never runs on pull requests from forks, never commits state, plans or
+  `.terraform`, and never applies. An example workflow is in `docs/examples/terrafy-agent.yml`.
 - `terrafy mcp serve`: Terrafy's checks for Claude Code, Cursor, Codex or any MCP client over standard input and
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`

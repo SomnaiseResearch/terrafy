@@ -95,6 +95,18 @@ The **permission mode** decides how often Terrafy asks:
 | `plan` | Read only: it investigates and proposes, nothing is changed |
 | `auto` | Runs normal actions without asking; dangerous ones still ask |
 
+## Terrafy in pull requests and issues
+
+With the agent action, Terrafy answers a comment on GitHub. Someone with write access writes `@terrafy` and the task, for example `@terrafy fix the failing checks` on a pull request or `@terrafy add a lifecycle rule for the logs bucket` on an issue. Terrafy works on the branch in CI, checks its changes with the quality gate, pushes them to the pull request (on an issue: to a new branch with a pull request that closes it) and replies with what it changed and checked.
+
+Copy [docs/examples/terrafy-agent.yml](examples/terrafy-agent.yml) to `.github/workflows/` and put the model provider's key in a repository secret. The action:
+
+- runs only for comments by the repository's owners, members and collaborators, so nobody else spends the key;
+- never works on a pull request from a fork, whose code would run next to the key, and says so in a comment;
+- passes the comment to Terrafy through the environment, never through a shell line;
+- commits the changes but never state files, plans or `.terraform`, and pushes only to the pull request's branch;
+- runs Terrafy with the `none` target, so nothing is applied anywhere.
+
 ## Use it from another agent
 
 `terrafy mcp serve` runs an MCP server on standard input and output. Another coding agent then gets Terrafy's checks while its own model writes the Terraform: `tf_schema` (the exact schema of the locked provider version), `tf_docs`, `tf_registry`, `tf_map`, `tf_validate`, `tf_check` (the full quality gate), `tf_plan` (a plan with its blast radius, offline against a local state without credentials), `scan` and `aws_iam_actions`.

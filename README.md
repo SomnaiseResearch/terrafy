@@ -35,7 +35,7 @@ General coding agents write Terraform from memory, but provider schemas change w
 - **Plans you can read.** Blast radius, forced replacements, `moved` blocks for renames, drift, and the cost change with Infracost.
 - **Safe by default.** No real `apply` unless you switch to the cloud target and confirm each one by typing. Reaching outside the project always asks, and state files and credentials are protected.
 - **Any model.** Anthropic (Claude Opus 5.5 by default), DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq and xAI, or local models through Ollama, LM Studio or vLLM.
-- **Pull requests and CI.** `/pr` opens a pull request with the blast radius and the gate result, `/checks` fixes failing CI from its logs, `/issue` works on an issue, `/ci` sets up GitHub Actions with OIDC and pinned actions.
+- **Pull requests and CI.** `/pr` opens a pull request with the blast radius and the gate result, `/checks` fixes failing CI from its logs, `/issue` works on an issue, `/ci` sets up GitHub Actions with OIDC and pinned actions, and `@terrafy` in a comment lets Terrafy fix a pull request in CI.
 - **A complete agent.** Files, shell, web search, sub-agents, `/goal`, MCP servers, hooks and 23 Terraform skills.
 
 [All features](docs/features.md)
