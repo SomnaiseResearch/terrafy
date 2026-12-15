@@ -18,6 +18,10 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
+<p align="center">
+  <img alt="A Terrafy session: switching resources from count to for_each with moved blocks, then the quality gate" src="assets/session.png" width="820">
+</p>
+
 ---
 
 ## Why another coding agent
