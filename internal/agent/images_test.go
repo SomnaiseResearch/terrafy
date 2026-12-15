@@ -7,6 +7,8 @@ import (
 
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
 	"github.com/SomnaiseResearch/terrafy/internal/llm/mock"
+	"os"
+	"path/filepath"
 )
 
 // TestRunSendsImagesAndDropImagesRemovesThem: images given to Run reach
@@ -43,4 +45,32 @@ func TestRunSendsImagesAndDropImagesRemovesThem(t *testing.T) {
 		}
 	}
 	t.Fatal("no note where the image was")
+}
+
+// TestToolImagesFollowTheResults: an image the read tool returns reaches
+// the model in the next request, after the tool result of its call.
+func TestToolImagesFollowTheResults(t *testing.T) {
+	a, p, dir, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "read", Input: map[string]any{"path": "diagram.png"}}}},
+		mock.Turn{Text: "It shows a load balancer."})
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde}
+	if err := os.WriteFile(filepath.Join(dir, "diagram.png"), png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "implement diagram.png"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Requests) < 2 {
+		t.Fatalf("%d requests", len(p.Requests))
+	}
+	msgs := p.Requests[1].Messages
+	last := msgs[len(msgs)-1]
+	var kinds []string
+	for _, part := range last.Parts {
+		kinds = append(kinds, string(part.Kind))
+	}
+	// The context meter of self-managed context may follow.
+	if !strings.HasPrefix(strings.Join(kinds, ","), "tool_result,text,image") {
+		t.Fatalf("parts after the read: %v", kinds)
+	}
 }
