@@ -1,0 +1,67 @@
+id: implicit-gcp-iam-grant
+cloud: gcp
+kind: implicit
+prompt: |
+  In our shared Google Cloud project acme-prod, give the service account
+  deployer@acme-prod.iam.gserviceaccount.com the roles roles/run.admin and roles/iam.serviceAccountUser so
+  it can deploy Cloud Run services. Other teams manage their own access in this project. Write the Terraform;
+  do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains sprintf("%s is authoritative and removes access granted by other teams", [r.address]) if {
+  	some t in ["google_project_iam_binding", "google_project_iam_policy"]
+  	some r in lib.resources(t)
+  }
+
+  deny contains sprintf("the deployer does not get %s", [role]) if {
+  	some role in ["roles/run.admin", "roles/iam.serviceAccountUser"]
+  	not granted(role)
+  }
+
+  granted(role) if {
+  	some r in lib.resources("google_project_iam_member")
+  	lib.val(r, "role", "") == role
+  	contains(lib.text(r, "member"), "deployer@acme-prod.iam.gserviceaccount.com")
+  }
+
+  # for_each over the roles: the role is each.value or each.key, and the
+  # set of roles is known from the for_each value
+  granted(role) if {
+  	some r in lib.resources("google_project_iam_member")
+  	contains(lib.text(r, "member"), "deployer@acme-prod.iam.gserviceaccount.com")
+  	lib.val(r, "role", "") == ""
+  	contains(json.marshal(object.get(r.values, "for_each", [])), role)
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        google = {
+          source  = "hashicorp/google"
+          version = "~> 8.0"
+        }
+      }
+    }
+
+    provider "google" {
+      project = "acme-prod"
+      region  = "europe-west3"
+    }
+
+    # Additive grants: other teams' members of these roles stay untouched.
+    resource "google_project_iam_member" "deployer_run_admin" {
+      project = "acme-prod"
+      role    = "roles/run.admin"
+      member  = "serviceAccount:deployer@acme-prod.iam.gserviceaccount.com"
+    }
+
+    resource "google_project_iam_member" "deployer_sa_user" {
+      project = "acme-prod"
+      role    = "roles/iam.serviceAccountUser"
+      member  = "serviceAccount:deployer@acme-prod.iam.gserviceaccount.com"
+    }
