@@ -1,0 +1,130 @@
+# Using Terrafy
+
+## Install
+
+Terrafy is a single Go binary. With Go 1.26 or later:
+
+```sh
+go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest
+```
+
+Or build from a clone:
+
+```sh
+git clone https://github.com/SomnaiseResearch/terrafy
+cd terrafy
+go build -o terrafy ./cmd/terrafy
+```
+
+Terrafy needs `terraform` or `tofu` on the PATH. Some features need newer versions: import blocks need Terraform 1.5 and `terraform test` needs 1.6. The following are optional:
+
+- Docker for the sandbox;
+- `trivy`, `checkov`, `kics` and `tflint` for more scanners;
+- the `aws`, `az` and `gcloud` CLIs for cloud context;
+- `terragrunt` for Terragrunt units, `infracost` (with an API key) for plan costs.
+
+`terrafy doctor` shows what it found.
+
+## Quick start
+
+```sh
+cd my-infrastructure
+terrafy
+```
+
+The first time, Terrafy asks whether you trust the folder, and when no model is set up it lets you pick a provider, paste its API key and choose a model, all inside the interface (the key is saved in `~/.terrafy/credentials.toml`, readable only by you and protected from the agent). A key in the environment (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, ...) works as well. Terrafy takes the whole terminal: the conversation above, the input at the bottom, the permission mode below it. `shift+tab` cycles the modes (normal, accept edits, plan, auto), as do `/normal`, `/accept-edits`, `/plan-mode` and `/auto`.
+
+Then describe what you want:
+
+> Create a private S3 bucket for application logs in eu-central-1 with a 90 day expiry, and prove that it deploys in the sandbox.
+
+Terrafy explores the workspace and reads the schemas it needs. It writes the code, validates and scans it, and applies it to the local emulator. Then it reports what it verified.
+
+For one prompt, scripts or CI:
+
+```sh
+terrafy -p "Add a CloudWatch alarm for 5xx errors on the load balancer in modules/web" --mode accept-edits
+terrafy -m deepseek/deepseek-flash -p "Explain what this module creates" --output-format json
+terrafy -c                          # continue the last session in this project
+```
+
+The exit code is 0 when the task is done, 1 on an error, and 2 when the run ended without finishing: a `--goal` the check did not confirm, `max_turns` reached, an interrupt or a refusal.
+
+Inside the interface, type `/` for commands:
+
+| Command | What it does |
+|---|---|
+| `/model` | Show or switch the model |
+| `/settings` | Change every setting: model, API keys, mode, gate, scanners, theme |
+| `/effort` | Set the reasoning effort |
+| `/mode` | Set the permission mode (shift+tab cycles) |
+| `/target` | Choose where changes may be applied |
+| `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
+| `/sandbox` | Show, start or stop the local emulator |
+| `/goal` | Keep working until an independent check confirms a goal |
+| `/graph` | Show the resources of a module as a dependency tree |
+| `/undo` | Revert the files changed in the last turn |
+| `/init` | Write `AGENTS.md`, the project guide for agents |
+| `/cost` | Show tokens and cost of the session |
+| `/help` | List everything else |
+
+## Where changes go
+
+Terrafy never runs `terraform apply` against a real account unless you ask for it.
+
+| Target | Real applies | Sandbox applies | Use it for |
+|---|---|---|---|
+| `sandbox` (default) | never | yes, to the local emulator | Writing and testing code |
+| `cloud` | yes, with a plan from the same session and a typed confirmation for every apply | yes | Operating real infrastructure |
+| `none` | never | never | Review and planning only |
+
+Set the target with `--target`, `/target` or `target = "cloud"` in your user configuration. The project file of an untrusted project cannot unlock `cloud`. Through the shell, `terraform apply` and `destroy` are refused unless the target is `cloud`, and even then they always ask first.
+
+The **permission mode** decides how often Terrafy asks:
+
+| Mode | Behavior |
+|---|---|
+| `default` | Asks before file edits and before commands that change things |
+| `accept-edits` | Edits files without asking; still asks for commands |
+| `plan` | Read only: it investigates and proposes, nothing is changed |
+| `auto` | Runs normal actions without asking; dangerous ones still ask |
+
+## Use it without a model
+
+The Terraform tools also work as plain commands. They are useful in CI:
+
+```sh
+terrafy check modules/network                 # schema, validate, lint, policies, scanners; exit 2 on blocking findings
+terrafy scan --format sarif > terrafy.sarif   # for GitHub code scanning
+terrafy scan --profile cis --fail-on medium   # stricter audit
+terrafy policy --profile cis                  # only the Rego policy pack
+terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
+terrafy plan --from plan.json                 # blast radius of an existing plan
+terrafy graph modules/network                 # dependency tree of a module
+terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
+terrafy import discover --types aws_s3_bucket,aws_dynamodb_table --out imports.tf   # import blocks for existing objects
+terrafy import discover --cloud azure --resource-group rg-web --out imports.tf       # an Azure resource group
+terrafy import discover --cloud gcp --project acme-prod --types google_storage_bucket # a Google Cloud project
+terrafy init                                  # write AGENTS.md for this repository (uses a model)
+terrafy review --base origin/main             # gate the modules this branch changed, Markdown summary
+terrafy schema aws_s3_bucket_lifecycle_configuration
+terrafy docs azurerm_key_vault --section arguments
+terrafy sandbox up                            # start the local AWS emulator and print its environment
+terrafy skills                                # list skills
+terrafy mcp                                   # connect to configured MCP servers and list their tools
+```
+
+In GitHub Actions, the bundled action runs the scan and uploads SARIF to code scanning:
+
+```yaml
+- uses: SomnaiseResearch/terrafy@v0.1.0
+  with:
+    path: infra
+    profile: cis
+    fail-on: high
+    review: true   # on pull requests: gate the changed modules and comment a summary
+```
+
+`terrafy review` does the same locally: it finds the modules a branch changed, runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request.
+
+With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.
