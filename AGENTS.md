@@ -26,7 +26,7 @@ TERRAFY_EVAL_VALIDATE=1 go test ./internal/eval/ -run TestTaskIntentsHaveTeeth  
 ./terrafy policy --profile cis internal/policy/testdata/insecure
 ```
 
-Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SANDBOX_IT` (AWS emulator in Docker). Model runs: `terrafy eval` (costs money; uses `DEEPSEEK_API_KEY` or another provider key from the environment, never from files).
+Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SANDBOX_IT` (AWS emulator in Docker), `TERRAFY_EVAL_STATE` (state tasks: start states deployed in Floci), `TERRAFY_OFFLINE_PLAN_TEST` (offline plans against a recorded state). Model runs: `terrafy eval` (costs money; uses `DEEPSEEK_API_KEY` or another provider key from the environment, never from files); `eval rescore <dir> [--deploy]` checks saved runs again without model calls.
 
 ## Conventions
 
@@ -51,3 +51,6 @@ Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SA
 - The AWS Emulator cannot create `aws_s3_bucket` with hashicorp/aws 6.23 or later yet (upstream issue 56); moto lacks the S3 Control tag API too, Floci works. `sandbox_apply` with engine auto retries on Floci. S3 Control prefixes the host with the account id, so the sandbox points `AWS_ENDPOINT_URL_S3_CONTROL` at `localhost` (subdomains of localhost resolve to loopback).
 - Scrollback output in the TUI must go through `model.out` so it stays in order; compute commands before `return m, cmd`.
 - Compaction and goal checks reuse the main request's tools, system prompt and effort so they hit the prompt cache.
+- Terraform rewrites a plugin cache entry in place when it initializes a directory without lock file, and parallel inits that use the entry then see a half-written provider. Throwaway directories init with `InitScratch` (`TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE`); `Runner.Init` writes the lock file first when the cache already holds the providers. Never init a user workspace with the scratch setting: its lock file would only hold the local checksum.
+- One emulator container per engine serves every Terrafy process on the machine. Wrap every sequence of start, apply, destroy and stop in `sandbox.Exclusive`, never nested.
+- The Bubble Tea model is copied on every update: buffers and other values that must not be copied (such as `strings.Builder`) are pointers.
