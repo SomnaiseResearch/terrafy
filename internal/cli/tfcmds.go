@@ -284,6 +284,10 @@ func newCheckCmd() *cobra.Command {
 				return err
 			}
 			abs, _ := filepath.Abs(dir)
+			// Nothing to check is not a passed check.
+			if m, err := terraform.ScanModule(abs); err != nil || len(m.Files) == 0 {
+				return fmt.Errorf("no Terraform files in %s", dir)
+			}
 			g := &tftools.Gate{E: e, Env: env}
 			t := ui.Current()
 			text, ok := g.CheckModule(cmd.Context(), abs, nil, func(ev agent.Event) {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,5 +57,20 @@ func TestBadPathsAreNamed(t *testing.T) {
 		if err == nil || err.Error() != c.want {
 			t.Errorf("%s %s: got %v, want %q", cmd.Name(), strings.Join(c.args, " "), err, c.want)
 		}
+	}
+}
+
+// TestCheckNeedsTerraformFiles: a directory without Terraform files has
+// nothing to pass, so check fails with an error (exit 1) instead of
+// reporting a passed quality gate.
+func TestCheckNeedsTerraformFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runCmd(t, newCheckCmd(), dir)
+	var ee exitError
+	if err == nil || errors.As(err, &ee) || err.Error() != "no Terraform files in "+dir {
+		t.Fatalf("check of a directory without Terraform files: got %v", err)
 	}
 }

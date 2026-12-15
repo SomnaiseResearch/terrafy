@@ -74,6 +74,8 @@ All notable changes to this project are documented here. The format follows
   echoes the command twice; long lines in `/settings` end in an ellipsis instead of being cut by the terminal.
 - Commands that take a module directory say `no such directory` or `not a directory` for a bad path, instead of
   terraform failing to start, an empty `map` or an error about a configuration file below a file.
+- `terrafy check` on a directory without Terraform files fails with `no Terraform files in <dir>` instead of reporting
+  a passed quality gate.
 
 ## [0.1.0] - 2026-12-15
 
