@@ -76,14 +76,36 @@ func (s *ShellSandbox) Command(shell, command string) (string, []string) {
 	return s.program, []string{"-p", s.profile, shell, "-c", command}
 }
 
+// needsUnconfined reports whether a command line runs a program that
+// needs state or keys, with nothing else in it that could read files the
+// static check does not see. The other commands must be read-only (or only
+// write: tee, mkdir, touch) with every word fixed before they run. So
+// `git status; python3 -c "..."` stays confined: the script could build a
+// path to the state at run time, and confinement covers the whole line.
 func needsUnconfined(command string) bool {
-	for _, c := range shellsafe.Analyze(command, shellsafe.Options{}).Commands {
-		if len(c.Args) > 0 && unconfined[filepath.Base(c.Args[0])] {
-			return true
+	an := shellsafe.Analyze(command, shellsafe.Options{})
+	if an.Unparsed {
+		return false
+	}
+	need := false
+	for _, c := range an.Commands {
+		if len(c.Args) == 0 {
+			continue
+		}
+		name := filepath.Base(c.Args[0])
+		if unconfined[name] {
+			need = true
+			continue
+		}
+		if !c.AllKnown || (c.Risk != shellsafe.Safe && !writeOnly[name]) {
+			return false
 		}
 	}
-	return false
+	return need
 }
+
+// writeOnly programs create files but read none.
+var writeOnly = map[string]bool{"tee": true, "mkdir": true, "touch": true}
 
 // globToSandboxRegex turns a protected glob (**/*.tfstate) into the
 // regular expression an SBPL rule matches absolute paths with. Letters

@@ -244,6 +244,9 @@ func RunCommand(ctx context.Context, env *Env, command string, timeout time.Dura
 			d.ExitCode = -1
 			d.Output += "\n" + err.Error()
 		}
+		if prog != shell && strings.Contains(d.Output, "Operation not permitted") {
+			d.Output += "\n[The shell sandbox refuses reads of state files and private keys. terraform, git and ssh run outside it when the rest of the line only reads files it names (no scripts or variables); use tf_state to inspect state.]"
+		}
 	}
 	return d
 }

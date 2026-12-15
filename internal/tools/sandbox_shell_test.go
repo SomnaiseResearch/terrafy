@@ -63,3 +63,24 @@ func TestShellSandboxDeniesStateReads(t *testing.T) {
 		t.Error("a terraform command was confined")
 	}
 }
+
+func TestNeedsUnconfined(t *testing.T) {
+	cases := map[string]bool{
+		"terraform plan": true,
+		"cd infra && terraform plan -out=tfplan | tail -20": true,
+		"terraform plan | tee plan.txt":                     true,
+		"git add -A && git commit -m x && git push":         true,
+		"terraform plan -var \"region=$REGION\"":            true,
+		"cat main.tf":                                       false,
+		"git status; python3 -c \"print(1)\"":               false,
+		"git log | cat $F":                                  false,
+		"terraform plan; bash script.sh":                    false,
+		"bash -c 'git push'":                                false,
+		"terraform plan\n\"":                                false,
+	}
+	for line, want := range cases {
+		if got := needsUnconfined(line); got != want {
+			t.Errorf("%q: unconfined = %v, want %v", line, got, want)
+		}
+	}
+}
