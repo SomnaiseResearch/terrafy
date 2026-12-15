@@ -305,7 +305,28 @@ func newPlanCmd() *cobra.Command {
 					return terraform.ErrNotFound
 				}
 				abs, _ := filepath.Abs(dir)
-				res, err := e.Runner.Plan(cmd.Context(), abs, filepath.Join(e.Home, "plans", "cli"), terraform.PlanOptions{OnOutput: func(s string) { fmt.Fprint(os.Stderr, s) }})
+				opts := terraform.PlanOptions{OnOutput: func(s string) { fmt.Fprint(os.Stderr, s) }}
+				if m, merr := terraform.ScanModule(abs); merr == nil && !m.Initialized {
+					if out, ierr := e.Runner.Init(cmd.Context(), abs, true, false, opts.OnOutput); ierr != nil || out.ExitCode != 0 {
+						if ierr == nil {
+							ierr = out.Err()
+						}
+						return fmt.Errorf("init: %w", ierr)
+					}
+				}
+				res, err := e.Runner.Plan(cmd.Context(), abs, filepath.Join(e.Home, "plans", "cli"), opts)
+				if err != nil && tftools.IsCredentialError(err.Error()) {
+					// No credentials: compare with a local state file offline.
+					if _, ok := terraform.LocalState(abs); ok {
+						if m, merr := terraform.ScanModule(abs); merr == nil {
+							off, oerr := e.Runner.OfflineStatePlan(cmd.Context(), e.Root, abs, filepath.Join(e.Home, "plans", "cli-offline"), m, opts)
+							if oerr == nil {
+								fmt.Fprintln(os.Stderr, "No cloud credentials: planned offline against terraform.tfstate without refreshing (changes made outside Terraform are not visible).")
+								res, err = off, nil
+							}
+						}
+					}
+				}
 				if err != nil {
 					return err
 				}

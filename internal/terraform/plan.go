@@ -242,19 +242,7 @@ func Analyze(p *tfjson.Plan) *Analysis {
 			ChangedKeys: changedKeys(rc.Change.Before, rc.Change.After, nil)})
 	}
 	a.Deferred = len(p.DeferredChanges)
-	// A delete and a create of the same type in one plan is often a rename
-	// that should be a moved block.
-	for _, d := range deletes {
-		if d.ActionReason != tfjson.ActionReasonDeleteBecauseNoResourceConfig && d.ActionReason != tfjson.ActionReasonDeleteBecauseNoModule {
-			continue
-		}
-		for _, c := range creates {
-			if c.Type == d.Type {
-				a.MoveHints = append(a.MoveHints, fmt.Sprintf("moved {\n  from = %s\n  to   = %s\n}", d.Address, c.Address))
-				break
-			}
-		}
-	}
+	a.MoveHints = moveHints(deletes, creates)
 	for name, oc := range p.OutputChanges {
 		if oc != nil && actionOf(oc.Actions) != "no-op" {
 			a.OutputChanges = append(a.OutputChanges, name)
@@ -264,6 +252,67 @@ func Analyze(p *tfjson.Plan) *Analysis {
 	rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
 	sort.SliceStable(a.Changes, func(i, j int) bool { return rank[a.Changes[i].Risk] < rank[a.Changes[j].Risk] })
 	return a
+}
+
+// moveHints pairs deletes with creates of the same type: in one plan they
+// are often a rename, a move into a module or a switch between count and
+// for_each that should be moved blocks. Each create is used once, and a
+// delete takes the create whose planned values share the most strings with
+// its old values (a queue's name, a bucket's name, a CIDR block), so
+// worker[0] pairs with worker["ingest"] when its name ends in ingest.
+func moveHints(deletes, creates []*tfjson.ResourceChange) []string {
+	movable := map[tfjson.ActionReason]bool{
+		tfjson.ActionReasonDeleteBecauseNoResourceConfig: true,
+		tfjson.ActionReasonDeleteBecauseNoModule:         true,
+		tfjson.ActionReasonDeleteBecauseWrongRepetition:  true,
+		tfjson.ActionReasonDeleteBecauseCountIndex:       true,
+		tfjson.ActionReasonDeleteBecauseEachKey:          true,
+	}
+	used := map[int]bool{}
+	var hints []string
+	for _, d := range deletes {
+		if !movable[d.ActionReason] {
+			continue
+		}
+		var before map[string]any
+		if d.Change != nil {
+			before, _ = d.Change.Before.(map[string]any)
+		}
+		best, bestScore := -1, -1
+		for i, c := range creates {
+			if used[i] || c.Type != d.Type {
+				continue
+			}
+			var after map[string]any
+			if c.Change != nil {
+				after, _ = c.Change.After.(map[string]any)
+			}
+			if score := sharedStrings(before, after); score > bestScore {
+				best, bestScore = i, score
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		used[best] = true
+		hints = append(hints, fmt.Sprintf("moved {\n  from = %s\n  to   = %s\n}", d.Address, creates[best].Address))
+	}
+	return hints
+}
+
+// sharedStrings counts the top-level string values two objects share.
+func sharedStrings(a, b map[string]any) int {
+	n := 0
+	for k, v := range a {
+		s, ok := v.(string)
+		if !ok || s == "" {
+			continue
+		}
+		if w, ok := b[k].(string); ok && w == s {
+			n++
+		}
+	}
+	return n
 }
 
 func pathString(p any) string {

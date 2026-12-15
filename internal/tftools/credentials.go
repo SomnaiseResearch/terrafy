@@ -76,3 +76,7 @@ func credentialHint(output string) string {
 		"Report that the plan could not run here, keep what validate and the quality gate verified, and continue. " +
 		strings.TrimSpace("When the deployment target is sandbox, sandbox_apply can prove that AWS code deploys.")
 }
+
+// IsCredentialError reports whether Terraform output says that cloud
+// credentials are missing or invalid.
+func IsCredentialError(output string) bool { return credentialErrRE.MatchString(output) }
