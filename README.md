@@ -315,7 +315,7 @@ Latest results with DeepSeek Flash (details in [evals/results](evals/results/REA
 
 A strong model already writes valid Terraform; the difference is what nobody spells out: SSH that should not be open, objects a refactor must not destroy, secrets that must not be in code.
 
-Two checks use the local sandbox. `--deploy` applies every AWS result and destroys it again. State tasks start from real state: the harness deploys their start files once, gives every run the resulting `terraform.tfstate`, and then plans each result against it, so every object a refactor would destroy, replace or drop from the state fails the run. See `evals/tasks`, `internal/eval` and the results in `evals/results`.
+Three checks use the local sandbox. `--deploy` applies every AWS result and destroys it again. State tasks start from real state: the harness deploys their start files once, gives every run the resulting `terraform.tfstate`, and then plans each result against it, so every object a refactor would destroy, replace or drop from the state fails the run. Emulator tasks start from objects that exist but are not managed by Terraform, and plan each result against them: an import must adopt them without changes. Every report also lists the failed tool calls of each variant. See `evals/tasks`, `internal/eval` and the results in `evals/results`.
 
 ## Status
 
