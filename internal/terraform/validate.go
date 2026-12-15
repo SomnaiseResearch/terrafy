@@ -37,6 +37,18 @@ func (r *Runner) Validate(ctx context.Context, dir string, allowInit bool, onOut
 			return res, fmt.Errorf("init failed:\n%s", tail(out.Combined(), 4000))
 		}
 	}
+	v, err := r.validateOnly(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	v.InitOutput = res.InitOutput
+	return v, nil
+}
+
+// validateOnly runs terraform validate in an initialized directory. A
+// module without providers and modules has no .terraform directory even
+// after init, so this does not look for one.
+func (r *Runner) validateOnly(ctx context.Context, dir string) (*ValidateResult, error) {
 	out, err := r.Run(ctx, dir, []string{"validate", "-json", "-no-color"}, RunOptions{})
 	if err != nil {
 		return nil, err
@@ -45,8 +57,7 @@ func (r *Runner) Validate(ctx context.Context, dir string, allowInit bool, onOut
 	if err := json.Unmarshal([]byte(out.Stdout), &v); err != nil {
 		return nil, fmt.Errorf("validate produced no JSON: %s", tail(out.Combined(), 2000))
 	}
-	res.Valid, res.Errors, res.Warnings, res.Diagnostics = v.Valid, v.ErrorCount, v.WarningCount, v.Diagnostics
-	return res, nil
+	return &ValidateResult{Valid: v.Valid, Errors: v.ErrorCount, Warnings: v.WarningCount, Diagnostics: v.Diagnostics}, nil
 }
 
 // ValidateCopy validates a module without touching it. An initialized
@@ -84,7 +95,7 @@ func (r *Runner) ValidateCopy(ctx context.Context, projectRoot, moduleDir string
 	if out.ExitCode != 0 {
 		return res, fmt.Errorf("init failed:\n%s", tail(out.Combined(), 4000))
 	}
-	v, err := r.Validate(ctx, dir, false, nil)
+	v, err := r.validateOnly(ctx, dir)
 	if err != nil {
 		return res, err
 	}

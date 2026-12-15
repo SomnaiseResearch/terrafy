@@ -54,3 +54,21 @@ resource "aws_lambda_function" "f" {
 		t.Errorf("a plain name got a default:\n%s", test)
 	}
 }
+
+func TestMockFormatValues(t *testing.T) {
+	for _, c := range []struct{ typ, attr, want string }{
+		{"aws_iam_policy_document", "json", `"{\"Version\":\"2012-10-17\",\"Statement\":[]}"`},
+		{"aws_availability_zones", "names", `["us-east-1a", "us-east-1b", "us-east-1c"]`},
+		{"aws_subnets", "ids", `["mock-0123456789abcdef0", "mock-0123456789abcdef1"]`},
+		{"aws_partition", "partition", `"aws"`},
+		{"aws_region", "name", `"us-east-1"`},
+		{"azurerm_client_config", "tenant_id", `"00000000-0000-0000-0000-000000000000"`},
+		{"tls_private_key", "public_key_openssh", `"` + mockSSHKey + `"`},
+		{"google_compute_network", "id", `"projects/mock-project-123456/global/networks/mock"`},
+		{"aws_s3_bucket", "bucket", ""},
+	} {
+		if got := mockFormatValue(c.typ, c.attr); got != c.want {
+			t.Errorf("%s.%s = %s, want %s", c.typ, c.attr, got, c.want)
+		}
+	}
+}

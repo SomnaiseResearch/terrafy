@@ -35,6 +35,10 @@ const mockTestFile = "zz_terrafy_mock_plan.tftest.hcl"
 // cloud are needed. It runs on a copy of the project; required variables
 // get placeholder values that fit their type and name.
 func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *Module) MockPlanResult {
+	if m.Imports > 0 {
+		// Terraform cannot import from a mock provider.
+		return MockPlanResult{Skipped: "import blocks need the real provider"}
+	}
 	work, err := os.MkdirTemp("", "terrafy-mockplan-")
 	if err != nil {
 		return MockPlanResult{Skipped: err.Error()}
@@ -200,12 +204,16 @@ func valueFor(name string, t cty.Type) string {
 	return fmt.Sprintf("%q", stringFor(name))
 }
 
+// mockSSHKey is a real ed25519 public key (its private half was thrown
+// away): providers decode keys during plan, so a fake one fails.
+const mockSSHKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG7F7Y6tTKqmLfPyu0LlQyBiM8paBbo+KODYPt8CxOgN terrafy-mock"
+
 var nameHints = []struct {
 	re    *regexp.Regexp
 	value string
 }{
 	{regexp.MustCompile(`cidr`), "10.0.0.0/16"},
-	{regexp.MustCompile(`ssh.*key|public_key`), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMockMockMockMockMockMockMockMock terrafy"},
+	{regexp.MustCompile(`ssh.*key|public_key`), mockSSHKey},
 	{regexp.MustCompile(`email`), "mock@example.com"},
 	{regexp.MustCompile(`arn`), "arn:aws:iam::123456789012:role/mock"},
 	{regexp.MustCompile(`vpc_id`), "vpc-0123456789abcdef0"},
@@ -213,9 +221,13 @@ var nameHints = []struct {
 	{regexp.MustCompile(`security_group|sg_id`), "sg-0123456789abcdef0"},
 	{regexp.MustCompile(`ami`), "ami-0123456789abcdef0"},
 	{regexp.MustCompile(`account_id`), "123456789012"},
+	{regexp.MustCompile(`(^|_)(vpc_)?network(_id|_self_link|_name)?$`), "projects/mock-project-123456/global/networks/mock"},
 	{regexp.MustCompile(`project`), "mock-project-123456"},
 	{regexp.MustCompile(`subscription`), "00000000-0000-0000-0000-000000000000"},
 	{regexp.MustCompile(`tenant`), "00000000-0000-0000-0000-000000000000"},
+	// Azure and Entra IDs are UUIDs, and variables often validate that.
+	{regexp.MustCompile(`object_id|principal_id|client_id|app_id|application_id|guid|uuid`), "00000000-0000-0000-0000-000000000000"},
+	{regexp.MustCompile(`(^|_)ip(_address)?$|ip_address`), "10.0.0.10"},
 	{regexp.MustCompile(`location`), "westeurope"},
 	{regexp.MustCompile(`zone`), "europe-west3-a"},
 	{regexp.MustCompile(`region`), "eu-central-1"},
@@ -409,6 +421,29 @@ func mockFormatValue(typ, attr string) string {
 		return `"10.0.0.10"`
 	case aws && a == "account_id":
 		return `"123456789012"`
+	case aws && a == "partition":
+		return `"aws"`
+	case aws && a == "dns_suffix":
+		return `"amazonaws.com"`
+	case typ == "aws_region" && (a == "name" || a == "region" || a == "id"):
+		return `"us-east-1"`
+	case a == "json" || a == "minified_json" || (strings.HasSuffix(typ, "_policy_document") && strings.Contains(a, "policy")):
+		return `"{\"Version\":\"2012-10-17\",\"Statement\":[]}"`
+	case typ == "aws_availability_zones" && a == "names":
+		return `["us-east-1a", "us-east-1b", "us-east-1c"]`
+	case typ == "aws_availability_zones" && a == "zone_ids":
+		return `["use1-az1", "use1-az2", "use1-az3"]`
+	case aws && a == "ids":
+		return `["mock-0123456789abcdef0", "mock-0123456789abcdef1"]`
+	case a == "public_key_openssh" || a == "public_key":
+		return "\"" + mockSSHKey + "\""
+	case typ == "google_compute_network" && (a == "id" || a == "self_link"):
+		return `"projects/mock-project-123456/global/networks/mock"`
+	case typ == "google_compute_subnetwork" && (a == "id" || a == "self_link"):
+		return `"projects/mock-project-123456/regions/us-central1/subnetworks/mock"`
+	case a == "tenant_id" || a == "object_id" || a == "client_id" || a == "subscription_id" || a == "principal_id" ||
+		strings.HasSuffix(a, "_guid") || strings.HasSuffix(a, "_uuid"):
+		return `"00000000-0000-0000-0000-000000000000"`
 	}
 	return ""
 }
