@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img alt="A Terrafy session: switching resources from count to for_each with moved blocks, then the quality gate" src="assets/session.png" width="820">
+  <img alt="A Terrafy session with a goal: count switched to for_each with moved blocks, an offline plan against the state shows three moves and no destroys, the quality gate passes and the goal check confirms it" src="assets/session.png" width="820">
 </p>
 
 ---
