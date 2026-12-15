@@ -401,3 +401,36 @@ findings contains f if {
 	mutable_image(object.get(r.values, "image_uri", ""))
 	f := lib.finding("TFY-AWS-026", r, "medium", "baseline", title_mutable_image, fix_mutable_image)
 }
+
+# Stateful data stores without deletion protection: one destroy, a wrong
+# state file or a renamed resource deletes the data. The providers default
+# to no protection.
+deletion_protection_attr := {
+	"aws_db_instance": "deletion_protection",
+	"aws_rds_cluster": "deletion_protection",
+	"aws_docdb_cluster": "deletion_protection",
+	"aws_dynamodb_table": "deletion_protection_enabled",
+}
+
+findings contains f if {
+	some t, attr in deletion_protection_attr
+	some r in lib.resources(t)
+	not lib.unknown(r, attr)
+	lib.val(r, attr, false) != true
+	f := lib.finding("TFY-AWS-027", r, "medium", "baseline", "Database or table has no deletion protection", sprintf("Set %s = true for data that must survive a mistaken destroy (a variable that is true in production keeps test stacks easy to remove).", [attr]))
+}
+
+# An RDS database nothing protects: no deletion protection and no final
+# snapshot. Its automated backups go with it as well, since
+# delete_automated_backups defaults to true. Medium, not high: throwaway
+# stacks (sandbox runs, tests) skip the snapshot on purpose, and a static
+# rule cannot tell them from production.
+findings contains f if {
+	some t in {"aws_db_instance", "aws_rds_cluster"}
+	some r in lib.resources(t)
+	not lib.unknown(r, "deletion_protection")
+	lib.val(r, "deletion_protection", false) != true
+	not lib.unknown(r, "skip_final_snapshot")
+	lib.val(r, "skip_final_snapshot", false) == true
+	f := lib.finding("TFY-AWS-028", r, "medium", "baseline", "Destroying the database leaves nothing to restore from", "Keep a final snapshot (skip_final_snapshot = false with final_snapshot_identifier), turn on deletion_protection, and set delete_automated_backups = false so the automated backups outlive the instance.")
+}

@@ -817,3 +817,91 @@ resource "aws_lambda_function" "pinned" {
 		}
 	}
 }
+
+// TestDataLossRules: data stores without deletion protection are noted,
+// and so is an RDS database without deletion protection and without a
+// final snapshot; a variable without a default is not judged.
+func TestDataLossRules(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+variable "protect" {
+  type = bool
+}
+
+resource "aws_db_instance" "bare" {
+  engine              = "postgres"
+  skip_final_snapshot = true
+}
+
+resource "aws_db_instance" "snapshot" {
+  engine                    = "postgres"
+  final_snapshot_identifier = "last"
+}
+
+resource "aws_db_instance" "safe" {
+  engine              = "postgres"
+  deletion_protection = true
+  skip_final_snapshot = true
+}
+
+resource "aws_db_instance" "by_var" {
+  engine              = "postgres"
+  deletion_protection = var.protect
+  skip_final_snapshot = true
+}
+
+resource "aws_rds_cluster" "bare" {
+  engine              = "aurora-postgresql"
+  skip_final_snapshot = true
+}
+
+resource "aws_dynamodb_table" "open" {
+  name     = "open"
+  hash_key = "id"
+}
+
+resource "aws_dynamodb_table" "safe" {
+  name                        = "safe"
+  hash_key                    = "id"
+  deletion_protection_enabled = true
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		if f.ID == "TFY-AWS-027" || f.ID == "TFY-AWS-028" {
+			got[f.ID+" "+f.Address] = true
+		}
+	}
+	for key, want := range map[string]bool{
+		"TFY-AWS-027 aws_db_instance.bare":     true,
+		"TFY-AWS-028 aws_db_instance.bare":     true,
+		"TFY-AWS-027 aws_db_instance.snapshot": true,
+		"TFY-AWS-028 aws_db_instance.snapshot": false,
+		"TFY-AWS-027 aws_db_instance.safe":     false,
+		"TFY-AWS-028 aws_db_instance.safe":     false,
+		"TFY-AWS-027 aws_db_instance.by_var":   false,
+		"TFY-AWS-028 aws_db_instance.by_var":   false,
+		"TFY-AWS-028 aws_rds_cluster.bare":     true,
+		"TFY-AWS-027 aws_dynamodb_table.open":  true,
+		"TFY-AWS-027 aws_dynamodb_table.safe":  false,
+	} {
+		if got[key] != want {
+			t.Errorf("%s: flagged %v, want %v", key, got[key], want)
+		}
+	}
+}
