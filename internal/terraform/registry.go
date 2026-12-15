@@ -42,34 +42,57 @@ func (r *Registry) get(ctx context.Context, path string, ttl time.Duration, out 
 			return nil
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.BaseURL+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", r.UserAgent)
-	req.Header.Set("Accept", "application/json")
-	res, err := r.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("not found in the registry: %s", path)
-	}
-	if res.StatusCode >= 300 {
-		return fmt.Errorf("registry HTTP %d for %s", res.StatusCode, path)
+	var data []byte
+	for attempt := 0; ; attempt++ {
+		d, status, err := r.fetch(ctx, path)
+		// Transient failures (network, 5xx, 429, an empty or cut body) are
+		// retried once after a short pause.
+		transient := err != nil || status >= 500 || status == http.StatusTooManyRequests || (status == http.StatusOK && !json.Valid(d))
+		if transient && attempt == 0 && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(1500 * time.Millisecond):
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if status == http.StatusNotFound {
+			return fmt.Errorf("not found in the registry: %s", path)
+		}
+		if status >= 300 {
+			return fmt.Errorf("registry HTTP %d for %s", status, path)
+		}
+		data = d
+		break
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return err
+		return fmt.Errorf("registry answer for %s: %w", path, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err == nil {
 		_ = os.WriteFile(cache, data, 0o644)
 	}
 	return nil
+}
+
+func (r *Registry) fetch(ctx context.Context, path string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.BaseURL+path, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("User-Agent", r.UserAgent)
+	req.Header.Set("Accept", "application/json")
+	res, err := r.HTTP.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	if err != nil {
+		return nil, res.StatusCode, err
+	}
+	return data, res.StatusCode, nil
 }
 
 // ProviderVersion identifies a published provider version.
@@ -128,35 +151,82 @@ func SplitSource(source string) (string, string) {
 
 // Doc fetches the documentation page of a resource, data source, function
 // or guide for an exact provider version (latest when version is empty).
-func (r *Registry) Doc(ctx context.Context, source, version, category, slug string) (*Doc, error) {
-	ns, name := SplitSource(source)
+// DocNotFoundError says that a provider version has no page for a slug.
+type DocNotFoundError struct {
+	Category, Slug, Provider, Version string
+}
+
+func (e *DocNotFoundError) Error() string {
+	return fmt.Sprintf("no %s documentation for %q in %s %s", e.Category, e.Slug, e.Provider, e.Version)
+}
+
+// resolveVersion picks a published version: the newest, an exact one, or
+// the newest that matches a constraint such as "~> 6.0".
+func (r *Registry) resolveVersion(ctx context.Context, ns, name, version string) (ProviderVersion, error) {
 	versions, err := r.ProviderVersions(ctx, ns, name)
+	if err != nil {
+		return ProviderVersion{}, err
+	}
+	pv := versions[0]
+	if version == "" {
+		return pv, nil
+	}
+	for _, v := range versions {
+		if v.Version == version {
+			return v, nil
+		}
+	}
+	if c, err := goversion.NewConstraint(version); err == nil {
+		var best *goversion.Version
+		found := false
+		for _, v := range versions {
+			if sv, err := goversion.NewVersion(v.Version); err == nil && sv.Prerelease() == "" && c.Check(sv) && (best == nil || sv.GreaterThan(best)) {
+				best, pv, found = sv, v, true
+			}
+		}
+		if found {
+			return pv, nil
+		}
+	}
+	return ProviderVersion{}, fmt.Errorf("version %s of %s/%s is not in the registry", version, ns, name)
+}
+
+// DocSlugs lists the page slugs of one category (for example guides) of a
+// provider version.
+func (r *Registry) DocSlugs(ctx context.Context, source, version, category string) ([]string, error) {
+	ns, name := SplitSource(source)
+	pv, err := r.resolveVersion(ctx, ns, name, version)
 	if err != nil {
 		return nil, err
 	}
-	pv := versions[0]
-	if version != "" {
-		found := false
-		for _, v := range versions {
-			if v.Version == version {
-				pv, found = v, true
-				break
-			}
-		}
-		// A constraint such as "~> 6.0" picks the newest matching version.
-		if !found {
-			if c, err := goversion.NewConstraint(version); err == nil {
-				var best *goversion.Version
-				for _, v := range versions {
-					if sv, err := goversion.NewVersion(v.Version); err == nil && sv.Prerelease() == "" && c.Check(sv) && (best == nil || sv.GreaterThan(best)) {
-						best, pv, found = sv, v, true
-					}
-				}
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("version %s of %s/%s is not in the registry", version, ns, name)
-		}
+	var list struct {
+		Data []struct {
+			Attributes struct {
+				Slug string `json:"slug"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	q := url.Values{}
+	q.Set("filter[provider-version]", pv.ID)
+	q.Set("filter[category]", category)
+	q.Set("filter[language]", "hcl")
+	q.Set("page[size]", "100")
+	if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 24*time.Hour, &list); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, d := range list.Data {
+		out = append(out, d.Attributes.Slug)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (r *Registry) Doc(ctx context.Context, source, version, category, slug string) (*Doc, error) {
+	ns, name := SplitSource(source)
+	pv, err := r.resolveVersion(ctx, ns, name, version)
+	if err != nil {
+		return nil, err
 	}
 	var list struct {
 		Data []struct {
@@ -189,8 +259,16 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 			}
 		}
 	}
+	// Some pages keep the provider prefix in their slug
+	// (google_project_service next to storage_bucket).
+	if len(list.Data) == 0 && (category == "resources" || category == "data-sources" || category == "ephemeral-resources") && !strings.HasPrefix(slug, name+"_") {
+		q.Set("filter[slug]", name+"_"+slug)
+		if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 0, &list); err != nil {
+			return nil, err
+		}
+	}
 	if len(list.Data) == 0 {
-		return nil, fmt.Errorf("no %s documentation for %q in %s/%s %s", category, slug, ns, name, pv.Version)
+		return nil, &DocNotFoundError{Category: category, Slug: slug, Provider: ns + "/" + name, Version: pv.Version}
 	}
 	var page struct {
 		Data struct {
@@ -202,6 +280,9 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 	}
 	if err := r.get(ctx, "/v2/provider-docs/"+url.PathEscape(list.Data[0].ID), 0, &page); err != nil {
 		return nil, err
+	}
+	if found := list.Data[0].Attributes.Slug; found != "" {
+		slug = found // the page's own slug, which may carry the provider prefix
 	}
 	return &Doc{
 		Provider: ns + "/" + name,

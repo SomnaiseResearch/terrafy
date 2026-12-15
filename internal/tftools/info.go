@@ -3,6 +3,7 @@ package tftools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -190,6 +191,16 @@ func (t SchemaTool) Run(ctx context.Context, env *tools.Env, input json.RawMessa
 		return tools.Errorf("%v", ErrNoTerraform)
 	}
 	if len(in.Types) == 0 {
+		if in.Type == "" && in.Kind == "provider" {
+			// The provider's own configuration: name it after the provider.
+			if in.Provider != "" {
+				_, in.Type = terraform.SplitSource(in.Provider)
+			} else if _, m, err := t.E.ModuleDir(env, in.Dir); err == nil {
+				if src := mainProvider(m); src != "" {
+					_, in.Type = terraform.SplitSource(src)
+				}
+			}
+		}
 		if in.Type == "" {
 			return tools.Errorf("give type or types")
 		}
@@ -281,14 +292,15 @@ type DocsTool struct{ E *Engine }
 
 func (DocsTool) Name() string { return "tf_docs" }
 func (DocsTool) Description() string {
-	return "Read the registry documentation of a resource, data source, ephemeral resource, function or guide for the provider version " +
-		"the module uses: example usage, argument reference, attribute reference and import syntax. Use it for semantics, " +
-		"constraints between arguments and examples; use tf_schema for the exact argument list."
+	return "Read the registry documentation of a resource, data source, ephemeral resource, function, guide or the provider's own " +
+		"configuration (kind provider) for the provider version the module uses: example usage, argument reference, attribute " +
+		"reference and import syntax. An unknown guide returns the list of guides. Use it for semantics, constraints between " +
+		"arguments and examples; use tf_schema for the exact argument list."
 }
 func (DocsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
-"type":{"type":"string","description":"e.g. aws_s3_bucket_versioning; for guides the guide slug"},
-"kind":{"type":"string","enum":["resource","data","ephemeral","function","guide"],"description":"default resource"},
+"type":{"type":"string","description":"e.g. aws_s3_bucket_versioning; for guides the guide slug; for kind provider the provider name (aws)"},
+"kind":{"type":"string","enum":["resource","data","ephemeral","function","guide","provider"],"description":"default resource"},
 "provider":{"type":"string","description":"Provider source, e.g. hashicorp/aws (derived from the type when omitted)"},
 "version":{"type":"string","description":"Exact provider version (default: locked version of the module, else latest)"},
 "dir":{"type":"string","description":"Module directory whose locked version to use"},
@@ -319,7 +331,8 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
 	}
-	category := map[string]string{"": "resources", "resource": "resources", "data": "data-sources", "ephemeral": "ephemeral-resources", "function": "functions", "guide": "guides"}[in.Kind]
+	category := map[string]string{"": "resources", "resource": "resources", "data": "data-sources", "ephemeral": "ephemeral-resources",
+		"function": "functions", "guide": "guides", "provider": "overview"}[in.Kind]
 	if category == "" {
 		category = "resources"
 	}
@@ -329,28 +342,58 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if dir == "" {
 		dir = "."
 	}
-	if _, m, err := t.E.ModuleDir(env, dir); err == nil {
-		if source == "" {
+	_, m, merr := t.E.ModuleDir(env, dir)
+	if merr != nil {
+		m = &terraform.Module{}
+	}
+	if source == "" {
+		switch category {
+		case "guides":
+			// A guide slug says nothing about its provider: use the
+			// module's cloud provider.
+			source = mainProvider(m)
+			if source == "" {
+				return tools.Errorf("give provider for a guide, for example hashicorp/azurerm")
+			}
+		case "overview":
+			_, source = m.ProviderFor(in.Type+"_x", "")
+		default:
 			_, source = m.ProviderFor(in.Type, "")
 		}
-		if version == "" {
-			for addr, v := range m.Locked {
-				if strings.EqualFold(addr, terraform.FullAddress(source)) {
-					version = v
-				}
+	}
+	if version == "" {
+		for addr, v := range m.Locked {
+			if strings.EqualFold(addr, terraform.FullAddress(source)) {
+				version = v
 			}
 		}
 	}
-	if source == "" {
-		_, source = (&terraform.Module{}).ProviderFor(in.Type, "")
-	}
 	slug := in.Type
-	if category != "guides" && category != "functions" {
+	switch category {
+	case "overview":
+		slug = "index"
+	case "guides", "functions":
+	default:
 		if i := strings.Index(slug, "_"); i > 0 {
 			slug = slug[i+1:]
 		}
 	}
 	doc, err := t.E.Registry.Doc(ctx, source, version, category, slug)
+	var notFound *terraform.DocNotFoundError
+	if errors.As(err, &notFound) {
+		switch category {
+		case "resources", "data-sources":
+			// A data source asked for as a resource, or the other way round.
+			other := map[string]string{"resources": "data-sources", "data-sources": "resources"}[category]
+			if d, oerr := t.E.Registry.Doc(ctx, source, version, other, slug); oerr == nil {
+				doc, err, category = d, nil, other
+			}
+		case "guides":
+			if slugs, lerr := t.E.Registry.DocSlugs(ctx, source, version, "guides"); lerr == nil && len(slugs) > 0 {
+				return tools.Errorf("%v. Guides of %s: %s", err, notFound.Provider, strings.Join(slugs, ", "))
+			}
+		}
+	}
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
@@ -531,4 +574,23 @@ func firstLineOf(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// mainProvider returns the module's cloud provider source (aws, azurerm,
+// google first), for documentation lookups that do not name one.
+func mainProvider(m *terraform.Module) string {
+	for _, name := range []string{"aws", "azurerm", "google", "google-beta", "azuread", "kubernetes", "helm"} {
+		if req, ok := m.RequiredProviders[name]; ok {
+			if req.Source != "" {
+				return req.Source
+			}
+			return "hashicorp/" + name
+		}
+	}
+	for _, req := range m.RequiredProviders {
+		if req.Source != "" {
+			return req.Source
+		}
+	}
+	return ""
 }
