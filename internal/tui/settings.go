@@ -664,7 +664,8 @@ func (m model) settingsView(w int) string {
 	st := m.settings
 	var b strings.Builder
 	b.WriteString(t.Fg(t.Primary).Render(strings.Repeat("─", w)) + "\n")
-	b.WriteString(t.Fg(t.Primary).Bold(true).Render("Settings") + t.Faint.Render("  saved to "+displayRoot(config.UserConfigPath(m.app.Home))+" and used right away") + "\n\n")
+	// Lines are clipped with an ellipsis; the terminal cut them silently.
+	b.WriteString(t.Fg(t.Primary).Bold(true).Render("Settings") + t.Faint.Render(clip("  saved to "+displayRoot(config.UserConfigPath(m.app.Home))+" and used right away", w-8)) + "\n\n")
 	rows := st.rows()
 	if st.filter != "" {
 		b.WriteString(t.Fg(t.Primary).Render("⌕ ") + st.filter + t.Fg(t.Primary).Render("▏") + t.Faint.Render(fmt.Sprintf("  %d of %d settings", len(rows), len(st.items))) + "\n\n")
@@ -727,7 +728,7 @@ func (m model) settingsView(w int) string {
 	if st.filter != "" {
 		keys = "↑↓ choose · enter change · esc clear the search"
 	}
-	b.WriteString(t.Faint.Render(keys) + "\n")
+	b.WriteString(t.Faint.Render(clip(keys, w)) + "\n")
 	return b.String()
 }
 

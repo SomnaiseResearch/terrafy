@@ -526,7 +526,10 @@ func wrapLines(s string, w int) string {
 func renderCommandEnd(ev agent.Event, width int) string {
 	out := renderToolEnd(ev, width, 0)
 	res := ev.Result
-	if res == nil || res.IsError || res.Display != nil {
+	if res != nil && res.IsError {
+		return renderCommandError(out, res)
+	}
+	if res == nil || res.Display != nil {
 		return out
 	}
 	body := strings.TrimSpace(res.Content)
@@ -542,4 +545,33 @@ func renderCommandEnd(ev agent.Event, width int) string {
 	}
 	// println wraps long lines between words and keeps their indent.
 	return out + "\n" + indent(body, "    ")
+}
+
+// renderCommandError shows the whole error of a command the user ran; the
+// one-line summary the agent's calls show cut the reason off.
+func renderCommandError(out string, res *tools.Result) string {
+	t := ui.Current()
+	body := strings.TrimSpace(res.Content)
+	if body == "" {
+		body = strings.TrimSpace(res.Summary)
+	}
+	if body == "" {
+		return out
+	}
+	body, more := truncateLines(body, 20)
+	if more > 0 {
+		body += fmt.Sprintf("\n… %d more lines", more)
+	}
+	head, _, _ := strings.Cut(out, "\n")
+	var b strings.Builder
+	b.WriteString(head)
+	for i, line := range strings.Split(body, "\n") {
+		lead := "    "
+		if i == 0 {
+			lead = "  " + t.Faint.Render("⎿") + " "
+		}
+		// The plain spaces in front keep the indent when println wraps.
+		b.WriteString("\n" + lead + t.Fg(t.Error).Render(line))
+	}
+	return b.String()
 }

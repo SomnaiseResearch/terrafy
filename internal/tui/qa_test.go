@@ -335,3 +335,41 @@ func TestSettingsKeyCanBeRemoved(t *testing.T) {
 		t.Fatalf("esc kept the message %q", msg)
 	}
 }
+
+// TestCommandErrorsShowTheReason: a command's error is shown whole; the
+// one-line summary cut "/validate nonexistent" off before the reason.
+func TestCommandErrorsShowTheReason(t *testing.T) {
+	msg := "stat /private/var/folders/xy/projects/terraform/modules/nonexistent: no such file or directory"
+	ev := agent.Event{Kind: agent.EvToolEnd, ToolName: "tf_validate", Result: &tools.Result{Content: msg, IsError: true}}
+	out := ansi.Strip(renderCommandEnd(ev, 60))
+	if !strings.Contains(out, msg) {
+		t.Fatalf("the error was cut: %q", out)
+	}
+}
+
+// TestSandboxChoiceEchoesOnce: the /sandbox list runs the choice without
+// echoing a second command line.
+func TestSandboxChoiceEchoesOnce(t *testing.T) {
+	m := qaModel(t)
+	m.app.Tools = tools.NewRegistry()
+	m, _ = runText(m, "/sandbox")
+	if m.picker == nil {
+		t.Fatal("/sandbox opened no list")
+	}
+	nm, _ := m.picker.apply(m, "status")
+	if out := printed(nm); strings.Contains(out, "› /sandbox") {
+		t.Fatalf("the choice echoed again: %q", out)
+	}
+}
+
+// TestSettingsLinesAreClipped: the header and the key line end in an
+// ellipsis at a narrow width instead of being cut by the terminal.
+func TestSettingsLinesAreClipped(t *testing.T) {
+	m := qaModel(t)
+	m.settings = &settingsState{items: m.settingItems()}
+	for _, line := range strings.Split(ansi.Strip(m.settingsView(50)), "\n") {
+		if w := ansi.StringWidth(line); w > 50 {
+			t.Fatalf("a settings line is %d wide: %q", w, line)
+		}
+	}
+}
