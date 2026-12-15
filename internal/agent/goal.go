@@ -190,7 +190,7 @@ func (a *Agent) pursueGoal(ctx context.Context) error {
 		}
 		a.emit(Event{Kind: EvGoal, Text: v.Reason, GoalNext: v.Next, GoalRound: g.Rounds, GoalMax: g.MaxRounds})
 		if g.Rounds >= g.MaxRounds {
-			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("The goal is not achieved after %d rounds; stopping. Run /goal again to continue.", g.Rounds)})
+			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("The goal is not achieved after %d rounds; stopping.", g.Rounds)})
 			a.ClearGoal()
 			return nil
 		}

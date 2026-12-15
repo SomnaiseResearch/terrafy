@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -46,5 +47,28 @@ func TestSettingsAndKeys(t *testing.T) {
 	}
 	if res, _ := Load(Options{Cwd: t.TempDir()}); res.Config.Permissions.Mode != Defaults().Permissions.Mode {
 		t.Fatal("removing a key did not restore the default")
+	}
+}
+
+// TestClearingLeavesNoEmptyTables: removing the last key of a table
+// removes the table; clearing the AWS region left [cloud] and [cloud.aws]
+// behind.
+func TestClearingLeavesNoEmptyTables(t *testing.T) {
+	home := t.TempDir()
+	if err := SetUserValue(home, "cloud.aws.region", "eu-central-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetUserValue(home, "effort", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetUserValue(home, "cloud.aws.region", nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(UserConfigPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(data); strings.Contains(s, "cloud") || !strings.Contains(s, "effort") {
+		t.Fatalf("config after clearing:\n%s", s)
 	}
 }

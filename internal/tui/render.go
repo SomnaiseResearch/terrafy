@@ -395,12 +395,17 @@ func renderGoal(ev agent.Event, width int) string {
 		head := t.Fg(t.Success).Bold(true).Render("◎ Goal achieved")
 		return "\n  " + head + "\n" + indent(lipgloss.NewStyle().Width(inner).Render(ev.Text), "    ") + "\n"
 	}
-	head := t.Fg(t.Warning).Bold(true).Render(fmt.Sprintf("◎ Goal not achieved yet · round %d of %d", ev.GoalRound+1, ev.GoalMax))
 	body := ev.Text
 	if ev.GoalNext != "" {
 		body += "\nNext: " + ev.GoalNext
 	}
-	return "\n  " + head + "\n" + t.Faint.Render(indent(lipgloss.NewStyle().Width(inner).Render(body), "    ")) + "\n"
+	// The last check has no next round: the agent stops after it.
+	head := fmt.Sprintf("◎ Goal not achieved yet · round %d of %d", ev.GoalRound+1, ev.GoalMax)
+	if ev.GoalRound >= ev.GoalMax {
+		head = fmt.Sprintf("◎ Goal not achieved after %d rounds", ev.GoalMax)
+		body += "\nSend /goal with the condition again to go on."
+	}
+	return "\n  " + t.Fg(t.Warning).Bold(true).Render(head) + "\n" + t.Faint.Render(indent(lipgloss.NewStyle().Width(inner).Render(body), "    ")) + "\n"
 }
 
 // inputSummary describes a pending tool call while its input streams.
@@ -513,4 +518,28 @@ func wrapLines(s string, w int) string {
 		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
+}
+
+// renderCommandEnd shows the result of a tool the user ran with a command
+// (/check, /map, /sandbox status): the line the agent's calls show and,
+// for results without their own view, the text itself.
+func renderCommandEnd(ev agent.Event, width int) string {
+	out := renderToolEnd(ev, width, 0)
+	res := ev.Result
+	if res == nil || res.IsError || res.Display != nil {
+		return out
+	}
+	body := strings.TrimSpace(res.Content)
+	if ev.ToolName == "tf_check" {
+		body = strings.TrimSpace(tftools.UserReport(body))
+	}
+	if body == "" || body == strings.TrimSpace(res.Summary) {
+		return out
+	}
+	body, more := truncateLines(body, 60)
+	if more > 0 {
+		body += "\n" + fmt.Sprintf("… %d more lines", more)
+	}
+	// println wraps long lines between words and keeps their indent.
+	return out + "\n" + indent(body, "    ")
 }

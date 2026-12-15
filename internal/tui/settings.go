@@ -10,13 +10,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"errors"
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/config"
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm/providers"
 	"github.com/SomnaiseResearch/terrafy/internal/permission"
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
+	"regexp"
 )
 
 // setting is one line of the settings panel. Choices cycle with enter and
@@ -71,7 +74,7 @@ func (st *settingsState) rows() []int {
 	for i, it := range st.items {
 		switch {
 		case q != "":
-			if strings.Contains(strings.ToLower(it.section+" "+it.label+" "+it.about+" "+it.hint), q) {
+			if matchesAll(it.searchText(), q) {
 				out = append(out, i)
 			}
 		case len(secs) > 0 && it.section == secs[min(st.tab, len(secs)-1)]:
@@ -96,6 +99,9 @@ func (m model) settingItems() []setting {
 		setting{section: "Model", label: "Model", hint: "provider/model, for example anthropic/claude-opus-5-5 or deepseek/deepseek-flash",
 			get: func(m *model) string { return m.app.ModelKey },
 			set: func(m *model, v string) (string, any, error) {
+				if m.running {
+					return "", nil, errors.New("Terrafy is working; change the model when the turn has ended")
+				}
 				if err := m.app.SetModel(v); err != nil {
 					return "", nil, err
 				}
@@ -111,12 +117,18 @@ func (m model) settingItems() []setting {
 		setting{section: "Model", label: "Model for exploring", hint: "a cheaper model for explore sub-agents; empty uses the main model",
 			get: func(m *model) string { return orDash(m.app.Cfg.SmallModel) },
 			set: func(m *model, v string) (string, any, error) {
+				if err := checkModelID(m, v); err != nil {
+					return "", nil, err
+				}
 				m.app.Cfg.SmallModel = strings.TrimSpace(v)
 				return "small_model", nilIfEmpty(v), nil
 			}},
 		setting{section: "Model", label: "Model for goal checks", hint: "an independent model that judges /goal; empty uses the main model; applies to new sessions",
 			get: func(m *model) string { return orDash(m.app.Cfg.GoalModel) },
 			set: func(m *model, v string) (string, any, error) {
+				if err := checkModelID(m, v); err != nil {
+					return "", nil, err
+				}
 				m.app.Cfg.GoalModel = strings.TrimSpace(v)
 				return "goal_model", nilIfEmpty(v), nil
 			}},
@@ -126,7 +138,7 @@ func (m model) settingItems() []setting {
 			continue
 		}
 		id := c.id
-		items = append(items, setting{section: "API keys", label: c.name, secret: true, hint: "paste the key; " + c.keyURL,
+		items = append(items, setting{section: "API keys", label: c.name, secret: true, hint: "paste the key, or none to remove it; " + c.keyURL,
 			get: func(m *model) string {
 				if m.app.Cfg.StoredKeys[id] != "" {
 					return "saved"
@@ -150,37 +162,17 @@ func (m model) settingItems() []setting {
 				return "", nil, nil
 			}})
 	}
-	for _, w := range webKeyChoices {
-		id, name := w.id, w.name
-		items = append(items, setting{section: "Web", label: name + " key", secret: true, hint: "paste the key; " + w.url,
-			get: func(m *model) string {
-				if m.app.Cfg.StoredKeys[id] != "" {
-					return "saved"
-				}
-				return "-"
-			},
-			set: func(m *model, v string) (string, any, error) {
-				if err := config.SaveAPIKey(m.app.Home, id, v); err != nil {
-					return "", nil, err
-				}
-				if m.app.Cfg.StoredKeys == nil {
-					m.app.Cfg.StoredKeys = map[string]string{}
-				}
-				m.app.Cfg.StoredKeys[id] = strings.TrimSpace(v)
-				m.app.RefreshWebTools()
-				return "", nil, nil
-			}})
-	}
 	items = append(items,
 		setting{section: "Permissions", label: "Mode", choices: []string{"normal", "accept-edits", "plan", "auto"},
-			get: func(m *model) string { return modeName(m.app.Perms.Mode()) },
+			hint: "for this session, as shift+tab; new sessions start in permissions.mode of the configuration",
+			get:  func(m *model) string { return modeName(m.app.Perms.Mode()) },
 			set: func(m *model, v string) (string, any, error) {
 				md, err := permission.ParseMode(v)
 				if err != nil {
 					return "", nil, err
 				}
 				m.app.Perms.SetMode(md)
-				return "permissions.mode", string(md), nil
+				return "", nil, nil
 			}},
 		setting{section: "Permissions", label: "Deployment target", choices: []string{"sandbox", "none", "cloud"}, hint: "cloud is for this session only: real applies need you to choose it each time",
 			get: func(m *model) string { return m.app.Target() },
@@ -268,10 +260,9 @@ func (m model) settingItems() []setting {
 			get: func(m *model) string { return orAuto(m.app.Cfg.UI.Theme) },
 			set: func(m *model, v string) (string, any, error) {
 				m.app.Cfg.UI.Theme = v
-				if v != "auto" {
-					ui.SetTheme(v)
-					m.md = markdown{}
-				}
+				ui.SetTheme(v)
+				m.md = markdown{}
+				styleInput(&m.input)
 				return "ui.theme", v, nil
 			}},
 		setting{section: "Interface", label: "Reasoning", choices: []string{"line", "full", "off"},
@@ -315,6 +306,29 @@ func (m model) settingItems() []setting {
 				m.app.RefreshWebTools()
 				return "web.searx_url", nilIfEmpty(strings.TrimSpace(v)), nil
 			}},
+	)
+	for _, w := range webKeyChoices {
+		id, name := w.id, w.name
+		items = append(items, setting{section: "Web", label: name + " key", secret: true, hint: "paste the key, or none to remove it; " + w.url,
+			get: func(m *model) string {
+				if m.app.Cfg.StoredKeys[id] != "" {
+					return "saved"
+				}
+				return "-"
+			},
+			set: func(m *model, v string) (string, any, error) {
+				if err := config.SaveAPIKey(m.app.Home, id, v); err != nil {
+					return "", nil, err
+				}
+				if m.app.Cfg.StoredKeys == nil {
+					m.app.Cfg.StoredKeys = map[string]string{}
+				}
+				m.app.Cfg.StoredKeys[id] = strings.TrimSpace(v)
+				m.app.RefreshWebTools()
+				return "", nil, nil
+			}})
+	}
+	items = append(items,
 		setting{section: "Cloud", label: "Main cloud", choices: []string{"auto", "aws", "azure", "gcp"},
 			get: func(m *model) string { return orAuto(m.app.Cfg.Cloud.Main) },
 			set: func(m *model, v string) (string, any, error) {
@@ -449,6 +463,9 @@ func (m *model) applySetting(it setting, v string) string {
 		return t.Fg(t.Error).Render("✗ " + err.Error())
 	}
 	done := t.Fg(t.Success).Render("✓ ") + it.label + ": " + t.Bold.Render(it.get(m))
+	if strings.TrimSpace(v) == "" {
+		done = t.Fg(t.Success).Render("✓ ") + it.label + " cleared"
+	}
 	if key == "" {
 		return done
 	}
@@ -470,10 +487,15 @@ func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		it, _ := st.current()
 		switch msg.String() {
 		case "esc":
-			st.editing = false
+			st.editing, st.message = false, ""
 			return m, nil
 		case "enter":
 			st.editing = false
+			if it.secret && strings.EqualFold(strings.TrimSpace(st.input.Value()), "none") {
+				st.message = m.applySetting(it, "")
+				st.items = m.settingItems()
+				return m, nil
+			}
 			if it.secret && strings.TrimSpace(st.input.Value()) == "" {
 				// Enter on an empty field used to delete the saved key.
 				st.message = it.label + ": nothing entered, the key is unchanged"
@@ -522,7 +544,15 @@ func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if r := []rune(st.filter); len(r) > 0 {
 			st.filter, st.choice = string(r[:len(r)-1]), 0
 		}
-	case "enter", "space", " ":
+	case "space", " ":
+		if st.filter != "" {
+			st.filter += " "
+			return m, nil
+		}
+		if it, ok := st.current(); ok {
+			return m.changeSetting(it)
+		}
+	case "enter":
 		if it, ok := st.current(); ok {
 			return m.changeSetting(it)
 		}
@@ -699,4 +729,62 @@ func (m model) settingsView(w int) string {
 	}
 	b.WriteString(t.Faint.Render(keys) + "\n")
 	return b.String()
+}
+
+// checkModelID accepts an empty value (the main model) or provider/model
+// with a provider Terrafy knows or the configuration defines.
+func checkModelID(m *model, v string) error {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil
+	}
+	provider, id := llm.SplitModel(v)
+	if provider == "" || id == "" {
+		return fmt.Errorf("%q is not provider/model, for example deepseek/deepseek-flash", v)
+	}
+	if _, err := providers.Resolve(m.app.Cfg, provider); err != nil {
+		return err
+	}
+	return nil
+}
+
+// settingNote is what a change adds below its result: the warning for
+// real applies, the meaning of a permission mode.
+func settingNote(it setting, v string) string {
+	t := ui.Current()
+	switch {
+	case it.label == "Deployment target" && v == "cloud":
+		return "\n" + t.Fg(t.Warning).Render("  Real applies are possible now. Every apply shows the plan and needs you to type apply.")
+	case it.label == "Mode":
+		if md, err := permission.ParseMode(v); err == nil {
+			return t.Faint.Render("  " + modeHelp(md))
+		}
+	}
+	return ""
+}
+
+// linkRE matches a link in a hint (console.anthropic.com/settings/keys).
+var linkRE = regexp.MustCompile(`(?i)^(https?://|[a-z0-9-]+(\.[a-z0-9-]+)+/)`)
+
+// searchText is what the settings search looks through: names and
+// descriptions without their links, so "settings" no longer finds the
+// Anthropic key through its console address.
+func (it setting) searchText() string {
+	var words []string
+	for _, w := range strings.Fields(it.section + " " + it.label + " " + it.about + " " + it.hint) {
+		if !linkRE.MatchString(w) {
+			words = append(words, w)
+		}
+	}
+	return strings.ToLower(strings.Join(words, " "))
+}
+
+// matchesAll reports whether every word of the query is in text.
+func matchesAll(text, query string) bool {
+	for _, w := range strings.Fields(query) {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
 }

@@ -1,7 +1,7 @@
-// Package tui is the interactive terminal interface. It runs inline (no
-// alternate screen): finished output goes into the terminal's scrollback,
-// only the live part (streaming text, running tools, dialogs, input and
-// status line) is redrawn.
+// Package tui is the interactive terminal interface. It runs on the
+// alternate screen: the conversation scrolls above the input box, dialogs
+// and menus open between them, and the session summary is printed to the
+// normal screen after exit.
 package tui
 
 import (

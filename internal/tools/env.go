@@ -310,9 +310,20 @@ func (c *Checkpoints) Snapshot(abs string) {
 	cur[abs] = &data
 }
 
+// ErrNothingToUndo says no turn changed a file since the last undo.
+var ErrNothingToUndo = errors.New("nothing to undo")
+
 // Undo restores the files of the most recent turn that changed something and
-// returns the restored paths.
+// returns their paths, the removed ones included.
 func (c *Checkpoints) Undo() ([]string, error) {
+	restored, removed, err := c.UndoTurn()
+	return append(restored, removed...), err
+}
+
+// UndoTurn undoes the most recent turn that changed something: files it
+// changed get their old content back (restored), files it created are
+// removed (removed).
+func (c *Checkpoints) UndoTurn() (restored, removed []string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for len(c.turns) > 0 {
@@ -321,22 +332,22 @@ func (c *Checkpoints) Undo() ([]string, error) {
 		if len(last) == 0 {
 			continue
 		}
-		var restored []string
 		for path, data := range last {
 			if data == nil {
 				if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return restored, err
+					return restored, removed, err
 				}
+				removed = append(removed, path)
 			} else {
 				if err := os.WriteFile(path, *data, 0o644); err != nil {
-					return restored, err
+					return restored, removed, err
 				}
+				restored = append(restored, path)
 			}
-			restored = append(restored, path)
 		}
-		return restored, nil
+		return restored, removed, nil
 	}
-	return nil, errors.New("nothing to undo")
+	return nil, nil, ErrNothingToUndo
 }
 
 // OriginalsIn returns the files directly inside dir that changed in the
