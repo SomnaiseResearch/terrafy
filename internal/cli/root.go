@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/agext/levenshtein"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
@@ -183,26 +182,59 @@ func (f *rootFlags) check() error {
 }
 
 // mistypedCommand returns the command that a single argument was most
-// likely meant to be: one word within edit distance 2 of a command name.
-// A prompt of several words, or a word far from every command, is a
+// likely meant to be: a word of up to five letters one step from a command
+// name, a longer word up to two steps. Steps are edits or swapped
+// neighbours, so "sacn" is one step from "scan". A prompt of several
+// words, or a word farther away ("edit" is two steps from "init"), stays a
 // prompt.
 func mistypedCommand(root *cobra.Command, args []string) string {
 	if len(args) != 1 || args[0] == "" || args[0] == "-" || strings.ContainsAny(args[0], " \t\n") {
 		return ""
 	}
 	word := strings.ToLower(args[0])
-	best, bestDist := "", 3
+	limit := 1
+	if len([]rune(word)) > 5 {
+		limit = 2
+	}
+	best, bestDist := "", limit+1
 	for _, c := range root.Commands() {
 		if !c.IsAvailableCommand() {
 			continue
 		}
 		for _, name := range append([]string{c.Name()}, c.Aliases...) {
-			if d := levenshtein.Distance(word, strings.ToLower(name), nil); d < bestDist {
+			if d := editDistance(word, strings.ToLower(name)); d < bestDist {
 				best, bestDist = c.Name(), d
 			}
 		}
 	}
 	return best
+}
+
+// editDistance counts the insertions, deletions, substitutions and swaps of
+// neighbouring letters that turn a into b (optimal string alignment).
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	d := make([][]int, len(ra)+1)
+	for i := range d {
+		d[i] = make([]int, len(rb)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
+		}
+	}
+	return d[len(ra)][len(rb)]
 }
 
 // extraCommands are registered by other files of this package.
