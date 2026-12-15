@@ -119,7 +119,7 @@ func newRoot() *cobra.Command {
 	fl.StringVar(&f.outputFormat, "output-format", "text", "headless output: text, json or stream-json")
 	fl.StringVarP(&f.model, "model", "m", "", "model as provider/model, e.g. anthropic/claude-opus-5-5 or deepseek/deepseek-flash")
 	fl.StringVar(&f.effort, "effort", "", "reasoning effort: low, medium, high, xhigh or max")
-	fl.StringVar(&f.mode, "mode", "", "permission mode: default, accept-edits, plan or auto")
+	fl.StringVar(&f.mode, "mode", "", "permission mode: normal, accept-edits, plan or auto")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum model requests per prompt")
 	fl.BoolVar(&f.trust, "trust", false, "trust this project's configuration (hooks, MCP servers, allow rules)")
 	fl.BoolVarP(&f.cont, "continue", "c", false, "continue the most recent session in this project")

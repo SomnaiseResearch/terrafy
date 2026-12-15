@@ -115,6 +115,8 @@ All notable changes to this project are documented here. The format follows
 - `terrafy review` says what is wrong when it cannot compare (no git repository, no commits, no remote for
   `--base origin/main` or not fetched, an unknown `--base`, no common history) instead of
   `git merge-base origin/main HEAD: exit status 128`.
+- The `--mode` help and the documentation call the asking mode `normal`, as errors and the interface do; `default`
+  still works.
 
 ## [0.1.0] - 2026-12-15
 

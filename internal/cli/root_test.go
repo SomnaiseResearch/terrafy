@@ -68,3 +68,14 @@ func TestUnknownArgumentsAreErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestModeHelpSaysNormal: the --mode help names the modes as errors and
+// the interface do; default still works.
+func TestModeHelpSaysNormal(t *testing.T) {
+	if usage := newRoot().Flags().Lookup("mode").Usage; usage != "permission mode: normal, accept-edits, plan or auto" {
+		t.Errorf("--mode help: %q", usage)
+	}
+	if _, err := runCmd(t, newRoot(), headlessArgs(t, "--mode", "default", "hello")...); err != nil {
+		t.Errorf("--mode default: %v", err)
+	}
+}

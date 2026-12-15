@@ -91,7 +91,7 @@ The **permission mode** decides how often Terrafy asks:
 
 | Mode | Behavior |
 |---|---|
-| `default` | Asks before file edits and before commands that change things |
+| `normal` | Asks before file edits and before commands that change things (`default` works too) |
 | `accept-edits` | Edits files without asking; still asks for commands |
 | `plan` | Read only: it investigates and proposes, nothing is changed |
 | `auto` | Runs normal actions without asking; dangerous ones still ask |
