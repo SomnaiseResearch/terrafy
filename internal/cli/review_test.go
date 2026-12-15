@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,4 +166,70 @@ func TestReviewExplainsGitProblems(t *testing.T) {
 	outside := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
 	expect(outside, "terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
+}
+
+// TestReviewChecksTheModuleInterface: a branch that changes a module's
+// interface gets a Module interface section, and the callers in the
+// repository that would fail make the review block.
+func TestReviewChecksTheModuleInterface(t *testing.T) {
+	r := newReviewRepo(t)
+	r.write("modules/network/main.tf", `variable "subnet_ids" {
+  type        = list(string)
+  description = "Subnets"
+}
+
+variable "cidr" {
+  type        = string
+  description = "VPC range"
+  default     = "10.0.0.0/16"
+}
+
+output "vpc_id" {
+  description = "The VPC"
+  value       = "vpc-1"
+}
+`)
+	r.write("envs/prod/main.tf", `module "network" {
+  source     = "../../modules/network"
+  subnet_ids = ["subnet-1"]
+}
+
+output "vpc" {
+  description = "The VPC of prod"
+  value       = module.network.vpc_id
+}
+`)
+	r.commit("base")
+	r.git("checkout", "-q", "-b", "change")
+	r.write("modules/network/main.tf", `variable "az_count" {
+  type        = number
+  description = "Zones"
+}
+
+variable "cidr" {
+  type        = string
+  description = "VPC range"
+  default     = "10.1.0.0/16"
+}
+`)
+	r.commit("interface")
+	out, err := review(t, r.dir, "--base", "main")
+	var ee exitError
+	if !errors.As(err, &ee) || ee.code != 2 {
+		t.Fatalf("exit: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"**Module interface**",
+		"- ❌ `envs/prod/main.tf:1` module `network` sets `subnet_ids`, which the module no longer has",
+		"- ❌ `envs/prod/main.tf:1` module `network` does not set `az_count`, which the module now requires",
+		"- ❌ `envs/prod/main.tf:8` reads `module.network.vpc_id`, an output the module no longer has",
+		"- 💥 variable `subnet_ids` was removed: callers that set it fail",
+		"- 💥 new variable `az_count` has no default: every caller must set it",
+		"- 💥 output `vpc_id` was removed: callers that read it fail",
+		"- ⚠️ variable `cidr` changed its default from `\"10.0.0.0/16\"` to `\"10.1.0.0/16\"`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
 }

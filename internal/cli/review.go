@@ -101,6 +101,12 @@ func newReviewCmd() *cobra.Command {
 						stages = append(stages, reviewStage{ev.GateStage, ev.GateStatus, ev.Text})
 					}
 				})
+				// The interface against the merge base, and the modules in
+				// the repository that call this one.
+				contract, broken := contractSection(ctx, e.Workspace(), top, mergeBase, dir)
+				if broken {
+					ok = false
+				}
 				if !ok {
 					blocking = true
 				}
@@ -130,6 +136,7 @@ func newReviewCmd() *cobra.Command {
 						notes = append(notes, strings.TrimPrefix(line, "note: "))
 					}
 				}
+				b.WriteString(contract)
 				if len(destroys) > 0 {
 					b.WriteString("**⚠️ Would destroy existing objects** (check that this is intended)\n\n")
 					for _, d := range destroys {
@@ -352,4 +359,75 @@ func aiReview(ctx context.Context, base, model, gateReport string) (string, erro
 		}
 	}
 	return "", nil
+}
+
+// contractSection compares the interface of a changed module (variables,
+// outputs, moved blocks) with the merge base, and checks the modules in the
+// repository that call it. broken is true when a caller would fail.
+func contractSection(ctx context.Context, ws *terraform.Workspace, top, mergeBase, dir string) (section string, broken bool) {
+	rel, err := filepath.Rel(top, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	prefix := ""
+	if rel != "." {
+		prefix = filepath.ToSlash(rel) + "/"
+	}
+	listing, err := exec.CommandContext(ctx, "git", "-C", top, "ls-tree", "--name-only", mergeBase, "--", prefix).Output()
+	if err != nil {
+		return "", false
+	}
+	tmp, err := os.MkdirTemp("", "terrafy-contract-")
+	if err != nil {
+		return "", false
+	}
+	defer os.RemoveAll(tmp)
+	n := 0
+	for _, p := range strings.Split(strings.TrimSpace(string(listing)), "\n") {
+		if !strings.HasSuffix(p, ".tf") {
+			continue
+		}
+		data, err := exec.CommandContext(ctx, "git", "-C", top, "show", mergeBase+":"+p).Output()
+		if err != nil || os.WriteFile(filepath.Join(tmp, filepath.Base(p)), data, 0o644) != nil {
+			continue
+		}
+		n++
+	}
+	if n == 0 {
+		return "", false // a new module has no earlier interface
+	}
+	before, err := terraform.ScanModule(tmp)
+	if err != nil {
+		return "", false
+	}
+	after, err := terraform.ScanModule(dir)
+	if err != nil {
+		return "", false
+	}
+	changes := terraform.CompareContract(before, after)
+	callers := ws.CallersOf(dir)
+	var problems []string
+	for _, c := range callers {
+		problems = append(problems, terraform.CallerProblems(c, before, after)...)
+	}
+	if len(changes) == 0 && len(problems) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("**Module interface**\n\n")
+	for _, p := range problems {
+		b.WriteString("- ❌ " + p + "\n")
+	}
+	breaking := false
+	for _, c := range changes {
+		icon := "⚠️"
+		if c.Breaking {
+			icon, breaking = "💥", true
+		}
+		b.WriteString("- " + icon + " " + c.Message + "\n")
+	}
+	if breaking && len(callers) == 0 {
+		b.WriteString("\nNo module in this repository calls it. If it is published, the breaking changes need a new major version.\n")
+	}
+	return b.String() + "\n", len(problems) > 0
 }
