@@ -21,12 +21,10 @@ The full history is in `evals/results/README.md`. In short:
 - More of them: provider upgrades with state, moves across nested modules, `removed` blocks, renames that force replacement.
 - Several runs per task, and a weaker model next to a strong one: grounding should help weaker models more.
 
-### 2. Terragrunt and HCP Terraform
-**Bottleneck:** Many enterprise repositories wrap Terraform in Terragrunt or run it in HCP Terraform, Spacelift or Atlantis.
+### 2. HCP Terraform and other runners
+**Bottleneck:** Teams that plan in HCP Terraform, Spacelift or Atlantis see Terrafy's checks only locally.
 
-**Build:**
-- Detect `terragrunt.hcl` and run the matching `terragrunt` commands.
-- With a `cloud` block, run speculative plans remotely through the HCP API, or through the HashiCorp Terraform MCP server that the README already shows.
+**Build:** With a `cloud` block, read the speculative plan of the run (HCP API or the HashiCorp Terraform MCP server) into the same plan analysis, and post `terrafy review` next to the runner's plan.
 
 ### 3. Drift and import at scale
 **Bottleneck:** Brownfield work starts from existing cloud resources.
@@ -49,6 +47,7 @@ The full history is in `evals/results/README.md`. In short:
 - `tf_plan` and `terrafy plan` plan offline against a local state without credentials; plan analysis pairs deletes and creates into exact moved block hints.
 - `tf_schema` looks up several types in one call; `tf_docs` outlines long pages and returns the passages that match.
 - Cost: plans show the monthly cost change from Infracost when it is installed and configured (`[cost] infracost`).
+- Terragrunt: units are planned and validated with terragrunt (run_cmd and hooks need approval), the gate checks changed terragrunt.hcl files, and the workspace map lists the units.
 
 - Gate: offline plan with mocked providers for every cloud; optional deploy stage in the AWS sandbox with content caching; blocking only on each tool's own rating; structure stage; fast scanners; one suppression covering every scanner; TFLint with the cloud rulesets; configuration errors during init blocking.
 - `terrafy review` for pull requests (the gate on the changed modules, Markdown summary, `--post`, `--ai` reviewer notes) and the `review` input of the GitHub Action.

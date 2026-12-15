@@ -152,17 +152,35 @@ var suppressionRE = regexp.MustCompile(`(?i)(checkov:skip=[^\s]+|trivy:ignore:[^
 // Check implements agent.Gate.
 func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Event)) (string, bool) {
 	byDir := map[string][]string{}
+	var terragrunt []string
 	for _, f := range changed {
-		if !strings.HasSuffix(f, ".tf") {
-			continue
-		}
 		if _, err := os.Stat(f); err != nil {
 			continue // deleted
 		}
+		if filepath.Base(f) == "terragrunt.hcl" || strings.HasSuffix(f, ".terragrunt.hcl") {
+			terragrunt = append(terragrunt, f)
+			continue
+		}
+		if !strings.HasSuffix(f, ".tf") {
+			continue
+		}
 		byDir[filepath.Dir(f)] = append(byDir[filepath.Dir(f)], f)
 	}
+	// Terragrunt files are not Terraform modules: check their syntax.
+	var tgReport string
+	tgPass := true
+	if len(terragrunt) > 0 {
+		var b strings.Builder
+		for _, f := range terragruntSyntax(terragrunt) {
+			tgPass = false
+			b.WriteString("  MUST FIX: " + f.text + "\n")
+		}
+		if b.Len() > 0 {
+			tgReport = "Terragrunt configuration:\n" + b.String()
+		}
+	}
 	if len(byDir) == 0 {
-		return "", true
+		return tgReport, tgPass
 	}
 	dirs := make([]string, 0, len(byDir))
 	for d := range byDir {
@@ -170,7 +188,8 @@ func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Even
 	}
 	sort.Strings(dirs)
 	var report strings.Builder
-	pass := true
+	report.WriteString(tgReport)
+	pass := tgPass
 	for _, dir := range dirs {
 		text, ok := g.CheckModule(ctx, dir, byDir[dir], emit)
 		if !ok {

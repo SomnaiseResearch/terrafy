@@ -100,9 +100,9 @@ func terragruntNote(root string) string {
 	if len(shown) > 8 {
 		shown = append(append([]string{}, shown[:8]...), fmt.Sprintf("and %d more", len(units)-8))
 	}
-	return fmt.Sprintf("Terragrunt: %d file(s) (%s). Units are planned and validated with terragrunt in their directory "+
-		"(terragrunt plan; terragrunt run --all plan for many; never apply), and terragrunt is %s. The tf_* tools and the quality gate "+
-		"work on the Terraform modules the units use; change inputs in terragrunt.hcl, and code in the modules.",
+	return fmt.Sprintf("Terragrunt: %d file(s) (%s). tf_plan and tf_validate on a unit directory run terragrunt there "+
+		"(terragrunt is %s; never apply); the quality gate checks the syntax of changed terragrunt.hcl files and the Terraform "+
+		"modules the units use. Change inputs in terragrunt.hcl, and code in the modules.",
 		len(units), strings.Join(shown, ", "), installed)
 }
 

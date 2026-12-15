@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -115,6 +116,12 @@ func (t ValidateTool) Describe(env *tools.Env, input json.RawMessage) (tools.Act
 		return tools.Action{}, err
 	}
 	abs, _ := env.Resolve(in.Dir)
+	if unit, ok := terragruntUnit(env, in.Dir); ok {
+		a := tools.Action{Tool: "tf_validate", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terragrunt validate in " + env.Rel(unit), Target: env.Rel(unit), RuleHint: "tf_validate",
+			Reasons: []string{"runs terragrunt, which initializes the unit and its dependencies"}}
+		terragruntRisk(&a, unit)
+		return a, nil
+	}
 	a := tools.Action{Tool: "tf_validate", Kind: tools.KindExecute, Risk: tools.RiskSafe, Summary: "terraform validate in " + env.Rel(abs), Target: env.Rel(abs), RuleHint: "tf_validate"}
 	if _, err := os.Stat(filepath.Join(abs, ".terraform")); err != nil {
 		a.Risk = tools.RiskNormal
@@ -127,6 +134,17 @@ func (t ValidateTool) Run(ctx context.Context, env *tools.Env, input json.RawMes
 	var in dirInput
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if unit, ok := terragruntUnit(env, in.Dir); ok {
+		stdout, stderr, code, err := runTerragrunt(ctx, unit, 15*time.Minute, "validate", "-no-color")
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		out := strings.TrimSpace(tools.StripANSI(stdout + "\n" + stderr))
+		if code != 0 {
+			return &tools.Result{Content: env.Limit(out), IsError: true, Summary: "terragrunt validate failed"}
+		}
+		return &tools.Result{Content: env.Limit("Success: the unit is valid (terragrunt validate).\n" + tail(out, 1500)), Summary: "valid (terragrunt)"}
 	}
 	if t.E.Runner.Bin == nil {
 		return tools.Errorf("%v", ErrNoTerraform)
@@ -289,6 +307,12 @@ func (t PlanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action,
 		return tools.Action{}, err
 	}
 	abs, _ := env.Resolve(in.Dir)
+	if unit, ok := terragruntUnit(env, in.Dir); ok {
+		a := tools.Action{Tool: "tf_plan", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terragrunt plan in " + env.Rel(unit),
+			Target: env.Rel(unit), RuleHint: "tf_plan", Reasons: []string{"reads state and cloud APIs with your credentials (no changes)", "runs terragrunt, which initializes the unit and its dependencies"}}
+		terragruntRisk(&a, unit)
+		return a, nil
+	}
 	a := tools.Action{Tool: "tf_plan", Kind: tools.KindExecute, Risk: tools.RiskNormal, Summary: "terraform plan in " + env.Rel(abs),
 		Target: env.Rel(abs), RuleHint: "tf_plan", Reasons: []string{"reads state and cloud APIs with your credentials (no changes)"}}
 	execRisk(&a, abs, "plan")
@@ -299,6 +323,19 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	var in planInput
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if unit, ok := terragruntUnit(env, in.Dir); ok {
+		a, planJSON, err := t.E.terragruntPlan(ctx, unit)
+		if err != nil {
+			msg := tools.StripANSI(err.Error())
+			return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
+		}
+		est, costText := t.E.planCost(ctx, planJSON)
+		return &tools.Result{
+			Content: env.Limit(a.Summary() + costText + "\nPlanned with terragrunt; the plan is saved for review only."),
+			Summary: fmt.Sprintf("terragrunt: +%d ~%d ±%d -%d", a.Create, a.Update, a.Replace, a.Delete),
+			Display: &PlanDisplay{Dir: env.Rel(unit) + " (terragrunt)", Analysis: a, Cost: est},
+		}
 	}
 	if t.E.Runner.Bin == nil {
 		return tools.Errorf("%v", ErrNoTerraform)

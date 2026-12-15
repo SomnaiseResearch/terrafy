@@ -22,7 +22,7 @@ func TestTerragruntNote(t *testing.T) {
 		}
 	}
 	note := terragruntNote(root)
-	if !strings.Contains(note, "Terragrunt: 2 file(s) (live/dev/app/terragrunt.hcl, live/prod/app/terragrunt.hcl)") {
+	if !strings.Contains(note, "Terragrunt: 2 file(s) (live/dev/app/terragrunt.hcl, live/prod/app/terragrunt.hcl). tf_plan and tf_validate") {
 		t.Fatalf("note: %s", note)
 	}
 }
