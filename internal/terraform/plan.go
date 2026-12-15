@@ -152,18 +152,33 @@ func actionOf(acts tfjson.Actions) string {
 	return "no-op"
 }
 
-// statefulTypes hold data that is lost when the resource is destroyed.
+// statefulTypes hold data that is lost when the resource is destroyed:
+// exact types, and families written with a trailing underscore
+// (aws_fsx_). aws_s3_bucket must not match aws_s3_bucket_policy.
 var statefulTypes = []string{
-	"aws_db_instance", "aws_rds_cluster", "aws_s3_bucket", "aws_dynamodb_table", "aws_ebs_volume", "aws_efs_file_system",
-	"aws_kms_key", "aws_elasticache", "aws_redshift_cluster", "aws_docdb_cluster", "aws_neptune_cluster", "aws_opensearch_domain",
-	"aws_elasticsearch_domain", "aws_secretsmanager_secret", "aws_backup_vault", "aws_ecr_repository", "aws_msk_cluster",
-	"aws_fsx_", "aws_glacier_vault", "aws_route53_zone", "aws_cloudwatch_log_group", "aws_kinesis_stream",
-	"azurerm_storage_account", "azurerm_mssql_", "azurerm_sql_", "azurerm_postgresql", "azurerm_mysql", "azurerm_cosmosdb",
-	"azurerm_key_vault", "azurerm_managed_disk", "azurerm_redis_cache", "azurerm_recovery_services_vault", "azurerm_dns_zone",
+	"aws_db_instance", "aws_rds_cluster", "aws_s3_bucket", "aws_s3_object", "aws_dynamodb_table", "aws_dynamodb_table_item",
+	"aws_ebs_volume", "aws_ebs_snapshot", "aws_efs_file_system", "aws_kms_key", "aws_elasticache_", "aws_redshift_cluster",
+	"aws_docdb_cluster", "aws_neptune_cluster", "aws_opensearch_domain", "aws_elasticsearch_domain", "aws_secretsmanager_secret",
+	"aws_backup_vault", "aws_ecr_repository", "aws_msk_cluster", "aws_fsx_", "aws_glacier_vault", "aws_route53_zone",
+	"aws_cloudwatch_log_group", "aws_kinesis_stream", "aws_db_snapshot",
+	"azurerm_storage_account", "azurerm_storage_container", "azurerm_storage_blob", "azurerm_mssql_server", "azurerm_mssql_database",
+	"azurerm_sql_server", "azurerm_sql_database", "azurerm_postgresql_", "azurerm_mysql_", "azurerm_cosmosdb_", "azurerm_key_vault",
+	"azurerm_managed_disk", "azurerm_redis_cache", "azurerm_recovery_services_vault", "azurerm_dns_zone",
 	"azurerm_log_analytics_workspace", "azurerm_container_registry",
-	"google_sql_database", "google_storage_bucket", "google_bigquery_dataset", "google_bigquery_table", "google_spanner",
-	"google_bigtable", "google_compute_disk", "google_kms_crypto_key", "google_kms_key_ring", "google_filestore_instance",
-	"google_redis_instance", "google_firestore", "google_dns_managed_zone", "google_secret_manager_secret",
+	"google_sql_database", "google_sql_database_instance", "google_storage_bucket", "google_storage_bucket_object",
+	"google_bigquery_dataset", "google_bigquery_table", "google_spanner_", "google_bigtable_", "google_compute_disk",
+	"google_kms_crypto_key", "google_kms_key_ring", "google_filestore_instance", "google_redis_instance", "google_firestore_",
+	"google_dns_managed_zone", "google_secret_manager_secret",
+}
+
+// isStateful reports whether destroying a resource type loses data.
+func isStateful(typ string) bool {
+	for _, t := range statefulTypes {
+		if typ == t || (strings.HasSuffix(t, "_") && strings.HasPrefix(typ, t)) {
+			return true
+		}
+	}
+	return false
 }
 
 var securityTypes = []string{
@@ -293,13 +308,25 @@ func moveHints(deletes, creates []*tfjson.ResourceChange) []string {
 				best, bestScore = i, score
 			}
 		}
-		if best < 0 {
+		// Nothing in common is no evidence of a rename, unless this is the
+		// only object of its type that goes and the only one that comes.
+		if best < 0 || (bestScore == 0 && (countType(deletes, d.Type) > 1 || countType(creates, d.Type) > 1)) {
 			continue
 		}
 		used[best] = true
 		hints = append(hints, fmt.Sprintf("moved {\n  from = %s\n  to   = %s\n}", d.Address, creates[best].Address))
 	}
 	return hints
+}
+
+func countType(rcs []*tfjson.ResourceChange, typ string) int {
+	n := 0
+	for _, rc := range rcs {
+		if rc.Type == typ {
+			n++
+		}
+	}
+	return n
 }
 
 // sharedStrings counts the top-level string values two objects share.
@@ -368,7 +395,7 @@ func changedKeys(before, after, unknown any) []string {
 }
 
 func assessRisk(c *Change, rc *tfjson.ResourceChange) {
-	stateful := hasPrefixAny(c.Type, statefulTypes)
+	stateful := isStateful(c.Type)
 	security := hasPrefixAny(c.Type, securityTypes)
 	switch c.Action {
 	case "delete", "replace":
@@ -412,7 +439,7 @@ func assessRisk(c *Change, rc *tfjson.ResourceChange) {
 // assessDrift rates a change made outside Terraform: what the next apply
 // would undo or recreate.
 func assessDrift(c *Change) {
-	stateful := hasPrefixAny(c.Type, statefulTypes)
+	stateful := isStateful(c.Type)
 	security := hasPrefixAny(c.Type, securityTypes)
 	switch c.Action {
 	case "delete":
@@ -457,14 +484,52 @@ func exposesPublicly(rc *tfjson.ResourceChange) bool {
 	data, _ := json.Marshal(rc.Change.After)
 	s := string(data)
 	before, _ := json.Marshal(rc.Change.Before)
-	wasOpen := strings.Contains(string(before), "0.0.0.0/0") || strings.Contains(string(before), `"::/0"`)
-	isOpen := strings.Contains(s, `"0.0.0.0/0"`) || strings.Contains(s, `"::/0"`)
-	if isOpen && !wasOpen && (hasPrefixAny(rc.Type, []string{"aws_security_group", "aws_vpc_security_group_ingress", "aws_network_acl", "google_compute_firewall", "azurerm_network_security"})) {
+	after, _ := rc.Change.After.(map[string]any)
+	prior, _ := rc.Change.Before.(map[string]any)
+	if openInbound(rc.Type, after) && !openInbound(rc.Type, prior) {
 		return true
 	}
 	for _, k := range []string{`"publicly_accessible":true`, `"acl":"public-read"`, `"acl":"public-read-write"`, `"public_network_access_enabled":true`, `"allow_blob_public_access":true`, `"block_public_acls":false`, `"restrict_public_buckets":false`} {
 		if strings.Contains(s, k) && !strings.Contains(string(before), k) {
 			return true
+		}
+	}
+	return false
+}
+
+// openInbound reports whether a firewall resource admits traffic from
+// anywhere. Egress to anywhere is the AWS default and opens nothing.
+func openInbound(typ string, v map[string]any) bool {
+	if v == nil {
+		return false
+	}
+	anywhere := func(x any) bool {
+		data, _ := json.Marshal(x)
+		t := string(data)
+		if strings.HasPrefix(typ, "azurerm_") && (strings.Contains(t, `"*"`) || strings.Contains(t, `"Internet"`)) {
+			return true
+		}
+		return strings.Contains(t, `"0.0.0.0/0"`) || strings.Contains(t, `"::/0"`)
+	}
+	switch {
+	case typ == "aws_security_group", typ == "aws_network_acl", typ == "aws_default_security_group":
+		return anywhere(v["ingress"])
+	case typ == "aws_security_group_rule":
+		return v["type"] == "ingress" && (anywhere(v["cidr_blocks"]) || anywhere(v["ipv6_cidr_blocks"]))
+	case typ == "aws_network_acl_rule":
+		return v["egress"] != true && anywhere(v["cidr_block"])
+	case typ == "aws_vpc_security_group_ingress_rule":
+		return anywhere(v["cidr_ipv4"]) || anywhere(v["cidr_ipv6"])
+	case typ == "google_compute_firewall":
+		return v["direction"] != "EGRESS" && anywhere(v["source_ranges"])
+	case typ == "azurerm_network_security_rule":
+		return v["direction"] != "Outbound" && (anywhere(v["source_address_prefix"]) || anywhere(v["source_address_prefixes"]))
+	case typ == "azurerm_network_security_group":
+		rules, _ := v["security_rule"].([]any)
+		for _, r := range rules {
+			if m, ok := r.(map[string]any); ok && openInbound("azurerm_network_security_rule", m) {
+				return true
+			}
 		}
 	}
 	return false
