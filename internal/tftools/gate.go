@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -516,16 +517,24 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
-	// 5. New suppression comments must carry a reason.
+	// 5. New suppression comments must carry a reason. New means not in
+	// the file before the turn, or, for a review or a check outside a
+	// turn, not in the file at the base revision.
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			continue
 		}
-		orig, _, _ := g.Env.Checkpoints.Original(f)
+		orig, known := g.before(ctx, f)
 		for i, line := range strings.Split(string(src), "\n") {
 			mm := suppressionRE.FindStringSubmatch(line)
 			if mm == nil || strings.Contains(orig, strings.TrimSpace(line)) {
+				continue
+			}
+			if !known && !strings.Contains(strings.ToUpper(mm[1]), "TFY-GEN-") {
+				// Nothing tells old from new (no turn, no git): suppressions
+				// are listed, not blamed.
+				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
 				continue
 			}
 			reason := strings.TrimSpace(strings.TrimLeft(mm[2], ":# -"))
@@ -692,3 +701,44 @@ func (t CheckTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 // mockTypeErrorRE finds plan errors about the type of a for_each value,
 // which mock values cannot cause (a list where a set or map is needed).
 var mockTypeErrorRE = regexp.MustCompile(`(?s)Invalid for_each (set )?argument.*you have provided a (value of type|set containing type)`)
+
+// before returns a file's content before the change: from the turn's
+// checkpoints, else from git at the base revision (HEAD by default); a
+// file git does not have at that revision is new. known is false when
+// neither can tell.
+func (g *Gate) before(ctx context.Context, f string) (string, bool) {
+	if g.Env != nil && g.Env.Checkpoints != nil {
+		if orig, _, tracked := g.Env.Checkpoints.Original(f); tracked {
+			return orig, true
+		}
+	}
+	real, err := filepath.EvalSymlinks(f)
+	if err != nil {
+		return "", false
+	}
+	dir := filepath.Dir(real)
+	top, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return "", false
+	}
+	root := strings.TrimSpace(string(top))
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	ref := g.BaseRef
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", ref).Run() != nil {
+		return "", true // no commits yet: everything is new
+	}
+	data, err := exec.CommandContext(ctx, "git", "-C", root, "show", ref+":"+filepath.ToSlash(rel)).Output()
+	if err != nil {
+		return "", true // not in the base revision: a new file
+	}
+	return string(data), true
+}
