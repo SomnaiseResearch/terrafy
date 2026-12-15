@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
   test` files on each mutant and reports the mutation score and the mistakes no test noticed. It refuses tests that would
   create real resources. `/test` has the agent write plan-only tests with mock providers and strengthen them until the
   score stops improving.
+- The sandbox plans again after every apply. A configuration that converged plans no changes; whatever the second plan
+  still changes is a perpetual diff that every later plan would show, and the agent gets each such resource with the
+  changed attributes and the usual causes.
 - TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
   Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
   image. A registry port (`registry:5000/app`) is not taken for a tag.
