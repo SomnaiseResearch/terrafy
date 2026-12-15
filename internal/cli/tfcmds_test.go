@@ -97,3 +97,46 @@ func TestScanNeedsAScanner(t *testing.T) {
 		t.Errorf("no scanner ran: got %v", err)
 	}
 }
+
+// TestInvalidFlagValues: a value a flag does not take fails with the
+// values it does take, instead of being ignored.
+func TestInvalidFlagValues(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("output \"x\" {\n  value = 1\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Without terraform on PATH a lookup that got past the check fails for
+	// another reason instead of downloading a provider.
+	t.Setenv("PATH", t.TempDir())
+	cases := []struct {
+		cmd  func() *cobra.Command
+		args []string
+		want string
+	}{
+		{newScanCmd, []string{dir, "--tools", "policy", "--format", "xml"}, `invalid --format "xml": use text, json or sarif`},
+		{newScanCmd, []string{dir, "--tools", "policy", "--min-severity", "severe"}, `invalid --min-severity "severe": use critical, high, medium, low or info`},
+		{newScanCmd, []string{dir, "--tools", "policy", "--fail-on", "HIGH"}, `invalid --fail-on "HIGH": use critical, high, medium, low or info`},
+		{newGraphCmd, []string{dir, "--format", "dot"}, `invalid --format "dot": use tree or mermaid`},
+		{newPolicyCmd, []string{dir, "--profile", "strict"}, `invalid --profile "strict": use baseline or cis`},
+		{newPolicyCmd, []string{dir, "--profile", "off"}, `invalid --profile "off": use baseline or cis`},
+		{newSchemaCmd, []string{"aws_s3_bucket", "--dir", dir, "--kind", "resources"}, `invalid --kind "resources": use resource, data, ephemeral or provider`},
+		{newDocsCmd, []string{"aws_s3_bucket", "--section", "argument"}, `invalid --section "argument": use all, example, arguments, attributes or import`},
+	}
+	for _, c := range cases {
+		cmd := c.cmd()
+		_, err := runCmd(t, cmd, c.args...)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%s %s: got %v, want %q", cmd.Name(), strings.Join(c.args, " "), err, c.want)
+		}
+	}
+	// The defaults and the values the help lists still work.
+	for _, args := range [][]string{{dir, "--tools", "policy", "--format", "json", "--min-severity", "info", "--fail-on", "critical"}, {dir, "--format", "mermaid"}} {
+		cmd := newScanCmd()
+		if args[1] == "--format" {
+			cmd = newGraphCmd()
+		}
+		if _, err := runCmd(t, cmd, args...); err != nil {
+			t.Errorf("%s %s: %v", cmd.Name(), strings.Join(args, " "), err)
+		}
+	}
+}

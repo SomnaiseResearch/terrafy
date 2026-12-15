@@ -88,7 +88,16 @@ func newScanCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			if err := knownScanners(only); err != nil {
+			failOnErr := error(nil)
+			if failOn != "" {
+				failOnErr = oneOf("fail-on", failOn, severities...)
+			}
+			if err := firstError(
+				oneOf("format", format, "text", "json", "sarif"),
+				oneOf("min-severity", minSev, severities...),
+				failOnErr,
+				knownScanners(only),
+			); err != nil {
 				return err
 			}
 			dir := "."
@@ -268,6 +277,11 @@ func newPolicyCmd() *cobra.Command {
 		Short: "Evaluate the Rego policy pack (inspired by the CIS benchmarks) on a module",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// off, which the configuration knows, would run nothing here
+			// and report no violations.
+			if err := oneOf("profile", profile, "baseline", "cis"); err != nil {
+				return err
+			}
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]
@@ -455,6 +469,9 @@ func newSchemaCmd() *cobra.Command {
 		Short: "Show the exact schema of a resource, data source or provider for the locked provider version",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := oneOf("kind", kind, "resource", "data", "ephemeral", "provider"); err != nil {
+				return err
+			}
 			e, _, err := engineFor(cmd.Context(), dir)
 			if err != nil {
 				return err
@@ -477,6 +494,9 @@ func newDocsCmd() *cobra.Command {
 		Short: "Show registry documentation for a resource, data source, function or guide",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := oneOf("section", section, "all", "example", "arguments", "attributes", "import"); err != nil {
+				return err
+			}
 			e, _, err := engineFor(cmd.Context(), ".")
 			if err != nil {
 				return err
@@ -638,6 +658,9 @@ func newGraphCmd() *cobra.Command {
 		Short: "Show the resources of a module as a dependency tree (or as a Mermaid flowchart)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := oneOf("format", format, "tree", "mermaid"); err != nil {
+				return err
+			}
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]

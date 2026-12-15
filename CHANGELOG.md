@@ -78,6 +78,9 @@ All notable changes to this project are documented here. The format follows
   a passed quality gate.
 - `terrafy scan` fails when no scanner could run or `--tools` names an unknown scanner, instead of reporting no
   findings.
+- Flag values the commands do not take fail with the values they do take: `scan --format`, `--min-severity` and
+  `--fail-on`, `graph --format`, `policy --profile` (`off` too, which would run nothing), `schema --kind` and
+  `docs --section`.
 
 ## [0.1.0] - 2026-12-15
 
