@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
   cloud keys instead of OIDC, `terraform init` without `-lockfile=readonly`, applies on pull request triggers, a
   `pull_request_target` checkout of the pull request's code, jobs without token permissions, and applies without a saved
   plan. The agent sees each finding with its line and the fix.
+- `terrafy rehearse [dir] --base origin/main` applies the base version of a module in the local AWS sandbox, then plans
+  and applies the working tree on top of that state, plans once more and destroys everything. It shows what a change does
+  to infrastructure that already exists: forced replacements, failures only an apply finds, perpetual diffs. Exit code 2
+  when the change replaces or deletes something critical or fails to apply.
 - `terrafy review` checks a changed module's interface: it compares variables, outputs and `moved` blocks with the base,
   and checks every module in the repository that calls it. A caller that sets a removed variable, misses a new required
   one or reads a removed output blocks the review with its file and line; changed types and defaults and removed `moved`
