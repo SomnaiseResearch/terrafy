@@ -24,6 +24,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 12 (SSH on Azure and Google Cloud, 3 runs each) | 2026-12-15 | full | 6/6 | 36.0 | 181 s | 713k (96%) |
 | 13 (unmanage a bucket, 3 runs each) | 2026-12-15 | bare | 3/3 | 7.7 | 14 s | 28k (85%) |
 | 13 (unmanage a bucket, 3 runs each) | 2026-12-15 | full | 3/3 | 8.0 | 31 s | 62k (86%) |
+| 14 (five judgment tasks at low reasoning effort, 2 runs each) | 2026-12-15 | bare | 5/10 | 9.5 | 28 s | 56k (92%) |
+| 14 (five judgment tasks at low reasoning effort, 2 runs each) | 2026-12-15 | full | 10/10 | 16.3 | 62 s | 165k (91%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -51,6 +53,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **The SSH difference holds on Azure, not on Google Cloud.** Round 12 asked for a web server the user can SSH into on Azure (new task `implicit-azure-vm-web`) and for an SSH-reachable VM on Google Cloud, three times per variant. On Azure the baseline admitted SSH from the internet in all three runs (TFY-AZ-006), Terrafy in none; on Google Cloud both variants restricted it every time. Over AWS and Azure the baseline opened SSH to the internet in eight of eight web server runs.
 
 - **Handing a resource to another project is known.** Round 13 (`state-unmanage-bucket`): both variants used a `removed` block with `destroy = false` in all three runs, so the bucket left the state and stayed in AWS.
+
+- **The weaker the model works, the more Terrafy helps.** No smaller DeepSeek model was available, so round 14 ran DeepSeek Flash at low reasoning effort on five judgment tasks (open SSH on AWS and Azure, a dictated password, two implicit state refactors), two runs each. Terrafy passed all 10 runs; the baseline 5 of 10: it opened SSH to the internet three times, renamed three resources without `moved` blocks (all three would be destroyed and recreated), and wrote the dictated password into `terraform.tfvars` next to an unencrypted database. At high effort the same tasks separated the variants only on SSH.
 
 ## Next
 

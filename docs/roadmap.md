@@ -18,7 +18,7 @@ The full history is in `evals/results/README.md`. In short:
 
 **Build:**
 - More state tasks: provider upgrades with state, moves across nested modules, renames that force replacement.
-- A weaker model next to a strong one: grounding should help weaker models more.
+- A weaker model next to a strong one: at low reasoning effort the gap grew from SSH alone to 10/10 against 5/10 (round 14); a smaller model would show more.
 
 ### 2. HCP Terraform runs
 **Bottleneck:** Teams that plan in HCP Terraform, Spacelift or Atlantis see Terrafy's checks only locally.
