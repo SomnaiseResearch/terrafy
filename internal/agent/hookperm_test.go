@@ -84,3 +84,15 @@ func TestReminderCannotBeClosedFromInside(t *testing.T) {
 		t.Fatalf("reminder tags inside the text survived:\n%s", got)
 	}
 }
+
+// TestClearForgetsTheGoal: /clear starts a fresh conversation; the old
+// goal must not judge the next prompt.
+func TestClearForgetsTheGoal(t *testing.T) {
+	a, _, _, _ := newTestAgent(t)
+	a.SetGoal("all tests pass", 3)
+	a.Remind("about the old conversation")
+	a.Clear()
+	if a.CurrentGoal() != nil || a.takeReminders() != "" {
+		t.Fatal("clear kept the goal or the reminders")
+	}
+}

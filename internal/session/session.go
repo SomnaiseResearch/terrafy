@@ -104,8 +104,35 @@ func Open(path string) (*Session, []llm.Message, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// A crash can leave a torn last line without a newline; the next record
+	// would join it and be lost on the next replay.
+	if !endsWithNewline(path) {
+		if _, err := f.WriteString("\n"); err != nil {
+			f.Close()
+			return nil, nil, err
+		}
+	}
 	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	return &Session{ID: id, Path: path, f: f}, history, nil
+}
+
+// endsWithNewline reports whether a non-empty file ends with a newline;
+// an empty or unreadable file counts as ending with one.
+func endsWithNewline(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return true
+	}
+	b := make([]byte, 1)
+	if _, err := f.ReadAt(b, st.Size()-1); err != nil {
+		return true
+	}
+	return b[0] == '\n'
 }
 
 // Replay reads a session file and rebuilds the conversation.

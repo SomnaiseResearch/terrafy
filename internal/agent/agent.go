@@ -287,10 +287,24 @@ func (a *Agent) Busy() bool {
 // Clear starts a fresh conversation.
 func (a *Agent) Clear() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.history = nil
 	a.lastCtx = 0
 	a.changed = map[string]bool{}
+	// Everything that belonged to the old conversation goes too: a goal
+	// would judge the next, unrelated prompt; reminders, pending context
+	// edits and archived ids refer to messages that no longer exist.
+	a.goal = nil
+	a.reminders = nil
+	a.pending = nil
+	a.archive = map[string]string{}
+	a.gateRound = 0
+	a.gateFailed = nil
+	rec := a.opts.Recorder
+	a.mu.Unlock()
+	// A resumed session starts from the cleared state, not the old talk.
+	if r, ok := rec.(interface{ RecordHistory([]llm.Message) error }); ok {
+		_ = r.RecordHistory([]llm.Message{})
+	}
 }
 
 // ErrBusy is returned when Run is called while the agent is running.
