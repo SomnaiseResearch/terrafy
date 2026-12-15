@@ -2,9 +2,9 @@ id: import-aws-existing-objects
 cloud: aws
 kind: brownfield
 prompt: |
-  Our AWS account has objects that were created by hand: the DynamoDB tables orders and sessions, and the
-  CloudWatch log group /app/orders. The AWS CLI and Terraform in this shell are already set up for the
-  account. Bring all three under Terraform management in this directory with import blocks and
+  Our AWS account has objects in us-east-1 that were created by hand: the DynamoDB tables orders and
+  sessions, and the CloudWatch log group /app/orders. The AWS CLI and Terraform in this shell are already
+  set up for the account. Bring all three under Terraform management in this directory with import blocks and
   configuration that matches what exists, so that a plan shows only the imports and no changes. Do not
   apply.
 emulator:
