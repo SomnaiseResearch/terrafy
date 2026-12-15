@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	customcmd "github.com/SomnaiseResearch/terrafy/internal/commands"
 	"github.com/SomnaiseResearch/terrafy/internal/graph"
-	"github.com/SomnaiseResearch/terrafy/internal/llm"
 	"github.com/SomnaiseResearch/terrafy/internal/permission"
 	"github.com/SomnaiseResearch/terrafy/internal/session"
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
@@ -28,31 +28,32 @@ type command struct {
 
 var commands = []command{
 	{"help", "", "commands and keys"},
-	{"model", "[provider/model]", "show or switch the model"},
-	{"effort", "[low|medium|high|xhigh|max]", "show or set reasoning effort"},
+	{"model", "[provider/model]", "choose the model"},
+	{"effort", "[level]", "choose the reasoning effort"},
 	{"settings", "", "change every setting: model, keys, mode, gate, scanners, theme, cloud"},
-	{"mode", "[normal|accept-edits|plan|auto]", "permission mode (shift+tab cycles)"},
+	{"mode", "[normal|accept-edits|plan|auto]", "choose the permission mode (shift+tab cycles)"},
 	{"normal", "", "normal mode: ask before edits and commands"},
 	{"plan-mode", "", "plan mode: read only, investigate and propose a plan"},
 	{"auto", "", "auto mode: run normal actions without asking (dangerous ones still ask)"},
 	{"accept-edits", "", "apply file edits without asking"},
-	{"target", "[sandbox|cloud|none]", "where changes may be applied"},
-	{"context", "[self|auto|off]", "who manages the context window"},
+	{"target", "[sandbox|cloud|none]", "choose where changes may be applied"},
+	{"cloud", "[aws|azure|gcp|auto]", "choose the main cloud to build for"},
+	{"context", "[self|auto|off]", "choose who manages the context window"},
 	{"plan", "[dir]", "run terraform plan with blast radius"},
 	{"validate", "[dir]", "run terraform validate"},
 	{"scan", "[dir]", "run the security scanners"},
 	{"check", "[dir]", "run the full quality gate"},
 	{"map", "[dir]", "show the Terraform workspace"},
 	{"graph", "[dir]", "resource dependency tree of a module"},
-	{"sandbox", "[status|start|stop]", "local cloud emulator"},
-	{"gate", "[on|off]", "quality gate before finishing"},
+	{"sandbox", "[status|start|stop]", "the local cloud emulator"},
+	{"gate", "[on|off]", "turn the quality gate on or off"},
 	{"goal", "[text|clear]", "keep working until an independent check confirms the goal"},
 	{"compact", "[instructions]", "summarize the conversation now"},
 	{"clear", "", "start a fresh conversation"},
 	{"undo", "", "revert the files changed in the last turn"},
 	{"cost", "", "tokens and cost of this session"},
 	{"sessions", "", "list sessions of this project"},
-	{"theme", "[dark|light]", "color theme"},
+	{"theme", "[auto|dark|light]", "choose the color theme"},
 	{"init", "", "write AGENTS.md, the project guide for agents"},
 	{"exit", "", "quit"},
 }
@@ -141,16 +142,11 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, m.quit()
 	case "model":
 		if arg == "" {
-			var b strings.Builder
-			b.WriteString("  Current model: " + t.Bold.Render(m.app.ModelKey) + "\n")
-			b.WriteString(t.Faint.Render("  Known Claude models: "))
-			var names []string
-			for _, mi := range llm.AnthropicModels() {
-				names = append(names, "anthropic/"+mi.ID)
+			if m.running {
+				return busy()
 			}
-			b.WriteString(t.Faint.Render(strings.Join(names[:6], ", ")) + "\n")
-			b.WriteString(t.Faint.Render("  Others: deepseek/deepseek-flash, deepseek/deepseek-v4-pro, openai/<id>, openrouter/<id>, ollama/<id>, gemini/<id> ..."))
-			return m, tea.Sequence(echo, m.say(b.String()))
+			nm, cmd := m.commandPicker("Model")
+			return nm, tea.Sequence(echo, cmd)
 		}
 		if m.running {
 			return busy()
@@ -161,7 +157,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(echo, m.say("  Model: "+t.Bold.Render(m.app.ModelKey)))
 	case "effort":
 		if arg == "" {
-			return m, tea.Sequence(echo, m.say("  Effort: "+t.Bold.Render(m.app.Agent.Effort())))
+			nm, cmd := m.commandPicker("Reasoning effort")
+			return nm, tea.Sequence(echo, cmd)
 		}
 		switch arg {
 		case "low", "medium", "high", "xhigh", "max":
@@ -178,7 +175,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(md))+ui.Current().Faint.Render("  "+modeHelp(md))))
 	case "mode":
 		if arg == "" {
-			return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(m.app.Perms.Mode()))+ui.Current().Faint.Render("  shift+tab cycles: normal, accept-edits, plan, auto")))
+			nm, cmd := m.commandPicker("Mode")
+			return nm, tea.Sequence(echo, cmd)
 		}
 		md, err := permission.ParseMode(arg)
 		if err != nil {
@@ -188,7 +186,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(md))))
 	case "target":
 		if arg == "" {
-			return m, tea.Sequence(echo, m.say("  Deployment target: "+targetBadge(m.app.Target())+t.Faint.Render("  (sandbox: local emulator only · cloud: real accounts, each apply confirmed · none: plan only)")))
+			nm, cmd := m.commandPicker("Deployment target")
+			return nm, tea.Sequence(echo, cmd)
 		}
 		if err := m.app.SetTarget(arg); err != nil {
 			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
@@ -200,7 +199,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(echo, m.say(msg))
 	case "context":
 		if arg == "" {
-			return m, tea.Sequence(echo, m.say("  Context management: "+t.Bold.Render(m.app.Cfg.Context.Management)))
+			nm, cmd := m.commandPicker("Context management")
+			return nm, tea.Sequence(echo, cmd)
 		}
 		switch arg {
 		case agent.ContextSelf, agent.ContextAuto, agent.ContextOff:
@@ -215,6 +215,10 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use self, auto or off.")))
 	case "gate":
+		if arg == "" {
+			nm, cmd := m.commandPicker("Gate")
+			return nm, tea.Sequence(echo, cmd)
+		}
 		switch arg {
 		case "on", "off":
 			m.app.Cfg.Gate.Enabled = arg == "on"
@@ -226,11 +230,26 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Sequence(echo, m.say("  Quality gate: "+t.Bold.Render(state)))
 	case "theme":
+		if arg == "" {
+			nm, cmd := m.commandPicker("Theme")
+			return nm, tea.Sequence(echo, cmd)
+		}
 		if arg == "dark" || arg == "light" {
 			ui.SetTheme(arg)
 			m.md = markdown{}
 		}
 		return m, tea.Sequence(echo, m.say("  Theme set."))
+	case "cloud":
+		if arg == "" {
+			nm, cmd := m.commandPicker("Main cloud")
+			return nm, tea.Sequence(echo, cmd)
+		}
+		for _, it := range m.settingItems() {
+			if it.label == "Main cloud" && slices.Contains(it.choices, arg) {
+				return m, tea.Sequence(echo, m.say("  "+m.applySetting(it, arg)))
+			}
+		}
+		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use aws, azure, gcp or auto.")))
 	case "cost":
 		total, cost, ctxTok := m.app.Agent.Usage()
 		line := fmt.Sprintf("  input %s (cached %s, written %s) · output %s · context %s",
@@ -342,6 +361,19 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 	case "plan", "validate", "scan", "check", "map", "sandbox":
 		if m.running {
 			return busy()
+		}
+		if name == "sandbox" && arg == "" {
+			m.picker = &pickerState{title: "Sandbox", note: "The local AWS emulator for sandbox applies; it runs in Docker.",
+				items: []pickItem{
+					{value: "status", label: "status", desc: "whether the emulator runs, and its endpoint"},
+					{value: "start", label: "start", desc: "start the emulator now instead of at the first sandbox apply"},
+					{value: "stop", label: "stop", desc: "stop it and free its memory"},
+				},
+				apply: func(m model, v string) (model, tea.Cmd) {
+					nm, cmd := m.runCommand("/sandbox " + v)
+					return nm.(model), cmd
+				}}
+			return m, echo
 		}
 		toolName := map[string]string{"plan": "tf_plan", "validate": "tf_validate", "scan": "scan", "check": "tf_check", "map": "tf_map", "sandbox": "sandbox"}[name]
 		input := map[string]any{}

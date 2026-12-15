@@ -50,15 +50,16 @@ terrafy -c                          # continue the last session in this project
 
 The exit code is 0 when the task is done, 1 on an error, and 2 when the run ended without finishing: a `--goal` the check did not confirm, `max_turns` reached, an interrupt or a refusal.
 
-Inside the interface, type `/` for commands:
+Inside the interface, type `/` for commands. The menu lists the commands that match what you typed; up and down choose, tab completes, enter runs. A command that takes a value opens a list of the values when you give none, each with what it does, the current one marked; `/effort high` sets it directly.
 
 | Command | What it does |
 |---|---|
-| `/model` | Show or switch the model |
-| `/settings` | Change every setting: model, API keys, mode, gate, scanners, theme |
-| `/effort` | Set the reasoning effort |
-| `/mode` | Set the permission mode (shift+tab cycles) |
+| `/model` | Choose the model: the models of the providers that have a key, or any `provider/model` |
+| `/settings` | Every setting by section (model, API keys, permissions, quality gate, context, interface, sandbox, cloud); type to search |
+| `/effort` | Choose the reasoning effort; the list shows the levels the model accepts |
+| `/mode` | Choose the permission mode (shift+tab cycles) |
 | `/target` | Choose where changes may be applied |
+| `/cloud` | Choose the main cloud to build for when a request names none |
 | `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
 | `/sandbox` | Show, start or stop the local emulator |
 | `/goal` | Keep working until an independent check confirms a goal |

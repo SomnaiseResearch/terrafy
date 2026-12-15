@@ -71,10 +71,12 @@ type model struct {
 	screen *screenState
 	// settings is the open /settings panel.
 	settings *settingsState
-	input    textarea.Model
-	spin     spinner.Model
-	md       markdown
-	cancel   context.CancelFunc
+	// picker is an open selection list (/effort, /model, a setting).
+	picker *pickerState
+	input  textarea.Model
+	spin   spinner.Model
+	md     markdown
+	cancel context.CancelFunc
 
 	running bool
 	// The model is copied on every update, so the stream buffers are
@@ -380,14 +382,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollBy(-max(m.height-8, 3))
 			return m, nil
 		}
-		if m.settings != nil && m.approval == nil && m.question == nil {
-			return m.settingsKey(msg)
-		}
-		if m.approval != nil {
+		switch {
+		case m.approval != nil:
 			return m.approvalKey(msg)
-		}
-		if m.question != nil {
+		case m.question != nil:
 			return m.questionKey(msg)
+		case m.picker != nil:
+			return m.pickerKey(msg)
+		case m.settings != nil:
+			return m.settingsKey(msg)
 		}
 		return m.key(msg)
 	}
@@ -808,6 +811,8 @@ func (m model) View() tea.View {
 		b.WriteString(m.approvalView(w) + "\n")
 	} else if m.question != nil {
 		b.WriteString(m.questionView(w) + "\n")
+	} else if m.picker != nil {
+		b.WriteString(m.pickerView(w))
 	} else if m.settings != nil {
 		b.WriteString(m.settingsView(w))
 	} else {
@@ -890,11 +895,20 @@ func (m model) paste(text string) (tea.Model, tea.Cmd) {
 			st.typed += pastedLine(text)
 		}
 		return m, nil
+	case m.picker != nil:
+		if p := m.picker; p.filterable {
+			p.filter += pastedLine(text)
+			p.sel = 0
+		}
+		return m, nil
 	case m.settings != nil:
 		if st := m.settings; st.editing {
 			var cmd tea.Cmd
 			st.input, cmd = st.input.Update(tea.PasteMsg{Content: pastedLine(text)})
 			return m, cmd
+		} else {
+			st.filter += pastedLine(text)
+			st.choice = 0
 		}
 		return m, nil
 	}

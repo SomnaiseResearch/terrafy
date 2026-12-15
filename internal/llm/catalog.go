@@ -156,6 +156,23 @@ func AnthropicModels() []ModelInfo {
 	return out
 }
 
+// KnownModels returns the models this build knows for a provider, with the
+// provider set; other providers list their own.
+func KnownModels(provider string) []ModelInfo {
+	switch provider {
+	case "anthropic":
+		return AnthropicModels()
+	case "deepseek":
+		out := make([]ModelInfo, len(deepseekModels))
+		for i, m := range deepseekModels {
+			m.Provider = provider
+			out[i] = m
+		}
+		return out
+	}
+	return nil
+}
+
 // SplitModel splits "provider/model" into its parts. A bare model id is
 // assigned to a provider by its name.
 func SplitModel(s string) (provider, model string) {

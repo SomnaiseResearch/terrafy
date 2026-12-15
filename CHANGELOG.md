@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Commands that take a value (`/model`, `/effort`, `/mode`, `/target`, `/context`, `/gate`, `/theme`, `/sandbox`)
+  open a list of the values when typed without one: what each value does, the current one marked, chosen with the
+  arrows, a digit or by typing to filter. `/model` lists the models of the providers that have a key with their
+  context window and price; `/effort` lists only the levels the current model accepts.
+- A main cloud (`/cloud`, `cloud.main`): the cloud Terrafy builds for when a request names none, instead of asking.
+
+### Changed
+
+- `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
+  off settings with enter, opens a list for the others, and searches every section as you type.
+
 ## [0.1.0] - 2026-12-15
 
 The first release.
