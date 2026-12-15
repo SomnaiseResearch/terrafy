@@ -6,7 +6,7 @@ description: "Detect and resolve drift between Terraform code, state and the rea
 
 Drift means the real infrastructure no longer matches state and code, usually after manual changes in a console or by another tool.
 
-1. Detect: `tf_plan` with refresh_only=true lists resources changed outside Terraform (drift section) without proposing changes.
+1. Detect: `tf_plan` with refresh_only=true lists resources changed outside Terraform (drift section) without proposing changes. Each drifted resource carries a risk: a data store deleted outside Terraform is critical (recreating it does not restore data), changed security settings are high, tag-only changes are low. Start with the highest risk.
 2. For each drifted resource decide with the user:
    - The manual change is wanted: update the code to match (the next normal plan must show no changes), or `ignore_changes` for attributes another system owns (for example autoscaling desired counts).
    - The manual change is not wanted: the next normal plan reverts it; explain exactly what will change.
