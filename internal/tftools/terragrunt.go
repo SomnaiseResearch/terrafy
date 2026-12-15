@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	tfjson "github.com/hashicorp/terraform-json"
 
+	"github.com/SomnaiseResearch/terra/internal/proc"
 	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 )
@@ -66,6 +67,9 @@ func runTerragrunt(ctx context.Context, unit string, timeout time.Duration, args
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, args...)
 	cmd.Dir = unit
+	// Terragrunt runs terraform: stop both, gently first, so a state lock
+	// is released and nothing keeps running after a cancel.
+	proc.Terraform(cmd)
 	cmd.Env = append(os.Environ(), "TF_IN_AUTOMATION=1", "TF_INPUT=0", "TG_NON_INTERACTIVE=true", "TERRAGRUNT_NON_INTERACTIVE=true", "NO_COLOR=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

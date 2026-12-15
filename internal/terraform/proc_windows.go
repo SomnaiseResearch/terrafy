@@ -4,7 +4,8 @@ package terraform
 
 import (
 	"os/exec"
-	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/proc"
 )
 
-func setPgid(cmd *exec.Cmd) { cmd.WaitDelay = 15 * time.Second }
+func setPgid(cmd *exec.Cmd) { proc.Terraform(cmd) }

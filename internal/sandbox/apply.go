@@ -62,7 +62,9 @@ func copyTree(src, dst string) error {
 			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
 		}
 		name := d.Name()
-		if strings.Contains(name, ".tfstate") || strings.HasSuffix(name, ".tfplan") || d.Type()&fs.ModeSymlink != 0 {
+		// State, plans and .env files hold secrets the sandbox never needs.
+		if strings.Contains(name, ".tfstate") || strings.HasSuffix(name, ".tfplan") || d.Type()&fs.ModeSymlink != 0 ||
+			name == ".env" || strings.HasPrefix(name, ".env.") {
 			return nil
 		}
 		info, err := d.Info()
@@ -74,7 +76,8 @@ func copyTree(src, dst string) error {
 			return nil
 		}
 		defer in.Close()
-		out, err := os.Create(filepath.Join(dst, rel))
+		// The file keeps its mode: scripts stay executable.
+		out, err := os.OpenFile(filepath.Join(dst, rel), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
 		if err != nil {
 			return err
 		}
@@ -170,7 +173,19 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	}
 	copyRoot := filepath.Join(o.WorkDir, fmt.Sprintf("run-%d", time.Now().UnixNano()))
 	res.CopyDir = copyRoot
+	// The copy goes away unless it holds the state of objects still in
+	// the emulator (kept on purpose, or a destroy that failed).
+	cleaned := true
+	defer func() {
+		if !o.Keep && cleaned {
+			_ = os.RemoveAll(copyRoot)
+			res.CopyDir = ""
+		}
+	}()
 	progress("Copying the project into the sandbox workspace")
+	if err := os.MkdirAll(copyRoot, 0o700); err != nil {
+		return fail("copy", err, "")
+	}
 	if err := copyTree(o.Root, copyRoot); err != nil {
 		return fail("copy", err, "")
 	}
@@ -214,7 +229,9 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	out, err = runClean(ctx, r, dir, env, progress, args...)
 	res.ApplyLog = tail(outText(out), 6000)
 	if err != nil || out.ExitCode != 0 {
-		_ = destroy(ctx, r, dir, env, o, progress)
+		// A partial apply leaves objects: destroy them even when the run
+		// was cancelled or timed out.
+		cleaned = destroy(cleanupContext(ctx), r, dir, env, o, progress) == nil
 		return fail("apply", errOr(err, out), outText(out))
 	}
 	res.Applied = true
@@ -229,10 +246,19 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 		res.VerifyLog += "$ " + v + "\n" + vout + "\n"
 	}
 	if !o.Keep {
-		res.Destroyed = destroy(ctx, r, dir, env, o, progress) == nil
+		res.Destroyed = destroy(cleanupContext(ctx), r, dir, env, o, progress) == nil
+		cleaned = res.Destroyed
 	}
 	res.Duration = time.Since(start)
 	return res
+}
+
+// cleanupContext outlives a cancelled run for up to three minutes, long
+// enough to destroy what an apply created in the emulator.
+func cleanupContext(ctx context.Context) context.Context {
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+	context.AfterFunc(c, cancel)
+	return c
 }
 
 func destroy(ctx context.Context, r *terraform.Runner, dir string, env []string, o ApplyOptions, progress func(string)) error {
@@ -324,6 +350,9 @@ func runClean(ctx context.Context, r *terraform.Runner, dir string, env []string
 	defer cancel()
 	cmd := exec.CommandContext(cctx, r.Bin.Path, args...)
 	cmd.Dir = dir
+	// SIGINT first: Terraform writes the sandbox state before it exits, so
+	// a cancelled apply can still be destroyed.
+	proc.Terraform(cmd)
 	full := append([]string{}, env...)
 	full = append(full, "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1", "NO_COLOR=1")
 	if r.PluginCacheDir != "" {

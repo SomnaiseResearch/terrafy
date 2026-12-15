@@ -4,20 +4,10 @@ package terraform
 
 import (
 	"os/exec"
-	"syscall"
-	"time"
+
+	"github.com/SomnaiseResearch/terra/internal/proc"
 )
 
-func setPgid(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		// SIGINT lets Terraform release state locks before exiting.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
-		time.AfterFunc(10*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-		return nil
-	}
-	cmd.WaitDelay = 15 * time.Second
-}
+// setPgid runs Terraform in its own process group; SIGINT lets it release
+// state locks before it exits.
+func setPgid(cmd *exec.Cmd) { proc.Terraform(cmd) }

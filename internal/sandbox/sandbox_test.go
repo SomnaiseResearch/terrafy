@@ -102,11 +102,15 @@ resource "aws_s3_bucket_versioning" "logs" {
 	}
 	cache := os.Getenv("TF_PLUGIN_CACHE_DIR")
 	r := &terraform.Runner{Bin: bin, PluginCacheDir: cache}
-	res := Apply(ctx, r, inst, ApplyOptions{Root: root, ModuleDir: mod, WorkDir: t.TempDir(),
+	work := t.TempDir()
+	res := Apply(ctx, r, inst, ApplyOptions{Root: root, ModuleDir: mod, WorkDir: work,
 		Verify: verify})
 	t.Log("\n" + res.Summary())
 	if !res.Applied {
 		t.Fatalf("apply failed: %s", res.Error)
+	}
+	if entries, _ := os.ReadDir(work); res.Destroyed && len(entries) > 0 {
+		t.Errorf("the project copy stayed after a clean destroy: %v", entries)
 	}
 	if !res.Destroyed {
 		t.Errorf("destroy failed")
