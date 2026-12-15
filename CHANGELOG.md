@@ -97,6 +97,9 @@ All notable changes to this project are documented here. The format follows
 - `terraform_data` and `terraform_remote_state` belong to the provider built into Terraform
   (`terraform.io/builtin/terraform`), not to the old registry provider `hashicorp/terraform`: `terrafy schema` and
   `tf_schema` show their schema, the schema check knows them, and `terrafy docs` links Terraform's pages for them.
+- `terrafy check` prints the report without the guidance written for the agent, `terrafy schema` without the note
+  that tells the agent not to fetch the schema again, and a suppression in a `terrafy review` summary asks the
+  reviewer to check its reason instead of saying "Make sure the user agrees."
 
 ## [0.1.0] - 2026-12-15
 

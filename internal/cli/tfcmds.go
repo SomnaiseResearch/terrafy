@@ -354,7 +354,7 @@ func newCheckCmd() *cobra.Command {
 				mark := map[string]string{"pass": t.Fg(t.Success).Render("✓"), "fail": t.Fg(t.Error).Render("✗"), "skip": t.Faint.Render("–"), "note": t.Fg(t.Warning).Render("•")}[ev.GateStatus]
 				lipgloss.Println("  " + mark + " " + ev.GateStage + t.Faint.Render("  "+ev.Text))
 			})
-			fmt.Print(text)
+			fmt.Fprint(cmd.OutOrStdout(), tftools.UserReport(text))
 			if !ok {
 				return exitError{code: 2}
 			}
@@ -447,14 +447,21 @@ func newPlanCmd() *cobra.Command {
 	return cmd
 }
 
-func runToolOnce(ctx context.Context, dir string, tool tools.Tool, input map[string]any) error {
+// runToolOnce runs an agent tool for a command and prints its result;
+// forPeople, when set, rewrites what the tool says to the agent.
+func runToolOnce(cmd *cobra.Command, dir string, tool tools.Tool, input map[string]any, forPeople func(string) string) error {
+	ctx := cmd.Context()
 	_, env, err := engineFor(ctx, dir)
 	if err != nil {
 		return err
 	}
 	raw, _ := json.Marshal(input)
 	res := tool.Run(ctx, env, raw)
-	fmt.Println(res.Content)
+	text := res.Content
+	if forPeople != nil {
+		text = forPeople(text)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), text)
 	if res.IsError {
 		return exitError{code: 1}
 	}
@@ -476,7 +483,7 @@ func newSchemaCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runToolOnce(cmd.Context(), dir, tftools.SchemaTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "dir": dir, "computed": computed})
+			return runToolOnce(cmd, dir, tftools.SchemaTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "dir": dir, "computed": computed}, tftools.UserSchema)
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "resource", "resource, data, ephemeral or provider")
@@ -501,7 +508,7 @@ func newDocsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runToolOnce(cmd.Context(), ".", tftools.DocsTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "section": section})
+			return runToolOnce(cmd, ".", tftools.DocsTool{E: e}, map[string]any{"type": args[0], "kind": kind, "provider": provider, "version": version, "section": section}, nil)
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "resource", "resource, data, ephemeral, function or guide")

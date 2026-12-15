@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // runCmd runs a command with args in a Terrafy home of its own and returns
@@ -153,5 +154,31 @@ func TestSandboxRefusesUnknownOperation(t *testing.T) {
 	_, err := runCmd(t, newSandboxCmd(), "restart")
 	if err == nil || err.Error() != `unknown operation "restart": use status, up or down` {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// TestCheckPrintsNoAgentGuidance: a person who runs check gets the report
+// without the instructions written for the agent.
+func TestCheckPrintsNoAgentGuidance(t *testing.T) {
+	quietGate(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("output \"name\" {\n  value = \"x\"\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := execCmd(newCheckCmd(), dir)
+	if err != nil || !strings.Contains(out, "note: structure: main.tf:1: output \"name\" has no description") || strings.Contains(out, "Priorities:") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// TestSchemaCommandSpeaksToPeople: terrafy schema prints the schema
+// without the note that tells the agent not to fetch it again.
+func TestSchemaCommandSpeaksToPeople(t *testing.T) {
+	if _, err := terraform.Detect(context.Background(), ""); err != nil {
+		t.Skip("terraform not installed")
+	}
+	out, err := runCmd(t, newSchemaCmd(), "terraform_data", "--dir", t.TempDir())
+	if err != nil || !strings.Contains(out, "triggers_replace") || !strings.Contains(out, "(Schema of terraform.io/builtin/terraform ") || strings.Contains(out, "fetch it again") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

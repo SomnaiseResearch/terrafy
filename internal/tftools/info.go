@@ -313,9 +313,17 @@ func (t SchemaTool) one(ctx context.Context, env *tools.Env, in schemaInput) *to
 		return tools.Errorf("%s", msg)
 	}
 	text := terraform.RenderSchema(res, terraform.RenderOptions{Computed: in.Computed})
-	text += fmt.Sprintf("\n(Schema of %s %s. It stays valid for this session, also after tf_init with the same constraint, so there is no need to fetch it again.)",
-		strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)
+	text += fmt.Sprintf("\n(Schema of %s %s.%s)", strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version, schemaReuse)
 	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%s %s)", kind, in.Type, strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)}
+}
+
+// schemaReuse tells the agent not to fetch a schema again; people who run
+// terrafy schema get the schema without it (UserSchema).
+const schemaReuse = " It stays valid for this session, also after tf_init with the same constraint, so there is no need to fetch it again."
+
+// UserSchema is a schema lookup without the note meant for the agent.
+func UserSchema(text string) string {
+	return strings.ReplaceAll(text, schemaReuse, "")
 }
 
 // DocsTool reads provider documentation from the registry.

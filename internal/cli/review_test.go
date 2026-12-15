@@ -58,9 +58,9 @@ func (r *reviewRepo) commit(msg string) {
 	r.git("commit", "-q", "-m", msg)
 }
 
-// review runs terrafy review in dir, with the gate stages that run
-// terraform, scanners or downloads turned off, and returns the summary.
-func review(t *testing.T, dir string, args ...string) (string, error) {
+// quietGate gives the test a Terrafy home whose quality gate leaves out the
+// stages that run terraform, scanners or downloads.
+func quietGate(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	cfg := "[gate]\nvalidate = false\nlint = false\nsecurity = false\nmock_plan = \"off\"\n"
@@ -68,6 +68,13 @@ func review(t *testing.T, dir string, args ...string) (string, error) {
 		t.Fatal(err)
 	}
 	t.Setenv(brand.EnvVar("HOME"), home)
+}
+
+// review runs terrafy review in dir with a quiet gate and returns the
+// summary.
+func review(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	quietGate(t)
 	t.Chdir(dir)
 	return execCmd(newReviewCmd(), args...)
 }
@@ -118,5 +125,22 @@ func TestReviewReportsDeletedModule(t *testing.T) {
 	}
 	if strings.Contains(out, "No Terraform files changed") || strings.Contains(out, "aws_caller_identity") {
 		t.Errorf("deleted modules reported as no change, or a data source as destroyed:\n%s", out)
+	}
+}
+
+// TestReviewSuppressionNoteIsForPeople: a suppression the branch adds asks
+// the reviewer to check its reason; "make sure the user agrees" is for
+// the agent.
+func TestReviewSuppressionNoteIsForPeople(t *testing.T) {
+	r := newReviewRepo(t)
+	r.write("main.tf", "resource \"terraform_data\" \"site\" {\n  input = \"www\"\n}\n")
+	r.commit("base")
+	r.git("checkout", "-q", "-b", "change")
+	r.write("main.tf", "# terrafy:ignore:TFY-AWS-007 static website bucket, public by design\nresource \"terraform_data\" \"site\" {\n  input = \"www\"\n}\n")
+	r.commit("accept")
+	out, err := review(t, r.dir, "--base", "main")
+	want := "- suppression: main.tf:1 terrafy:ignore:TFY-AWS-007 (reason: static website bucket, public by design). Check that the reason holds.\n"
+	if err != nil || !strings.Contains(out, want) || strings.Contains(out, "user agrees") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
