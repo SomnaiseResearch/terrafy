@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -390,6 +392,9 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			_, source = m.ProviderFor(in.Type, "")
 		}
 	}
+	if terraform.IsBuiltinProvider(source) {
+		return builtinDocs(in.Type, category)
+	}
 	if version == "" {
 		for addr, v := range m.Locked {
 			if strings.EqualFold(addr, terraform.FullAddress(source)) {
@@ -469,6 +474,35 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		return &tools.Result{Content: env.Limit(header + terraform.DocOutline(content, 6000)), Summary: summary + " (outline)"}
 	}
 	return &tools.Result{Content: env.Limit(header + content), Summary: summary}
+}
+
+// builtinDocPages are Terraform's pages for the types of its built-in
+// provider, which the registry does not document.
+var builtinDocPages = map[string]string{
+	"terraform_data":         "https://developer.hashicorp.com/terraform/language/resources/terraform-data",
+	"terraform_remote_state": "https://developer.hashicorp.com/terraform/language/state/remote-state-data",
+}
+
+// builtinDocs answers a documentation request for the provider built into
+// Terraform with Terraform's own pages.
+func builtinDocs(typ, category string) *tools.Result {
+	if url, ok := builtinDocPages[typ]; ok && category != "overview" {
+		return &tools.Result{
+			Content: fmt.Sprintf("%s is built into Terraform (provider %s), so the provider registry has no page for it. Terraform documents it here:\n%s\n", typ, terraform.BuiltinProvider, url),
+			Summary: "docs " + typ + " (built into Terraform)",
+		}
+	}
+	var pages strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(builtinDocPages)) {
+		fmt.Fprintf(&pages, "%s: %s\n", name, builtinDocPages[name])
+	}
+	if category == "overview" {
+		return &tools.Result{
+			Content: fmt.Sprintf("The terraform provider is built into Terraform (%s), so the provider registry has no page for it. Terraform documents its types here:\n%s", terraform.BuiltinProvider, pages.String()),
+			Summary: "docs " + typ + " (built into Terraform)",
+		}
+	}
+	return tools.Errorf("%s is not a type of the provider built into Terraform (%s). Its types, with Terraform's documentation:\n%s", typ, terraform.BuiltinProvider, pages.String())
 }
 
 // RegistryTool searches modules and shows module interfaces.

@@ -49,6 +49,22 @@ func FullAddress(source string) string {
 	return source
 }
 
+// IsBuiltinProvider reports whether a provider is built into the binary
+// (terraform.io/builtin/terraform): nothing installs it, the lock file
+// does not list it, and its version is the binary's.
+func IsBuiltinProvider(source string) bool {
+	return strings.HasPrefix(FullAddress(source), "terraform.io/builtin/")
+}
+
+// builtinVersion is the version the schemas of built-in providers are kept
+// under: the binary's name and version, since they change with it.
+func (s *SchemaStore) builtinVersion() string {
+	if s.Runner == nil || s.Runner.Bin == nil {
+		return ""
+	}
+	return s.Runner.Bin.Name + "-" + s.Runner.Bin.Version
+}
+
 func (s *SchemaStore) path(addr, version string) string {
 	return filepath.Join(s.CacheDir, filepath.FromSlash(addr), version+".json")
 }
@@ -112,6 +128,9 @@ func (s *SchemaStore) Cached(m *Module) map[string]Loaded {
 	out := map[string]Loaded{}
 	for _, addr := range moduleProviders(m) {
 		version := ""
+		if IsBuiltinProvider(addr) {
+			version = s.builtinVersion()
+		}
 		for la, v := range m.Locked {
 			if strings.EqualFold(la, addr) {
 				version = v
@@ -251,6 +270,16 @@ func (s *SchemaStore) Load(ctx context.Context, m *Module, download bool, onOutp
 // LoadProvider loads one provider (latest matching constraint) in a scratch dir.
 func (s *SchemaStore) LoadProvider(ctx context.Context, source, constraint string, onOutput func(string)) (Loaded, error) {
 	addr := FullAddress(source)
+	version := ""
+	if IsBuiltinProvider(addr) {
+		// Built into the binary: a schema read once is good until the
+		// binary changes.
+		if version = s.builtinVersion(); version != "" {
+			if ps := s.get(addr, version); ps != nil {
+				return Loaded{Address: addr, Version: version, Schema: ps}, nil
+			}
+		}
+	}
 	m := &Module{RequiredProviders: map[string]ProviderReq{"p": {Source: source, Version: constraint}}}
 	work, locked, err := s.scratchInit(ctx, m, []string{addr}, onOutput)
 	if err != nil {
@@ -261,9 +290,12 @@ func (s *SchemaStore) LoadProvider(ctx context.Context, source, constraint strin
 	}
 	for la, v := range locked {
 		if strings.EqualFold(la, addr) {
-			if ps := s.get(addr, v); ps != nil {
-				return Loaded{Address: addr, Version: v, Schema: ps}, nil
-			}
+			version = v
+		}
+	}
+	if version != "" {
+		if ps := s.get(addr, version); ps != nil {
+			return Loaded{Address: addr, Version: version, Schema: ps}, nil
 		}
 	}
 	return Loaded{}, fmt.Errorf("schema for %s not found after init", addr)
@@ -283,6 +315,9 @@ func (s *SchemaStore) loadFrom(ctx context.Context, dir string, locked map[strin
 	}
 	for addr, ps := range all.Schemas {
 		version := ""
+		if IsBuiltinProvider(addr) {
+			version = s.builtinVersion()
+		}
 		for la, v := range locked {
 			if strings.EqualFold(la, addr) {
 				version = v

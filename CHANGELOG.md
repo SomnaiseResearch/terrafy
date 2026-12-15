@@ -94,6 +94,9 @@ All notable changes to this project are documented here. The format follows
 - A `terrafy:ignore` comment with the policy pack's rule id accepts the same problem from every scanner, as
   docs/policies.md says: `# terrafy:ignore:TFY-AWS-006 <reason>` left Trivy's AVD-AWS-0180 and Checkov's
   CKV_AWS_17 for a public database in the report.
+- `terraform_data` and `terraform_remote_state` belong to the provider built into Terraform
+  (`terraform.io/builtin/terraform`), not to the old registry provider `hashicorp/terraform`: `terrafy schema` and
+  `tf_schema` show their schema, the schema check knows them, and `terrafy docs` links Terraform's pages for them.
 
 ## [0.1.0] - 2026-12-15
 

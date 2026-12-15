@@ -372,9 +372,23 @@ func providerReq(name string, attr *hclsyntax.Attribute) ProviderReq {
 		}
 	}
 	if req.Source == "" {
-		req.Source = "hashicorp/" + name
+		req.Source = impliedSource(name)
 	}
 	return req
+}
+
+// BuiltinProvider is the provider built into Terraform and OpenTofu, with
+// terraform_data and terraform_remote_state. It is not in the registry.
+const BuiltinProvider = "terraform.io/builtin/terraform"
+
+// impliedSource is the provider source Terraform assumes for a local name
+// without one: hashicorp/<name>, except terraform, which is the built-in
+// provider (hashicorp/terraform is an unrelated old provider).
+func impliedSource(local string) string {
+	if local == "terraform" {
+		return BuiltinProvider
+	}
+	return "hashicorp/" + local
 }
 
 // linkModules marks local child modules and who uses them.
@@ -417,7 +431,8 @@ func (ws *Workspace) Find(dir string) *Module {
 func (ws *Workspace) ModuleOf(file string) *Module { return ws.Find(filepath.Dir(file)) }
 
 // ProviderFor maps a resource type to the provider source of a module,
-// honoring required_providers local names, e.g. aws_s3_bucket -> hashicorp/aws.
+// honoring required_providers local names, e.g. aws_s3_bucket -> hashicorp/aws
+// and terraform_data -> terraform.io/builtin/terraform.
 func (m *Module) ProviderFor(resourceType, explicit string) (local, source string) {
 	local = resourceType
 	if i := strings.Index(resourceType, "_"); i > 0 {
@@ -429,7 +444,7 @@ func (m *Module) ProviderFor(resourceType, explicit string) (local, source strin
 	if req, ok := m.RequiredProviders[local]; ok && req.Source != "" {
 		return local, req.Source
 	}
-	return local, "hashicorp/" + local
+	return local, impliedSource(local)
 }
 
 // Map renders a compact overview of the workspace, bounded by budget bytes.
