@@ -25,3 +25,14 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareAcrossVariants(t *testing.T) {
+	a := []Result{{Task: "t1", Variant: "full", ToolCalls: 10, Requests: 4, Checks: Checks{Pass: true}}}
+	b := []Result{{Task: "t1", Variant: "bare", ToolCalls: 6, Requests: 5, Checks: Checks{Pass: false}}}
+	out := Compare("R9", a, "R10", b)
+	for _, want := range []string{"| full vs bare: all checks | 1/1 | 0/1 |", "| full vs bare: model requests | 4.0 | 5.0 |"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

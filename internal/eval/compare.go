@@ -25,6 +25,12 @@ func LoadRound(dir string) ([]Result, string, error) {
 // variant: pass rate over all runs, and the averages on the tasks both
 // sets ran (runs that failed for infrastructure reasons are left out).
 func Compare(nameA string, a []Result, nameB string, b []Result) string {
+	// Two rounds of one variant each (Terrafy in one, the baseline in the
+	// other) are compared with each other.
+	if va, vb := onlyVariant(a), onlyVariant(b); va != "" && vb != "" && va != vb {
+		a = relabel(a, va+" vs "+vb)
+		b = relabel(b, va+" vs "+vb)
+	}
 	type key struct{ task, variant string }
 	group := func(rs []Result) map[key][]Result {
 		m := map[key][]Result{}
@@ -114,4 +120,25 @@ func mean(rs []Result) ([3]float64, bool) {
 		m[i] /= float64(n)
 	}
 	return m, true
+}
+
+// onlyVariant returns the variant of results that all share one, else "".
+func onlyVariant(rs []Result) string {
+	v := ""
+	for _, r := range rs {
+		if v != "" && r.Variant != v {
+			return ""
+		}
+		v = r.Variant
+	}
+	return v
+}
+
+func relabel(rs []Result, variant string) []Result {
+	out := make([]Result, len(rs))
+	for i, r := range rs {
+		r.Variant = variant
+		out[i] = r
+	}
+	return out
 }

@@ -17,6 +17,7 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 7b and 7c (state tasks, implicit, 5 more runs each) | 2026-12-15 | full | 15/15 | 9.0 | 30 s | 58k (88%) |
 | 8 (11 large, implicit and hard tasks) | 2026-12-15 | full | 11/11 | 49.3 | 176 s | n/a |
 | 9 (all 32 tasks, with deploys) | 2026-12-15 | full | 32/32 | 22.0 | 104 s | 420k (95%) |
+| 10 (all 32 tasks, with deploys) | 2026-12-15 | bare | 31/32 | 17.1 | 78 s | 415k (96%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -36,6 +37,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Fewer round trips, same time.** Round 8 repeated the 11 large, implicit and hard tasks after batched schema lookups (`tf_schema` with `types`) and docs outlines with `match`. Compared with round 4 on the same tasks: tool calls 58.9 to 49.3, model requests 31.9 to 24.1, `tf_schema` calls 8.6 to 2.8; the time stayed at about 176 s because single runs vary (the slowest step was a 127 s model reply). The run logs showed two waste patterns that are fixed since: an open egress rule rated critical by Trivy made the agent spend 25 tool calls restricting a web server's package downloads, and mocked plans reported false errors on correct code. A census of the gate on every saved run found nine such false errors; none remain.
 
 - **Round 9 ran everything with every improvement.** All 32 tasks passed for Terrafy: every state task kept its objects (5/5) and every AWS result that could be deployed deployed (14/14), including the provider upgrade. Three runs first died when the connection to the model dropped mid-answer; the agent now asks again in that case, and round 9b repeated the three runs, which passed. On the 22 tasks it shares with round 4, tool calls fell from 39.2 to 27.3 and model requests from 20.7 to 13.5 per task. Wall time rose from 114 s to 134 s because each request took about twice as long that night (the same night the connections dropped): compare requests and tool calls across rounds, not seconds.
+
+- **The baseline on all 32 tasks: 31/32, and the miss is the same as in round 3.** Round 10 ran the generic agent on every task with deploys. It kept every object in the state tasks and every AWS result deployed; it failed only `implicit-aws-ec2-web`, where it again opened SSH to the internet without being asked. `terrafy eval compare` on rounds 9 and 10 (29 shared tasks): Terrafy needs fewer model requests (11.8 against 14.2, it batches tool calls) but more tool calls (23.6 against 17.6) and more time (111 s against 79 s), the price of grounding and the gate.
 
 ## Next
 
