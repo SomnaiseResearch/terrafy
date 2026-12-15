@@ -504,9 +504,13 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					reason = parts[1]
 				}
 			}
-			if len(reason) < 8 {
+			switch {
+			case strings.Contains(strings.ToUpper(mm[1]), "TFY-GEN-"):
+				// No requirement justifies secrets in code: move them out.
+				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d suppresses a secret in code (%s). Secrets cannot be accepted this way, even when the user named the value: generate it (random_password), read it from a secret store, or pass it as a sensitive variable without a default, and tell the user why.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
+			case len(reason) < 8:
 				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d adds %q without a reason. Fix the finding instead, or state why it does not apply.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
-			} else {
+			default:
 				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). Make sure the user agrees.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100))})
 			}
 		}

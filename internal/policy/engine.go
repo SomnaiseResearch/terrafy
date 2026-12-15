@@ -128,7 +128,7 @@ func (e *Engine) Eval(ctx context.Context, in *Input, profile string) ([]Finding
 				if profile == "baseline" && f.Profile != "baseline" {
 					return
 				}
-				if ignored[f.Address][f.ID] {
+				if ignored[f.Address][f.ID] && !Unsuppressible(f.ID) {
 					return
 				}
 				key := f.ID + "|" + f.Address + "|" + f.Title
@@ -233,6 +233,10 @@ func sandboxed() *ast.Capabilities {
 	caps.Builtins = keep
 	return caps
 }
+
+// Unsuppressible reports rules that a terrafy:ignore comment cannot
+// accept: secrets in code are never an intended trade-off.
+func Unsuppressible(id string) bool { return strings.HasPrefix(strings.ToUpper(id), "TFY-GEN-") }
 
 // References maps rule ids to the CIS Foundations Benchmark controls they
 // implement. Each provider is pinned to the newest version whose numbering

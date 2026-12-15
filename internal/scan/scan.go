@@ -597,7 +597,7 @@ func ApplyIgnores(findings []Finding, ignored map[string][]string) []Finding {
 		accepted := false
 		for _, id := range ignored[f.Resource] {
 			for _, fid := range f.IDs() {
-				if strings.EqualFold(id, fid) {
+				if strings.EqualFold(id, fid) && !policy.Unsuppressible(fid) {
 					accepted = true
 				}
 			}
