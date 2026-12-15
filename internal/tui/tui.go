@@ -62,10 +62,31 @@ func (f *forwarder) set(p *tea.Program) {
 	}()
 }
 
+// prompts lets one dialog at a time ask the user: parallel sub-agents
+// asked at once, and the second dialog replaced the first, whose agent
+// then waited forever.
+var prompts = make(chan struct{}, 1)
+
+// acquirePrompt waits until no other dialog is open.
+func acquirePrompt(ctx context.Context) error {
+	select {
+	case prompts <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func releasePrompt() { <-prompts }
+
 type approver struct{ p *tea.Program }
 
 // Approve implements agent.Approver by asking in the interface.
 func (a *approver) Approve(ctx context.Context, req agent.ApprovalRequest) (agent.ApprovalResponse, error) {
+	if err := acquirePrompt(ctx); err != nil {
+		return agent.ApprovalResponse{}, err
+	}
+	defer releasePrompt()
 	reply := make(chan agent.ApprovalResponse, 1)
 	a.p.Send(approvalMsg{req: req, reply: reply})
 	select {
@@ -78,6 +99,10 @@ func (a *approver) Approve(ctx context.Context, req agent.ApprovalRequest) (agen
 
 func asker(p *tea.Program) func(ctx context.Context, q tools.Question) (string, error) {
 	return func(ctx context.Context, q tools.Question) (string, error) {
+		if err := acquirePrompt(ctx); err != nil {
+			return "", err
+		}
+		defer releasePrompt()
 		reply := make(chan string, 1)
 		p.Send(questionMsg{q: q, reply: reply})
 		select {

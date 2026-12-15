@@ -36,7 +36,13 @@ type approvalState struct {
 	feedback bool
 	confirm  bool
 	typed    string
+	// shown is when the dialog appeared: keys typed in the first moment
+	// were meant for the prompt, not for the dialog.
+	shown time.Time
 }
+
+// approvalGrace is how long after a dialog appears its keys are ignored.
+const approvalGrace = 400 * time.Millisecond
 
 type questionState struct {
 	q      tools.Question
@@ -307,7 +313,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if tv, ok := m.tools[msg.req.CallID]; ok {
 			tv.title = msg.req.Action.Summary + "  (waiting for approval)"
 		}
-		st := &approvalState{req: msg.req, reply: msg.reply}
+		st := &approvalState{req: msg.req, reply: msg.reply, shown: time.Now()}
 		st.confirm = msg.req.Tool == "tf_apply"
 		m.approval = st
 		return m, nil
@@ -734,12 +740,22 @@ func (m model) approvalView(w int) string {
 		b.WriteString(t.Faint.Render("  "+clip(r, w-8)) + "\n")
 	}
 	if a.Preview != "" {
-		prev := a.Preview
-		if strings.Contains(prev, "\n@@") || strings.HasPrefix(prev, "--- ") {
+		prev := previewText(a.Preview)
+		diffTool := st.req.Tool == "edit" || st.req.Tool == "write" || st.req.Tool == "hcl_edit"
+		if diffTool && (strings.Contains(prev, "\n@@") || strings.HasPrefix(prev, "--- ")) {
 			prev = renderDiff(prev, 16)
 		} else {
-			prev, _ = truncateLines(prev, 16)
-			prev = t.Code.Render(clipLines(prev, w-8))
+			// Commands are wrapped, not cut: what runs must be visible.
+			limit := 16
+			if st.req.Tool == "bash" {
+				limit = 40
+			}
+			var more int
+			prev, more = truncateLines(wrapLines(prev, w-8), limit)
+			prev = t.Code.Render(prev)
+			if more > 0 {
+				prev += "\n" + t.Faint.Render(moreLines(more))
+			}
 		}
 		b.WriteString("\n" + indent(prev, "  ") + "\n")
 	}
@@ -782,6 +798,9 @@ func (m model) approvalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	answer := func(r agent.ApprovalResponse) (tea.Model, tea.Cmd) {
 		st.reply <- r
 		m.approval = nil
+		return m, nil
+	}
+	if k := msg.String(); time.Since(st.shown) < approvalGrace && k != "esc" && k != "ctrl+c" {
 		return m, nil
 	}
 	if st.feedback {
@@ -830,7 +849,11 @@ func (m model) approvalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		i := int(msg.String()[0] - '1')
 		if i < len(opts) {
 			st.choice = i
-			return m.approvalKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			// A dangerous action needs enter: one stray digit must not
+			// approve it.
+			if st.req.Action.Risk != tools.RiskDangerous {
+				return m.approvalKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
 		}
 	case "esc", "ctrl+c":
 		return answer(agent.ApprovalResponse{Allow: false})

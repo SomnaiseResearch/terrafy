@@ -16,6 +16,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/sandbox"
 	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terra/internal/textsafe"
 	"github.com/SomnaiseResearch/terra/internal/tftools"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 	"github.com/SomnaiseResearch/terra/internal/ui"
@@ -107,11 +108,14 @@ func renderDiff(d string, max int) string {
 	var out []string
 	shown := 0
 	lines := strings.Split(strings.TrimRight(d, "\n"), "\n")
+	inHunk := false
 	for _, l := range lines {
 		switch {
-		case strings.HasPrefix(l, "---"), strings.HasPrefix(l, "+++"):
+		case !inHunk && (strings.HasPrefix(l, "---") || strings.HasPrefix(l, "+++")):
+			// File headers only: inside a hunk, "+++x" is an added line "++x".
 			continue
 		case strings.HasPrefix(l, "@@"):
+			inHunk = true
 			out = append(out, t.Fg(t.Secondary).Faint(true).Render(l))
 		case strings.HasPrefix(l, "+"):
 			out = append(out, t.Fg(t.Create).Render(l))
@@ -447,3 +451,52 @@ func compactTokens(n int) string {
 }
 
 var _ = brand.Name
+
+// previewText makes an approval preview safe to show: invisible
+// characters and terminal control sequences become visible markers, so
+// a command cannot hide what it runs from the person approving it.
+func previewText(s string) string {
+	s, _ = textsafe.Reveal(s)
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			b.WriteString("^" + string(r^0x40))
+		case r >= 0x80 && r < 0xa0:
+			fmt.Fprintf(&b, "⟦U+%04X⟧", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// wrapLines breaks lines wider than w cells instead of cutting them off.
+func wrapLines(s string, w int) string {
+	if w < 10 {
+		return s
+	}
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		for lipgloss.Width(line) > w {
+			cut, width := 0, 0
+			for i, r := range line {
+				rw := lipgloss.Width(string(r))
+				if width+rw > w {
+					cut = i
+					break
+				}
+				width += rw
+			}
+			if cut == 0 {
+				break
+			}
+			out = append(out, line[:cut])
+			line = line[cut:]
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
