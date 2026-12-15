@@ -38,6 +38,8 @@ type ModuleCall struct {
 	Version string `json:"version,omitempty"`
 	File    string `json:"file"`
 	Line    int    `json:"line"`
+	// Args are the input variables the call sets (no meta-arguments).
+	Args []string `json:"args,omitempty"`
 }
 
 // Variable is a variable block.
@@ -46,9 +48,11 @@ type Variable struct {
 	Type        string `json:"type,omitempty"`
 	Description string `json:"description,omitempty"`
 	HasDefault  bool   `json:"has_default"`
-	Sensitive   bool   `json:"sensitive,omitempty"`
-	File        string `json:"file"`
-	Line        int    `json:"line"`
+	// Default is the source text of the default, when there is one.
+	Default   string `json:"default,omitempty"`
+	Sensitive bool   `json:"sensitive,omitempty"`
+	File      string `json:"file"`
+	Line      int    `json:"line"`
 }
 
 // OutputBlock is an output block.
@@ -275,12 +279,21 @@ func indexBlock(m *Module, file string, src []byte, b *hclsyntax.Block) {
 		if len(b.Labels) < 1 {
 			return
 		}
-		m.ModuleCalls = append(m.ModuleCalls, ModuleCall{
+		call := ModuleCall{
 			Name:    b.Labels[0],
 			Source:  literalString(b.Body.Attributes["source"]),
 			Version: literalString(b.Body.Attributes["version"]),
 			File:    file, Line: line,
-		})
+		}
+		for name := range b.Body.Attributes {
+			switch name {
+			case "source", "version", "count", "for_each", "providers", "depends_on":
+			default:
+				call.Args = append(call.Args, name)
+			}
+		}
+		sort.Strings(call.Args)
+		m.ModuleCalls = append(m.ModuleCalls, call)
 	case "variable":
 		if len(b.Labels) < 1 {
 			return
@@ -288,7 +301,10 @@ func indexBlock(m *Module, file string, src []byte, b *hclsyntax.Block) {
 		v := Variable{Name: b.Labels[0], File: file, Line: line}
 		v.Type = exprText(src, b.Body.Attributes["type"])
 		v.Description = literalString(b.Body.Attributes["description"])
-		_, v.HasDefault = b.Body.Attributes["default"]
+		if d, ok := b.Body.Attributes["default"]; ok {
+			v.HasDefault = true
+			v.Default = exprText(src, d)
+		}
 		if s, ok := b.Body.Attributes["sensitive"]; ok {
 			if val, d := s.Expr.Value(nil); !d.HasErrors() && val.Type() == cty.Bool {
 				v.Sensitive = val.True()
