@@ -85,4 +85,4 @@ A GitHub Action, a pre-commit hook and a Docker image are included, see [docs/us
 
 ## Status
 
-Terrafy is young. Everything described here is implemented and tested, but expect rough edges and read every plan before you apply it. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Apache License 2.0, see [LICENSE](LICENSE).
+Terrafy is young. Everything described here is implemented and tested, but expect rough edges and read every plan before you apply it. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Apache License 2.0, see [LICENSE](LICENSE).

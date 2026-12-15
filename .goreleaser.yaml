@@ -25,7 +25,7 @@ archives:
       - goos: windows
         formats: [zip]
     name_template: "terrafy_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, README.md]
+    files: [LICENSE, NOTICE, THIRD_PARTY_NOTICES.md, README.md, CHANGELOG.md]
 
 checksum:
   name_template: checksums.txt

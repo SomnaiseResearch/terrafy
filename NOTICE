@@ -1,0 +1,9 @@
+Terrafy
+Copyright 2026 Terrafy contributors
+
+This distribution includes software developed by the Terrafy project, stewarded by Somnaise Research.
+
+The terrafy binary includes Go modules under their own licenses; see THIRD_PARTY_NOTICES.md.
+
+The Terrafy name and the stepped pixel mark are project marks and are not licensed for reuse as the identity of
+another product under the Apache License 2.0. See TRADEMARKS.md.

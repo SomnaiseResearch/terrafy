@@ -31,9 +31,9 @@ The full history is in `evals/results/README.md`. In short:
 **Build:** Emulator tasks for drift (an object changed by hand after the setup, to adopt or revert) and for imports into existing modules with `for_each`, checked the same way: the plan against the emulator shows exactly the expected changes.
 
 ### 4. Releases
-**Bottleneck:** There is no release yet, so the GitHub Action and binary downloads wait.
+**Bottleneck:** v0.1.0 ships binaries and the GitHub Action, but installing still needs a download or Go.
 
-**Build:** Tag v0.1.0 once CI runs on the self-hosted runner; then a Homebrew tap and signed checksums.
+**Build:** A Homebrew tap, signed checksums and a container image published with each release.
 
 ## Done recently
 

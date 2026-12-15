@@ -1,8 +1,29 @@
 # Security policy
 
-## Reporting a vulnerability
+Terrafy runs a language model that writes files and runs commands on your machine, next to your cloud credentials.
+We treat every report seriously.
 
-Please report vulnerabilities privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue for a security problem. Include what you ran, what happened, and what you expected; a minimal Terraform configuration or command that reproduces it helps most.
+## Supported versions
+
+Terrafy is pre-1.0 software. Security fixes go to `main` and to the latest release; older versions receive no
+guaranteed backports.
+
+## Report a vulnerability privately
+
+Do not disclose a suspected vulnerability in an issue, discussion, pull request or public fork. Use GitHub's
+[private vulnerability reporting](https://github.com/SomnaiseResearch/terrafy/security/advisories/new).
+
+Include, where it is safe:
+
+- the affected command, tool or component, and the version or commit;
+- the impact, the preconditions and the smallest reproduction (a minimal Terraform configuration or prompt helps
+  most);
+- a suggested fix, if you have one;
+- your intended disclosure timeline.
+
+Leave out API keys, cloud credentials, Terraform state and details of real accounts. Maintainers aim to acknowledge
+reports within five business days, assess severity, coordinate a fix and agree on disclosure. This is a target, not a
+service level agreement, and there is no bug bounty.
 
 ## What Terrafy protects
 
@@ -19,3 +40,9 @@ Terrafy runs a language model that writes files and runs commands on your machin
 
 - The static checks of shell commands see what a command line says, not what the programs it starts do. Two runtime guards cover the most important cases: the terraform guard checks every `terraform`, `tofu` and `terragrunt` a script starts by name (not one started by its full path, or after the script changed `PATH`), and on macOS the shell sandbox keeps state files and keys out of reach however a path is built. Anything else a script does runs in `auto` mode without asking. Use `default` mode, Docker or a disposable environment for untrusted code.
 - Findings of third-party scanners (Trivy, Checkov, KICS, TFLint) belong to those projects.
+
+## Good-faith research
+
+Use local or explicitly authorised systems, minimise data access, avoid disruption and stop once a vulnerability is
+demonstrated. Never test against cloud accounts, registries or services you do not own. Coordinate disclosure
+privately so that users can be protected before details are published.
