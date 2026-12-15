@@ -158,7 +158,9 @@ func renderToolEnd(ev agent.Event, width int, took time.Duration) string {
 	title := clip(toolTitle(ev), width-len(ev.ToolName)-14)
 	var b strings.Builder
 	b.WriteString(icon + " " + name + " " + t.Faint.Render(title) + dur + "\n")
-	summary := res.Summary
+	// One line: an error's summary is often the whole message, which the
+	// block below shows.
+	summary := firstLine(res.Summary)
 	if summary == "" {
 		summary = firstLine(res.Content)
 	}
@@ -195,8 +197,10 @@ func renderToolEnd(ev agent.Event, width int, took time.Duration) string {
 		b.WriteString("\n" + renderSandbox(d, width))
 	default:
 		if res.IsError {
-			out, _ := truncateLines(res.Content, 6)
-			if out != summary {
+			body := strings.TrimSpace(res.Content)
+			body = strings.TrimSpace(strings.TrimPrefix(body, summary))
+			if body != "" {
+				out, _ := truncateLines(body, 6)
 				b.WriteString("\n" + indent(t.Fg(t.Error).Faint(true).Render(clipLines(out, width-6)), "    "))
 			}
 		}

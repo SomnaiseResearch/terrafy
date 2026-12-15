@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
+	"github.com/SomnaiseResearch/terra/internal/tools"
 )
 
 // Bubble Tea copies the model on every update. Streaming many deltas
@@ -21,5 +22,13 @@ func TestStreamingDeltasSurviveModelCopies(t *testing.T) {
 	m := tm.(model)
 	if m.thinking.String() != "plan the change" || m.streaming.String() != "plan the change" {
 		t.Fatalf("thinking %q, streaming %q", m.thinking.String(), m.streaming.String())
+	}
+}
+
+func TestToolErrorShownOnce(t *testing.T) {
+	msg := "plan failed:\n\nPlanning failed. Terraform encountered an error while generating this plan.\n\nError: No valid credential sources found"
+	out := renderToolEnd(agent.Event{Kind: agent.EvToolEnd, ToolName: "tf_plan", Result: tools.Errorf("%s", msg)}, 120, 0)
+	if n := strings.Count(out, "Planning failed"); n != 1 {
+		t.Fatalf("the error text appears %d times:\n%s", n, out)
 	}
 }
