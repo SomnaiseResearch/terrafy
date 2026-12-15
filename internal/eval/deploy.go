@@ -102,8 +102,9 @@ func (d *Deployer) Check(ctx context.Context, t Task, dir string, c *Checks) {
 		if rel != "." {
 			prefix = filepath.ToSlash(rel) + ": "
 		}
-		if res.Applied && !res.Destroyed {
-			// Leftovers would collide with the next run of the task.
+		if !res.Applied || !res.Destroyed {
+			// A failed apply or destroy can leave objects behind that would
+			// collide with the next run of the task: start fresh.
 			_ = sandbox.Stop(ctx, eng)
 		}
 		switch {

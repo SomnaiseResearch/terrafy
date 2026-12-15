@@ -3,9 +3,12 @@ package terraform
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -181,7 +184,19 @@ func (r *Runner) InitScratch(ctx context.Context, dir string, onOutput func(stri
 }
 
 // Init runs init. backend=false keeps remote backends out of it.
+//
+// Without a lock file, Terraform downloads every provider again and
+// rewrites the shared plugin cache entry in place, which breaks other
+// terraform processes that use it at that moment. So a directory without
+// lock file gets one first (terraform providers lock fetches checksums
+// without touching the cache); init then links the cached package. If
+// that fails (no registry access, mirrors), init runs as before.
 func (r *Runner) Init(ctx context.Context, dir string, backend, upgrade bool, onOutput func(string)) (*Output, error) {
+	if r.PluginCacheDir != "" && !upgrade {
+		if _, err := os.Stat(filepath.Join(dir, ".terraform.lock.hcl")); errors.Is(err, fs.ErrNotExist) {
+			_, _ = r.Run(ctx, dir, []string{"providers", "lock"}, RunOptions{OnOutput: onOutput})
+		}
+	}
 	args := []string{"init", "-input=false", "-no-color"}
 	if !backend {
 		args = append(args, "-backend=false")
