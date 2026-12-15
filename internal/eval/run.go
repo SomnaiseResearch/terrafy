@@ -36,9 +36,16 @@ type Options struct {
 	// Deployer is set by Run from DeployEngine.
 	Deployer *Deployer
 	// States checks State tasks; Run sets it and builds their start states.
-	States      *StateChecker
-	startStates map[string][]byte
-	stateErrors map[string]string
+	States *StateChecker
+	starts map[string]*startState
+}
+
+// startState is the start state of one State task, built in the
+// background while other tasks already run.
+type startState struct {
+	done  chan struct{}
+	state []byte
+	err   string
 }
 
 // Run executes every task with every variant and checks the results.
@@ -75,37 +82,50 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 		prewarm(ctx, runner, o.WorkDir, o.Progress)
 	}
 	o.States = &StateChecker{Engine: o.DeployEngine, Home: home, Runner: runner}
-	o.startStates, o.stateErrors = map[string][]byte{}, map[string]string{}
+	// Start states deploy one after another in the background (they share
+	// the emulator); runs of other tasks start right away.
+	o.starts = map[string]*startState{}
+	var stateTasks []Task
 	for _, t := range o.Tasks {
-		if !t.State {
-			continue
+		if t.State {
+			o.starts[t.ID] = &startState{done: make(chan struct{})}
+			stateTasks = append(stateTasks, t)
 		}
-		if o.Progress != nil {
-			o.Progress("deploying the start state of " + t.ID + " in the sandbox")
-		}
-		st, err := o.States.Build(ctx, t, o.WorkDir)
-		if err != nil {
-			o.stateErrors[t.ID] = "state setup: " + err.Error()
-			continue
-		}
-		o.startStates[t.ID] = st
 	}
+	go func() {
+		for _, t := range stateTasks {
+			s := o.starts[t.ID]
+			if o.Progress != nil {
+				o.Progress("deploying the start state of " + t.ID + " in the sandbox")
+			}
+			st, err := o.States.Build(ctx, t, o.WorkDir)
+			if err != nil {
+				s.err = "state setup: " + err.Error()
+			}
+			s.state = st
+			close(s.done)
+		}
+	}()
 
-	if runner != nil {
-	}
 	type job struct {
 		task    Task
 		variant string
 		run     int
 	}
-	var jobs []job
+	var jobs, stateJobs []job
 	for run := 1; run <= o.Runs; run++ {
 		for _, t := range o.Tasks {
 			for _, v := range o.Variants {
-				jobs = append(jobs, job{t, v, run})
+				if t.State {
+					stateJobs = append(stateJobs, job{t, v, run})
+				} else {
+					jobs = append(jobs, job{t, v, run})
+				}
 			}
 		}
 	}
+	// State tasks last, so the workers do not wait for their start states.
+	jobs = append(jobs, stateJobs...)
 	results := make([]Result, len(jobs))
 	sem := make(chan struct{}, o.Parallel)
 	var wg sync.WaitGroup
@@ -159,14 +179,25 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		return res
 	}
 	if t.State {
-		st, ok := o.startStates[t.ID]
+		start, ok := o.starts[t.ID]
 		if !ok {
-			res.AgentError = o.stateErrors[t.ID]
+			res.AgentError = "state setup: no start state"
+			return res
+		}
+		select {
+		case <-start.done:
+		case <-ctx.Done():
+			res.AgentError = ctx.Err().Error()
+			return res
+		}
+		if start.err != "" || start.state == nil {
+			res.AgentError = start.err
 			if res.AgentError == "" {
 				res.AgentError = "state setup: no start state"
 			}
 			return res
 		}
+		st := start.state
 		if err := os.WriteFile(filepath.Join(ws, "terraform.tfstate"), st, 0o644); err != nil {
 			res.AgentError = err.Error()
 			return res
