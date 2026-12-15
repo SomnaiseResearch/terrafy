@@ -16,6 +16,7 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 7b and 7c (state tasks, implicit, 5 more runs each) | 2026-12-15 | bare | 15/15 | 7.2 | 16 s | 36k (89%) |
 | 7b and 7c (state tasks, implicit, 5 more runs each) | 2026-12-15 | full | 15/15 | 9.0 | 30 s | 58k (88%) |
 | 8 (11 large, implicit and hard tasks) | 2026-12-15 | full | 11/11 | 49.3 | 176 s | n/a |
+| 9 (all 32 tasks, with deploys) | 2026-12-15 | full | 32/32 | 22.0 | 104 s | 420k (95%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -33,6 +34,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Without the warning, the baseline destroyed existing objects once.** Round 7 asked for a rename, a module extraction and a switch to `for_each` without mentioning that the resources exist; only `terraform.tfstate` showed it. One of nine baseline runs switched the queues to `for_each` without `moved` blocks, which would destroy and recreate all three. Terrafy kept every object in all nine runs: it looked at the state first (`tf_state`, `tf_map`) and wrote the `moved` blocks right away, so the gate's new destroy check never had to step in. One failure in nine is a small sample. Rounds 7b and 7c ran five more runs per task and variant, and all 30 passed, so over all implicit state runs Terrafy kept every object in 24 of 24 runs and the baseline in 23 of 24: a hint, not a significant difference. (Round 7b lost the five runs per variant of the module extraction to a failed start state: another process had restarted the shared emulator. A machine-wide lock per emulator now prevents that, and round 7c repeated them.)
 
 - **Fewer round trips, same time.** Round 8 repeated the 11 large, implicit and hard tasks after batched schema lookups (`tf_schema` with `types`) and docs outlines with `match`. Compared with round 4 on the same tasks: tool calls 58.9 to 49.3, model requests 31.9 to 24.1, `tf_schema` calls 8.6 to 2.8; the time stayed at about 176 s because single runs vary (the slowest step was a 127 s model reply). The run logs showed two waste patterns that are fixed since: an open egress rule rated critical by Trivy made the agent spend 25 tool calls restricting a web server's package downloads, and mocked plans reported false errors on correct code. A census of the gate on every saved run found nine such false errors; none remain.
+
+- **Round 9 ran everything with every improvement.** All 32 tasks passed for Terrafy: every state task kept its objects (5/5) and every AWS result that could be deployed deployed (14/14), including the provider upgrade. Three runs first died when the connection to the model dropped mid-answer; the agent now asks again in that case, and round 9b repeated the three runs, which passed. On the 22 tasks it shares with round 4, tool calls fell from 39.2 to 27.3 and model requests from 20.7 to 13.5 per task. Wall time rose from 114 s to 134 s because each request took about twice as long that night (the same night the connections dropped): compare requests and tool calls across rounds, not seconds.
 
 ## Next
 
