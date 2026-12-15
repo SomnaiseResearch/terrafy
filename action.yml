@@ -14,7 +14,7 @@ inputs:
     description: Fail when a finding has at least this severity (critical, high, medium, low); empty never fails
     default: high
   version:
-    description: Terrafy version (a release tag such as v0.3.0, or latest)
+    description: Terrafy version (a release tag such as v0.4.0, or latest)
     default: latest
   upload-sarif:
     description: Upload the findings as SARIF to GitHub code scanning

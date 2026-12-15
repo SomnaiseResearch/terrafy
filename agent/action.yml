@@ -11,7 +11,7 @@ inputs:
     description: The phrase in a comment that calls Terrafy
     default: "@terrafy"
   version:
-    description: Terrafy version (a release tag such as v0.3.0, or latest)
+    description: Terrafy version (a release tag such as v0.4.0, or latest)
     default: latest
 runs:
   using: composite

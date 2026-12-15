@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+Terrafy now works in pull requests and issues: with the agent action, a comment with `@terrafy` by someone with write
+access makes Terrafy do the task in CI, check it with the quality gate, push the change and reply.
+
 ### Added
 
 - The agent action (`SomnaiseResearch/terrafy/agent`): a comment with `@terrafy` by someone with write access makes
@@ -247,7 +252,8 @@ The first release.
   `import discover`, `schema`, `docs`, `sandbox`), a GitHub Action, a pre-commit hook and a Dockerfile.
 - `terrafy eval`, which compares Terrafy with a generic coding agent on 43 Terraform tasks.
 
-[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SomnaiseResearch/terrafy/releases/tag/v0.1.0
