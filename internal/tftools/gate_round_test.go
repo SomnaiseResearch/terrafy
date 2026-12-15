@@ -50,3 +50,14 @@ func TestGateReportsDuplicateResources(t *testing.T) {
 		t.Fatalf("ok=%v\n%s", ok, text)
 	}
 }
+
+func TestMockTypeErrorsBlock(t *testing.T) {
+	real := `network.tf line 84, in resource "aws_route_table" "private": Invalid for_each argument: 84: for_each = local.azs The given "for_each" argument value is unsuitable: the "for_each" argument must be a map, or set of strings, and you have provided a value of type list of string.`
+	if !mockTypeErrorRE.MatchString(real) {
+		t.Error("for_each over a list not recognized")
+	}
+	mock := `main.tf line 12, in resource "aws_subnet" "a": Invalid function argument: cidrsubnet: invalid CIDR address "mock-string"`
+	if mockTypeErrorRE.MatchString(mock) {
+		t.Error("a value error from mock data was taken for a type error")
+	}
+}

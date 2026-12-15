@@ -313,6 +313,12 @@ var calibration = map[string]struct{ severity, note string }{
 	// Outdated: AWS encrypts by default now.
 	"trivy:AVD-AWS-0096": {"low", "SQS encrypts new queues with SQS-managed keys by default since October 2022; ask for a customer managed key only when the user needs one"},
 	"trivy:AVD-AWS-0088": {"low", "S3 encrypts every new object with S3-managed keys since January 2023; ask for SSE-KMS only when the user needs it"},
+	// Web entry points: HTTPS needs a certificate and a domain the user may
+	// not have, so plain HTTP is a choice to raise, not an error to force
+	// (an evaluation agent had to suppress it against an explicit request).
+	"trivy:AVD-AWS-0054": {"high", "an HTTPS listener needs a certificate (ACM) and a domain; when the user has one, add HTTPS and redirect HTTP to it, otherwise say that the endpoint is unencrypted"},
+	// An internet-facing load balancer is what a public web application is.
+	"trivy:AVD-AWS-0053": {"low", "a public web application needs an internet-facing load balancer; make it internal only when the user wants a private service"},
 }
 
 const egressNote = "outbound internet access is normal for instances and functions that install packages or call APIs; restrict egress only when the user asks for it"

@@ -75,3 +75,32 @@ func TestRegistryDocSlugs(t *testing.T) {
 		t.Fatalf("guides: %v %v", slugs, err)
 	}
 }
+
+func TestErrorBlocksKeepExplanation(t *testing.T) {
+	out := `
+╷
+│ Error: Invalid for_each argument
+│
+│   on network.tf line 84, in resource "aws_route_table" "private":
+│   84:   for_each = local.azs
+│     ├────────────────
+│     │ local.azs is a list of string
+│
+│ The given "for_each" argument value is unsuitable: the "for_each" argument
+│ must be a map, or set of strings, and you have provided a value of type
+│ list of string.
+╵
+`
+	es := errorBlocks(out)
+	if len(es) != 1 {
+		t.Fatalf("errors %v", es)
+	}
+	for _, want := range []string{"network.tf line 84", "Invalid for_each argument", "local.azs is a list of string", "you have provided a value of type list of string"} {
+		if !strings.Contains(es[0], want) {
+			t.Errorf("missing %q in %q", want, es[0])
+		}
+	}
+	if strings.Contains(es[0], "84:") {
+		t.Errorf("source line kept: %q", es[0])
+	}
+}

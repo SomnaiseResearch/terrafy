@@ -328,8 +328,10 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			passed = append(passed, "plan (mocked providers)")
 		default:
 			stage("plan", "fail", fmt.Sprintf("%d error(s)", len(mp.Errors)))
-			block := cfg.MockPlan == "block"
 			for _, e := range mp.Errors {
+				// Type errors depend on the configuration, not on mock
+				// values: they are real wherever the module is planned.
+				block := cfg.MockPlan == "block" || mockTypeErrorRE.MatchString(e)
 				text := "plan (mocked providers): " + e
 				if !block {
 					text += " (an offline plan with mock values: check whether this is a real problem before changing code)"
@@ -676,3 +678,7 @@ func (t CheckTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	}
 	return &tools.Result{Content: env.Limit(text), Summary: summary, IsError: false}
 }
+
+// mockTypeErrorRE finds plan errors about the type of a for_each value,
+// which mock values cannot cause (a list where a set or map is needed).
+var mockTypeErrorRE = regexp.MustCompile(`(?s)Invalid for_each (set )?argument.*you have provided a (value of type|set containing type)`)

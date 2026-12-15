@@ -293,7 +293,10 @@ func copyConfig(src, dst string) error {
 
 var errorStartRE = regexp.MustCompile(`(?m)^│?\s*Error: `)
 
-// errorBlocks extracts "Error: ..." summaries with their first detail line.
+// errorBlocks extracts each "Error: ..." with its location, the values
+// Terraform shows for the expression and its explanation, as one line:
+// "net.tf line 84, ...: Invalid for_each argument: local.azs is a list of
+// string; The given "for_each" argument value is unsuitable: ...".
 func errorBlocks(text string) []string {
 	var out []string
 	lines := strings.Split(text, "\n")
@@ -302,28 +305,37 @@ func errorBlocks(text string) []string {
 			continue
 		}
 		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(l, "│")), "Error: "))
-		for j := i + 1; j < len(lines) && j < i+8; j++ {
-			d := strings.TrimSpace(strings.TrimPrefix(lines[j], "│"))
-			if d == "" || strings.HasPrefix(d, "on ") || strings.HasPrefix(d, "with ") || strings.HasPrefix(d, "─") {
-				continue
-			}
-			if strings.HasPrefix(d, "Error:") {
+		where := ""
+		var parts []string
+		for j := i + 1; j < len(lines) && j < i+25; j++ {
+			d := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[j]), "│"))
+			if strings.HasPrefix(d, "Error:") || strings.HasPrefix(d, "╵") || strings.HasPrefix(d, "Warning:") {
 				break
 			}
-			msg += ": " + d
-			break
-		}
-		for j := i + 1; j < len(lines) && j < i+4; j++ {
-			d := strings.TrimSpace(strings.TrimPrefix(lines[j], "│"))
-			if strings.HasPrefix(d, "on ") {
-				msg = strings.TrimSuffix(strings.TrimPrefix(d, "on "), ":") + ": " + msg
-				break
+			switch {
+			case d == "" || strings.HasPrefix(d, "─") || strings.HasPrefix(d, "├") || strings.HasPrefix(d, "╷"):
+			case strings.HasPrefix(d, "on "):
+				if where == "" {
+					where = strings.TrimSuffix(strings.TrimPrefix(d, "on "), ":")
+				}
+			case strings.HasPrefix(d, "with "), sourceLineRE.MatchString(d):
+			default:
+				parts = append(parts, strings.TrimSpace(strings.TrimPrefix(d, "│")))
 			}
 		}
-		out = append(out, oneLineOf(msg, 300))
+		if len(parts) > 0 {
+			msg += ": " + strings.Join(parts, " ")
+		}
+		if where != "" {
+			msg = where + ": " + msg
+		}
+		out = append(out, oneLineOf(msg, 400))
 	}
 	return out
 }
+
+// sourceLineRE matches the source excerpt lines of a diagnostic ("84:   for_each = ...").
+var sourceLineRE = regexp.MustCompile(`^\d+:`)
 
 func firstErrorLine(text string) string {
 	if es := errorBlocks(text); len(es) > 0 {
