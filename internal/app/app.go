@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -241,7 +242,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		in.TerraformBinary = a.Facts.Terraform.Name
 		in.TerraformVersion = a.Facts.Terraform.Version
 	}
-	in.ProjectDocs = readProjectDocs(a.Root, cfg.Context.ProjectFiles)
+	in.ProjectDocs = readProjectDocs(a.Root, cfg.Context.ProjectFiles, a.Perms.IsProtected)
 	for _, fn := range registry {
 		if o.Bare {
 			break
@@ -503,14 +504,55 @@ func gitBranch(root string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func readProjectDocs(root string, names []string) []agent.ProjectDoc {
+// maxProjectDoc caps one instruction file; the prompt shows at most 40000
+// characters of it anyway.
+const maxProjectDoc = 64 << 10
+
+// readProjectDocs reads the instruction files named in the configuration.
+// Each must be a regular file inside the project once symlinks are
+// resolved, and not a protected file: a repository could otherwise link
+// AGENTS.md to a credentials file, or a project config could name one, and
+// its content would go to the model provider with the system prompt.
+// Devices and named pipes are skipped before they are opened.
+func readProjectDocs(root string, names []string, protected func(string) bool) []agent.ProjectDoc {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil
+	}
 	var docs []agent.ProjectDoc
 	for _, n := range names {
-		data, err := os.ReadFile(filepath.Join(root, n))
+		if n == "" || filepath.IsAbs(n) {
+			continue
+		}
+		p := filepath.Join(root, n)
+		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
 			continue
 		}
-		docs = append(docs, agent.ProjectDoc{Name: n, Content: string(data)})
+		rel, err := filepath.Rel(realRoot, real)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if protected != nil && (protected(p) || protected(real)) {
+			continue
+		}
+		if st, err := os.Stat(real); err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		f, err := os.Open(real)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxProjectDoc+1))
+		f.Close()
+		if err != nil {
+			continue
+		}
+		content := string(data)
+		if len(data) > maxProjectDoc {
+			content = strings.ToValidUTF8(string(data[:maxProjectDoc]), "") + "\n[truncated: the file is larger than 64 KB]"
+		}
+		docs = append(docs, agent.ProjectDoc{Name: n, Content: content})
 	}
 	return docs
 }
