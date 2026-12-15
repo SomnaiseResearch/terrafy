@@ -32,6 +32,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 16b (GitHub OIDC with aws_iam_actions, 3 runs) | 2026-12-15 | full | 3/3 | 28.3 | 125 s | see report |
 | 17 (all 35 tasks at low effort, after the transcript fixes) | 2026-12-15 | bare | 30/35 | 8.5 | 23 s | 46k (87%) |
 | 17 (all 35 tasks at low effort, after the transcript fixes) | 2026-12-15 | full | 35/35 | 17.9 | 57 s | 267k (92%) |
+| 18 (emulator import and three-tier platform, 3 runs each) | 2026-12-15 | bare | 5/6 | 18.7 | 75 s | see report |
+| 18 (emulator import and three-tier platform, 3 runs each) | 2026-12-15 | full | 6/6 | 35.7 | 175 s | see report |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -68,6 +70,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Rounds 16 and 16b: fixes from the transcripts.** The three tasks where round 15's transcripts showed wasted work ran again (Terrafy only, low effort). The import task went from 23 calls and 70 s to 15 and 31 s: the search of the machine is refused now, and the agent wrote the import blocks. The GCP SSH task went from 32 calls and 189 s to 12 and 32 s, and 27 and 69 s, with the exact Trivy hint. The GitHub OIDC task still scraped the AWS documentation in round 16 (45 calls, 211 s); with `aws_iam_actions` (round 16b, three runs) it looked the actions up instead: 4 to 6 lookups, 1 or 2 shell calls instead of 13 to 18, 28 calls and 125 s on average against 37 and 157 s before. Every run passed.
 
 - **Round 17: all tasks after the transcript fixes.** Terrafy passed all 35 tasks, the baseline 30: an S3 ACL on a bucket that does not accept ACLs, a GitHub OIDC trust policy not limited to the repository, SSH open on Azure, and two refactors that destroyed a queue and a bucket. Tool errors in Terrafy's runs fell to 27 of 630 calls (4.3%); no edit failed on an unread file, and every failed search returned at once. One run made up a third of the input tokens: 84 calls for the three-tier platform, where the gate had demanded a fix for the HTTP listener the task asked for, and had reported a real for_each type error only as a note (both fixed afterwards).
+
+- **Round 18: an import checked against real objects.** `import-aws-existing-objects` gives both variants an AWS account (the local emulator) with two tables and a log group that Terraform does not manage, and plans each result against it. All six runs imported the three objects without changes; one baseline run got there by writing `access_key` and `secret_key` into the provider block to reach the emulator, which the unsuppressible TFY-GEN-002 caught. The three-tier platform passed in all six runs; it is simply large (14 files, around 20 requests of 15 seconds each for Terrafy).
 
 ## Next
 
