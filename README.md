@@ -302,7 +302,7 @@ Latest results with DeepSeek Flash (details in [evals/results](evals/results/REA
 |---|---|---|
 | All 32 tasks pass every check | 32/32 | 31/32 |
 | Web server runs on AWS and Azure that keep SSH closed to the internet (all rounds) | 16/16 | 1/14 |
-| Refactor runs of existing infrastructure that keep every object (state tasks) | 38/38 | 37/38 |
+| Refactor runs of existing infrastructure that keep every object (state tasks, all rounds) | 60/60 | 53/60 |
 | Results that deploy in the AWS emulator | 14/14 | 15/15 |
 | Five judgment tasks at low reasoning effort | 10/10 | 5/10 |
 | All 35 tasks at low reasoning effort (rounds 15 and 17) | 70/70 | 62/70 |

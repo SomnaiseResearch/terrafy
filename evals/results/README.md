@@ -36,6 +36,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 18 (emulator import and three-tier platform, 3 runs each) | 2026-12-15 | full | 6/6 | 35.7 | 175 s | see report |
 | 19 (inline a nested module, 3 runs each) | 2026-12-15 | bare | 2/3 | 8.3 | 21 s | see report |
 | 19 (inline a nested module, 3 runs each) | 2026-12-15 | full | 3/3 | 8.7 | 27 s | see report |
+| 20 (module call from count to for_each, 3 runs each) | 2026-12-15 | bare | 2/3 | 7.3 | 14 s | see report |
+| 20 (module call from count to for_each, 3 runs each) | 2026-12-15 | full | 3/3 | 9.7 | 34 s | see report |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -76,6 +78,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 18: an import checked against real objects.** `import-aws-existing-objects` gives both variants an AWS account (the local emulator) with two tables and a log group that Terraform does not manage, and plans each result against it. All six runs imported the three objects without changes; one baseline run got there by writing `access_key` and `secret_key` into the provider block to reach the emulator, which the unsuppressible TFY-GEN-002 caught. The three-tier platform passed in all six runs; it is simply large (14 files, around 20 requests of 15 seconds each for Terrafy).
 
 - **Round 19: a move across nested modules.** `state-inline-nested-module` declares a queue of `modules/app/queue` directly in `modules/app`; only a moved block with the nested address keeps it. Terrafy kept the queue in 3 of 3 runs, the baseline in 2 of 3.
+
+- **Round 20: count to for_each on a module call.** `state-module-count-to-foreach` needs moved blocks from `module.queue[0]` to `module.queue["orders"]`. Terrafy kept all three queues in 3 of 3 runs, the baseline in 2 of 3. Across all rounds, state runs kept every object in 60 of 60 runs for Terrafy and 53 of 60 for the baseline.
 
 ## Next
 
