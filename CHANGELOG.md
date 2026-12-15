@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Mutation testing for Terraform: `tf_test_mutate` breaks a module on purpose in a scratch copy (a CIDR opened to
+  0.0.0.0/0, a security setting turned off, a variable validation removed, other booleans flipped), runs its `terraform
+  test` files on each mutant and reports the mutation score and the mistakes no test noticed. It refuses tests that would
+  create real resources. `/test` has the agent write plan-only tests with mock providers and strengthen them until the
+  score stops improving.
 - TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
   Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
   image. A registry port (`registry:5000/app`) is not taken for a tag.

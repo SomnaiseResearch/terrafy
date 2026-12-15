@@ -51,6 +51,7 @@ var commands = []command{
 	{"issue", "<number>", "work on a GitHub issue"},
 	{"ci", "", "set up CI on GitHub Actions: checks and plans on pull requests, gated applies with OIDC"},
 	{"upgrade", "<provider> [version]", "upgrade a provider: what breaks, then the changes, checked by the gate"},
+	{"test", "[dir]", "write terraform tests for a module and prove with mutants that they catch mistakes"},
 	{"context", "[self|auto|off]", "choose who manages the context window"},
 	{"plan", "[dir]", "run terraform plan with blast radius"},
 	{"validate", "[dir]", "run terraform validate"},
@@ -290,6 +291,11 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+note)), m.startRun(prompt))
 	case "shells":
 		return m, tea.Sequence(echo, m.shellsCommand(arg))
+	case "test":
+		if m.running {
+			return busy()
+		}
+		return m, tea.Sequence(echo, m.say(t.Faint.Render("  Writing tests that create nothing, then checking them with mutants.")), m.startRun(testPrompt(arg)))
 	case "upgrade":
 		if m.running {
 			return busy()
@@ -649,4 +655,18 @@ func (m *model) shellsCommand(arg string) tea.Cmd {
 	}
 	b.WriteString(t.Faint.Render("  /shells <id> shows the output, /shells stop <id> stops one."))
 	return m.say(b.String())
+}
+
+// testPrompt turns /test [dir] into the agent's task: tests that only plan
+// against mock providers, then mutants to show which mistakes they miss.
+func testPrompt(dir string) string {
+	target := "the module in the project root"
+	if d := strings.TrimSpace(dir); d != "" {
+		target = "the module in " + d
+	}
+	return "Write terraform tests for " + target + ". Put them in one .tftest.hcl file in its tests directory, with plan runs (command = plan) " +
+		"and a mock_provider for every provider, so nothing is created. Assert what the module promises: security settings (encryption, public access, " +
+		"deletion protection), network exposure, names and tags, and outputs; test each variable validation with expect_failures. " +
+		"Run them with tf_test until they pass. Then run tf_test_mutate and add assertions for the survivors that matter until the score stops improving. " +
+		"Finish with the mutation score and any survivor you left on purpose, with the reason."
 }

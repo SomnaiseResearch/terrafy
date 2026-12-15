@@ -48,6 +48,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(PlanTool{e})
 	a.Tools.Add(StateTool{e})
 	a.Tools.Add(TestTool{e})
+	a.Tools.Add(MutateTool{e})
 	a.Tools.Add(ScanTool{e})
 	a.Tools.Add(CheckTool{gate})
 	a.Tools.Add(ApplyTool{e})
