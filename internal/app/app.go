@@ -299,6 +299,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	}
 	if a.resumed != nil {
 		a.Agent.SetHistory(a.resumed)
+		a.Agent.SetArchive(session.ReplayArchive(a.Session.Path))
 	}
 	if a.Hooks != nil {
 		hr := a.Hooks.SessionStart(ctx, a.sessionSource())

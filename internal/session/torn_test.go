@@ -34,3 +34,19 @@ func TestOpenAfterTornLine(t *testing.T) {
 		t.Fatalf("history after a torn line: %d messages", len(h))
 	}
 }
+
+// TestArchiveSurvivesResume: content the agent removed from its context
+// can be recalled after the session is resumed.
+func TestArchiveSurvivesResume(t *testing.T) {
+	s, err := Create(t.TempDir(), "/p", "m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.RecordArchive("call_1", "plan output")
+	_ = s.RecordArchive("summary-1", "old messages")
+	s.Close()
+	got := ReplayArchive(s.Path)
+	if got["call_1"] != "plan output" || got["summary-1"] != "old messages" {
+		t.Fatalf("archive after replay: %v", got)
+	}
+}

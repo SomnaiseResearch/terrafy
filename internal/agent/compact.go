@@ -59,7 +59,7 @@ func (a *Agent) Compact(ctx context.Context, instructions string) error {
 	if err != nil && contextOverflow(err) && ctx.Err() == nil {
 		// Too large to summarize: summarize it with the largest tool
 		// outputs cut down (the summary is all that remains anyway).
-		req.Messages, _, _ = shrinkToolResults(msgs, 2, estimateAll(msgs)/2)
+		req.Messages, _ = shrinkToolResults(msgs, 2, estimateAll(msgs)/2, func(id, _ string) string { return "" })
 		resp, err = opts.Provider.Stream(ctx, req, func(llm.Event) {})
 	}
 	if err != nil {
@@ -145,9 +145,10 @@ func estimateAll(ms []llm.Message) int {
 }
 
 // shrinkToolResults cuts the largest tool outputs, outside the last keep
-// messages, to short stubs until about target tokens are freed. It returns
-// the new messages, the originals by archive key, and the tokens freed.
-func shrinkToolResults(h []llm.Message, keep, target int) ([]llm.Message, map[string]string, int) {
+// messages, to short stubs until about target tokens are freed. archive
+// stores an original and returns the key its stub names ("" for none). It
+// returns the new messages and the tokens freed.
+func shrinkToolResults(h []llm.Message, keep, target int, archive func(callID, text string) string) ([]llm.Message, int) {
 	type ref struct{ msg, part, size int }
 	var refs []ref
 	for i := 0; i < len(h)-keep; i++ {
@@ -159,37 +160,33 @@ func shrinkToolResults(h []llm.Message, keep, target int) ([]llm.Message, map[st
 	}
 	sort.Slice(refs, func(x, y int) bool { return refs[x].size > refs[y].size })
 	out := append([]llm.Message(nil), h...)
-	archived := map[string]string{}
 	freed := 0
-	for n, r := range refs {
+	for _, r := range refs {
 		if freed >= target {
 			break
 		}
 		parts := append([]llm.Part(nil), out[r.msg].Parts...)
-		key := fmt.Sprintf("overflow-%d-%s", n+1, parts[r.part].ToolCallID)
-		archived[key] = parts[r.part].Text
-		stub := fmt.Sprintf("[output removed to fit the context window (%d characters); context op=recall id=%s restores it]", r.size, key)
+		stub := fmt.Sprintf("[output removed to fit the context window (%d characters)]", r.size)
+		if key := archive(parts[r.part].ToolCallID, parts[r.part].Text); key != "" {
+			stub = fmt.Sprintf("[output removed to fit the context window (%d characters); context op=recall id=%s restores it]", r.size, key)
+		}
 		freed += estimateTokens(parts[r.part].Text) - estimateTokens(stub)
 		parts[r.part].Text = stub
 		out[r.msg] = llm.Message{Role: out[r.msg].Role, Parts: parts}
 	}
-	return out, archived, freed
+	return out, freed
 }
 
 // shrinkForWindow applies shrinkToolResults to the history, archiving the
 // originals for recall, and returns the tokens freed.
 func (a *Agent) shrinkForWindow() int {
 	a.mu.Lock()
-	h, archived, freed := shrinkToolResults(a.history, 1, max(a.contextEstimate()/3, 1))
+	h, freed := shrinkToolResults(a.history, 1, max(a.contextEstimate()/3, 1), func(id, text string) string {
+		return a.archiveLocked("overflow-"+id, text)
+	})
 	if freed <= 0 {
 		a.mu.Unlock()
 		return 0
-	}
-	if a.archive == nil {
-		a.archive = map[string]string{}
-	}
-	for k, v := range archived {
-		a.archive[k] = v
 	}
 	a.history = h
 	a.lastCtx = max(a.lastCtx-freed, 0)

@@ -4,6 +4,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +31,10 @@ type Entry struct {
 	Cost    float64       `json:"cost,omitempty"`
 	Summary string        `json:"summary,omitempty"`
 	History []llm.Message `json:"history,omitempty"`
+	// ArchiveID and Archive hold one piece of content the agent removed
+	// from its context, for recall after a resume.
+	ArchiveID string `json:"archive_id,omitempty"`
+	Archive   string `json:"archive,omitempty"`
 }
 
 // Meta describes a session.
@@ -273,6 +278,35 @@ func (s *Session) RecordCompaction(summary string) error {
 // RecordHistory stores a full history snapshot after the agent edited its context.
 func (s *Session) RecordHistory(h []llm.Message) error {
 	return s.write(Entry{Type: "history", History: h})
+}
+
+// RecordArchive stores content the agent removed from its context, so
+// "recall" still works after a resume.
+func (s *Session) RecordArchive(id, text string) error {
+	return s.write(Entry{Type: "archive", ArchiveID: id, Archive: text})
+}
+
+// ReplayArchive reads the archived content of a session file by id.
+func ReplayArchive(path string) map[string]string {
+	out := map[string]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 256<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if !bytes.Contains(line, []byte(`"type":"archive"`)) {
+			continue
+		}
+		var e Entry
+		if json.Unmarshal(line, &e) == nil && e.ArchiveID != "" {
+			out[e.ArchiveID] = e.Archive
+		}
+	}
+	return out
 }
 
 // Close closes the file.

@@ -100,3 +100,35 @@ func TestCompactionSurvivesOverflow(t *testing.T) {
 		t.Fatalf("the history was not compacted: %q", h[0].Text())
 	}
 }
+
+// TestArchiveKeysStayUnique: servers that send no tool call ids reuse
+// call_0; a second prune must not overwrite the first archive entry, and
+// overlapping summaries are refused.
+func TestArchiveKeysStayUnique(t *testing.T) {
+	a, _, _, _ := newTestAgent(t)
+	a.mu.Lock()
+	first := a.archiveLocked("call_0", "first output")
+	second := a.archiveLocked("call_0", "second output")
+	a.mu.Unlock()
+	if first == second {
+		t.Fatalf("both outputs archived under %q", first)
+	}
+	if got, _ := a.Recall(first); got != "first output" {
+		t.Fatalf("recall %s = %q", first, got)
+	}
+	h := []llm.Message{llm.UserText("0")}
+	for i := 1; i < 10; i++ {
+		role := llm.RoleAssistant
+		if i%2 == 0 {
+			role = llm.RoleUser
+		}
+		h = append(h, llm.Message{Role: role, Parts: []llm.Part{{Kind: llm.PartText, Text: "m"}}})
+	}
+	a.SetHistory(h)
+	if _, err := a.QueueEdit(ContextEdit{Op: "summarize", From: 2, To: 5, Summary: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueEdit(ContextEdit{Op: "summarize", From: 4, To: 7, Summary: "b"}); err == nil {
+		t.Fatal("an overlapping summary was queued")
+	}
+}

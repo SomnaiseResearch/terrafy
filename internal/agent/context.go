@@ -175,6 +175,13 @@ func (a *Agent) QueueEdit(e ContextEdit) (string, error) {
 		if e.From < 0 || e.To < e.From || e.To >= limit {
 			return "", fmt.Errorf("invalid range #%d to #%d (valid: 0 to %d)", e.From, e.To, limit-1)
 		}
+		// Summaries are applied from the back with the indexes as given:
+		// two that overlap would replace the wrong messages.
+		for _, q := range a.pending {
+			if q.Op == "summarize" && e.From <= q.To && q.From <= e.To {
+				return "", fmt.Errorf("messages #%d to #%d overlap the summary already queued for #%d to #%d; summarize one range that covers both", e.From, e.To, q.From, q.To)
+			}
+		}
 		freed := 0
 		for i := e.From; i <= e.To; i++ {
 			freed += messageTokens(a.history[i])
@@ -183,6 +190,46 @@ func (a *Agent) QueueEdit(e ContextEdit) (string, error) {
 		return fmt.Sprintf("Queued: messages #%d to #%d (about %s tokens) will be replaced by your summary after this turn.", e.From, e.To, compactNumber(freed-estimateTokens(e.Summary))), nil
 	}
 	return "", fmt.Errorf("unknown op %q (use outline, prune, summarize or recall)", e.Op)
+}
+
+// archiveLocked stores content for recall under a key not used yet (tool
+// call ids repeat with servers that send none, summary ids after a
+// resume) and records it in the session. Call with a.mu held.
+func (a *Agent) archiveLocked(key, text string) string {
+	if a.archive == nil {
+		a.archive = map[string]string{}
+	}
+	id := key
+	for n := 2; ; n++ {
+		if old, used := a.archive[id]; !used || old == text {
+			break
+		}
+		id = fmt.Sprintf("%s-%d", key, n)
+	}
+	a.archive[id] = text
+	if r, ok := a.opts.Recorder.(interface{ RecordArchive(id, text string) error }); ok {
+		_ = r.RecordArchive(id, text)
+	}
+	return id
+}
+
+// SetArchive restores archived content of a resumed session.
+func (a *Agent) SetArchive(archive map[string]string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.archive == nil {
+		a.archive = map[string]string{}
+	}
+	for k, v := range archive {
+		a.archive[k] = v
+	}
+	// New summary ids continue after the restored ones.
+	for k := range archive {
+		var n int
+		if _, err := fmt.Sscanf(k, "summary-%d", &n); err == nil && n > a.sumSeq {
+			a.sumSeq = n
+		}
+	}
 }
 
 // Recall returns archived content: a pruned tool output (by tool call id)
@@ -255,11 +302,7 @@ func (a *Agent) applyPendingEdits() {
 			parts := append([]llm.Part(nil), h[i].Parts...)
 			for j, p := range parts {
 				if p.Kind == llm.PartToolResult && !strings.HasPrefix(p.Text, "[pruned: ") {
-					id := p.ToolCallID
-					if a.archive == nil {
-						a.archive = map[string]string{}
-					}
-					a.archive[id] = p.Text
+					id := a.archiveLocked(p.ToolCallID, p.Text)
 					parts[j].Text = "[pruned: " + note + " · context op=recall id=" + id + " restores it]"
 				}
 			}
@@ -280,11 +323,7 @@ func (a *Agent) applyPendingEdits() {
 			continue
 		}
 		a.sumSeq++
-		id := fmt.Sprintf("summary-%d", a.sumSeq)
-		if a.archive == nil {
-			a.archive = map[string]string{}
-		}
-		a.archive[id] = transcript(h[e.From : e.To+1])
+		id := a.archiveLocked(fmt.Sprintf("summary-%d", a.sumSeq), transcript(h[e.From:e.To+1]))
 		summary := llm.UserText("<context-summary id=\"" + id + "\">\n" + strings.TrimSpace(e.Summary) + "\n(context op=recall id=" + id + " restores the original messages as text)\n</context-summary>")
 		h = append(append(append([]llm.Message(nil), h[:e.From]...), summary), h[e.To+1:]...)
 		firstEdit = min(firstEdit, e.From)
