@@ -10,9 +10,10 @@ Terrafy is a Terraform coding agent for the terminal, written in Go (one binary,
 - `internal/tftools`: the Terraform extension: `tf_*` tools, the quality gate (`gate.go`), sandbox and cloud tools, workspace facts for `terrafy init`.
 - `internal/terraform`: runner, workspace scanner, schema store and checker, structure checks, plan analysis, registry docs.
 - `internal/policy`: embedded OPA and the Rego pack in `rules/` (`lib.rego` holds the helpers). `internal/scan`: scanner adapters and finding merge.
+- `internal/iamref`: IAM action names against the AWS service authorization reference (TFY-AWS-024 in the policy scanner, the `aws_iam_actions` tool, the evaluation's secure check).
 - `internal/sandbox`: AWS emulators in Docker. `internal/graph`: the dependency tree.
 - `internal/tui`: Bubble Tea interface (`look.go` icons and diff cards, `chrome.go` gate ladder and summaries). `internal/cli`: flags, headless mode, subcommands.
-- `internal/eval` and `evals/tasks`: the evaluation harness and its tasks. `docs/`: configuration, policies, architecture.
+- `internal/eval` and `evals/tasks`: the evaluation harness and its tasks (state tasks start from a deployed state, emulator tasks from unmanaged objects in the local AWS emulator). Reports list tool errors per variant: read them, and the session transcripts, after a round. `docs/`: configuration, policies, architecture.
 
 ## Commands
 
