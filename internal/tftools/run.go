@@ -239,7 +239,8 @@ func (PlanTool) Name() string { return "tf_plan" }
 func (PlanTool) Description() string {
 	return "Run terraform plan in a module and return the blast radius: counts per action, every change ranked by risk (destroying " +
 		"stateful resources is critical; IAM, firewall and public exposure are high), replacement reasons, drift and possible renames " +
-		"that need moved blocks. Uses the user's cloud credentials read-only; nothing is applied. Needs init with backend=true for remote state."
+		"that need moved blocks. Uses the user's cloud credentials read-only; nothing is applied. Needs init with backend=true for remote state. " +
+		"Without credentials it plans offline against a local terraform.tfstate when there is one (AWS, no refresh); otherwise it cannot run, and the quality gate's offline checks are what you have."
 }
 func (PlanTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
