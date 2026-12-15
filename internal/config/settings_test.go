@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -70,5 +71,19 @@ func TestClearingLeavesNoEmptyTables(t *testing.T) {
 	}
 	if s := string(data); strings.Contains(s, "cloud") || !strings.Contains(s, "effort") {
 		t.Fatalf("config after clearing:\n%s", s)
+	}
+}
+
+// TestUserConfigHint: hints name the configuration file below ~ when it is
+// in the home directory, and its real path when TERRAFY_HOME moves it.
+func TestUserConfigHint(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TERRAFY_HOME", home)
+	if got := UserConfigHint(); got != filepath.Join(home, "config.toml") {
+		t.Errorf("with TERRAFY_HOME: %q", got)
+	}
+	t.Setenv("TERRAFY_HOME", "")
+	if got := UserConfigHint(); got != "~/.terrafy/config.toml" {
+		t.Errorf("without TERRAFY_HOME: %q", got)
 	}
 }

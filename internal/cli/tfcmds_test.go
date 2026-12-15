@@ -194,3 +194,15 @@ func TestPolicyCountsOneResource(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// TestMCPHintNamesTheConfigFile: the hint for adding an MCP server names
+// the configuration file Terrafy reads, also when TERRAFY_HOME moves it.
+func TestMCPHintNamesTheConfigFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(brand.EnvVar("HOME"), home)
+	t.Chdir(t.TempDir())
+	out, err := execCmd(newMCPCmd())
+	if err != nil || !strings.Contains(out, "Add one to "+filepath.Join(home, "config.toml")+", for example") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

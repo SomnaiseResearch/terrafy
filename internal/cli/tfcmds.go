@@ -641,7 +641,7 @@ func newMCPCmd() *cobra.Command {
 			}
 			t := ui.Current()
 			if len(loaded.Config.MCPServers) == 0 {
-				fmt.Println("No MCP servers configured. Add one to ~/" + brand.HomeDirName + "/config.toml, for example:\n\n[mcp_servers.terraform]\ncommand = \"docker\"\nargs = [\"run\", \"-i\", \"--rm\", \"hashicorp/terraform-mcp-server\"]")
+				fmt.Fprintln(cmd.OutOrStdout(), "No MCP servers configured. Add one to "+config.UserConfigHint()+", for example:\n\n[mcp_servers.terraform]\ncommand = \"docker\"\nargs = [\"run\", \"-i\", \"--rm\", \"hashicorp/terraform-mcp-server\"]")
 				return nil
 			}
 			m := mcpclient.Connect(cmd.Context(), loaded.Config.MCPServers)

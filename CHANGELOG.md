@@ -102,6 +102,9 @@ All notable changes to this project are documented here. The format follows
   reviewer to check its reason instead of saying "Make sure the user agrees."
 - Counts of one are singular: "1 Terraform module, 1 resource" in the workspace map, "1 module", "1 resource" in
   `terrafy policy`, "Stopped after 1 model request" and "after 1 round" for the quality gate and goals.
+- The hints for a missing model (in the interface, `terrafy init` and `terrafy doctor`) and for MCP servers
+  (`terrafy mcp`) name the configuration file Terrafy reads, also when `TERRAFY_HOME` moves it away from
+  `~/.terrafy`.
 
 ## [0.1.0] - 2026-12-15
 
