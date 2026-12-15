@@ -17,8 +17,8 @@ The full history is in `evals/results/README.md`. In short:
 **Bottleneck:** Most tasks pass for both variants; the differences show where nobody spells out what a professional does.
 
 **Build:**
-- More state tasks: provider upgrades with state, moves across nested modules, renames that force replacement.
-- A weaker model next to a strong one: at low reasoning effort the gap grew from SSH alone to 10/10 against 5/10 (round 14); a smaller model would show more.
+- More state tasks: provider upgrades with state and renames that force replacement (moves across nested modules and module calls from count to for_each are in since rounds 19 and 20).
+- A weaker model next to a strong one: at low reasoning effort the gap grew from SSH alone to 10/10 against 5/10 (round 14); a smaller model would show more. A local model through Ollama works with Terrafy, but none is installed on the evaluation machine yet.
 
 ### 2. HCP Terraform runs
 **Bottleneck:** Teams that plan in HCP Terraform, Spacelift or Atlantis see Terrafy's checks only locally.
