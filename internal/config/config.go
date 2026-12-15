@@ -123,6 +123,10 @@ type Permissions struct {
 	// and private keys ("auto", the default, where the platform supports
 	// it; "off").
 	ShellSandbox string `toml:"shell_sandbox" json:"shell_sandbox,omitempty"`
+	// TerraformGuard checks every terraform, tofu and terragrunt that a
+	// shell command starts, also from scripts (default on; "off" turns it
+	// off).
+	TerraformGuard string `toml:"terraform_guard" json:"terraform_guard,omitempty"`
 }
 
 // Terraform configures the Terraform or OpenTofu binary.

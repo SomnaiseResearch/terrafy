@@ -229,7 +229,7 @@ func RunCommand(ctx context.Context, env *Env, command string, timeout time.Dura
 	prog, args := env.Sandbox.Command(shell, command)
 	cmd := exec.CommandContext(cctx, prog, args...)
 	cmd.Dir = env.WorkDir
-	cmd.Env = CommandEnv(env.ExtraEnv)
+	cmd.Env = append(CommandEnv(env.ExtraEnv), env.ShellEnv...)
 	cmd.Stdin = nil
 	setProcessGroup(cmd)
 	out := &streamBuffer{}

@@ -17,5 +17,5 @@ Terrafy runs a language model that writes files and runs commands on your machin
 
 ## What is out of scope
 
-- The static checks of shell commands see what a command line says, not what the programs it starts do: a script or a program that builds a path at run time, or runs `terraform apply` itself, is not seen by them, and in `auto` mode a script runs without asking. On macOS the shell sandbox still keeps state files and keys out of reach; outside macOS nothing does. Use `default` mode, Docker or a disposable environment for untrusted code.
+- The static checks of shell commands see what a command line says, not what the programs it starts do. Two runtime guards cover the most important cases: the terraform guard checks every `terraform`, `tofu` and `terragrunt` a script starts by name (not one started by its full path, or after the script changed `PATH`), and on macOS the shell sandbox keeps state files and keys out of reach however a path is built. Anything else a script does runs in `auto` mode without asking. Use `default` mode, Docker or a disposable environment for untrusted code.
 - Findings of third-party scanners (Trivy, Checkov, KICS, TFLint) belong to those projects.

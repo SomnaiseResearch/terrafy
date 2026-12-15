@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,12 +17,14 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/commands"
 	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/guard"
 	"github.com/SomnaiseResearch/terra/internal/hooks"
 	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/llm/providers"
 	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/secrets"
 	"github.com/SomnaiseResearch/terra/internal/session"
+	"github.com/SomnaiseResearch/terra/internal/shellsafe"
 	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 )
@@ -84,6 +87,7 @@ type App struct {
 
 	extensions []Extension
 	resumed    []llm.Message
+	guard      *guard.Server
 	gateImpl   agent.Gate
 }
 
@@ -205,6 +209,14 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		// being read.
 		perms := a.Perms
 		a.Env.Protected = func(abs string) bool { return perms.IsProtected(abs) || perms.DeniesRead(abs) }
+	}
+	if cfg.Permissions.TerraformGuard != "off" && guard.Supported() {
+		if g, err := guard.Start(filepath.Join(a.Home, "run"), a.guardDecide); err == nil {
+			a.guard = g
+			a.Env.ShellEnv = g.Env(os.Getenv("PATH"))
+		} else {
+			emitNotice(emit, "terraform guard unavailable: "+err.Error())
+		}
 	}
 	if cfg.Permissions.ShellSandbox != "off" {
 		a.Env.Sandbox = tools.NewShellSandbox(cfg.Permissions.ProtectedPaths)
@@ -499,6 +511,7 @@ func (a *App) Close() {
 	for _, e := range a.extensions {
 		_ = e.Close()
 	}
+	_ = a.guard.Close()
 	if a.Session != nil {
 		_ = a.Session.Close()
 	}
@@ -574,4 +587,36 @@ func readProjectDocs(root string, names []string, protected func(string) bool) [
 		docs = append(docs, agent.ProjectDoc{Name: n, Content: content})
 	}
 	return docs
+}
+
+// guardDecide answers the terraform guard: a terraform, tofu or terragrunt
+// call that a shell command started, often from a script the static checks
+// could not see into. Forbidden calls are refused, dangerous ones need the
+// user (refused when nobody can approve), the rest run.
+func (a *App) guardDecide(ctx context.Context, req guard.Request) guard.Response {
+	line := guard.CommandLine(req.Tool, req.Args)
+	an := shellsafe.Analyze(line, shellsafe.Options{AllowApply: a.Cfg.Target == "cloud"})
+	reason := strings.Join(an.Reasons, "; ")
+	switch {
+	case an.Risk == shellsafe.Forbidden:
+		return guard.Response{Reason: reason}
+	case an.Risk < shellsafe.Dangerous:
+		return guard.Response{Allow: true}
+	}
+	var ap agent.Approver
+	if a.Agent != nil {
+		ap = a.Agent.Approver()
+	}
+	if ap == nil {
+		return guard.Response{Reason: reason + "; a shell command started it, and nobody can approve it in this run"}
+	}
+	input, _ := json.Marshal(map[string]string{"command": line})
+	action := tools.Action{Tool: "bash", Kind: tools.KindExecute, Risk: tools.RiskDangerous,
+		Summary: "A shell command runs " + line, Target: line, Preview: line,
+		Reasons: append([]string{"started by a running shell command (a script or program), not typed by the agent"}, an.Reasons...)}
+	resp, err := ap.Approve(ctx, agent.ApprovalRequest{CallID: "guard", Tool: "bash", Input: input, Action: action, Reason: reason})
+	if err != nil || !resp.Allow {
+		return guard.Response{Reason: "the user declined"}
+	}
+	return guard.Response{Allow: true}
 }

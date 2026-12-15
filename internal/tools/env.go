@@ -49,6 +49,9 @@ type Env struct {
 	PostWrite PostWriteHook
 	// ExtraEnv is added to the environment of executed commands.
 	ExtraEnv []string
+	// ShellEnv is added to the environment of shell commands only (the
+	// terraform guard's PATH).
+	ShellEnv []string
 	// OutputLimit caps tool output sent to the model.
 	OutputLimit int
 	// Redact removes secrets from text that goes to the model.

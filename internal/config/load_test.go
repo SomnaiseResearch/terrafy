@@ -65,6 +65,10 @@ func TestFilterUntrusted(t *testing.T) {
 	if d := filterUntrusted(off); !slices.Equal(d, []string{"policy.profile"}) {
 		t.Errorf("policy off: dropped %v", d)
 	}
+	guardOff := map[string]any{"permissions": map[string]any{"terraform_guard": "off"}}
+	if d := filterUntrusted(guardOff); !slices.Equal(d, []string{"permissions.terraform_guard"}) {
+		t.Errorf("an untrusted project turned the terraform guard off: dropped %v", d)
+	}
 	sbxOff := map[string]any{"permissions": map[string]any{"shell_sandbox": "off"}}
 	if d := filterUntrusted(sbxOff); !slices.Equal(d, []string{"permissions.shell_sandbox"}) {
 		t.Errorf("an untrusted project turned the shell sandbox off: dropped %v", d)

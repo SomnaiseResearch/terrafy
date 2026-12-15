@@ -20,6 +20,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/buildinfo"
 	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/guard"
 	"github.com/SomnaiseResearch/terra/internal/llm/providers"
 	"github.com/SomnaiseResearch/terra/internal/session"
 	"github.com/SomnaiseResearch/terra/internal/terraform"
@@ -151,6 +152,16 @@ func newDoctorCmd() *cobra.Command {
 				add("Shell sandbox", []check{{"shell sandbox", "on", "sandbox-exec: shell commands cannot read state files or private keys", 1}})
 			default:
 				add("Shell sandbox", []check{{"shell sandbox", "not available", "this platform has no sandbox-exec: only the static checks guard state files and keys in shell commands", 0}})
+			}
+
+			// Terraform guard: every terraform a shell command starts.
+			switch {
+			case cfg.Permissions.TerraformGuard == "off":
+				add("Terraform guard", []check{{"terraform guard", "off", "[permissions] terraform_guard = \"off\": a script that runs terraform apply is not stopped", 0}})
+			case guard.Supported():
+				add("Terraform guard", []check{{"terraform guard", "on", "terraform, tofu and terragrunt started by shell commands and their scripts are checked before they run", 1}})
+			default:
+				add("Terraform guard", []check{{"terraform guard", "not available", "Windows: only the static checks see terraform in shell commands", 0}})
 			}
 
 			// Web search: DuckDuckGo needs no key but limits automated use.
