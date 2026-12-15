@@ -88,6 +88,9 @@ type Env struct {
 	// PolicyProfile and PolicyDirs configure the built-in policy engine.
 	PolicyProfile string
 	PolicyDirs    []string
+	// IAMActions checks IAM action names against the AWS service
+	// reference (cached under CacheDir).
+	IAMActions bool
 }
 
 // All lists every supported scanner.

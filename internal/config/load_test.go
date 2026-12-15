@@ -61,4 +61,8 @@ func TestFilterUntrusted(t *testing.T) {
 	if d := filterUntrusted(off); !slices.Equal(d, []string{"policy.profile"}) {
 		t.Errorf("policy off: dropped %v", d)
 	}
+	iamOff := map[string]any{"policy": map[string]any{"iam_actions": "off"}}
+	if d := filterUntrusted(iamOff); !slices.Equal(d, []string{"policy.iam_actions"}) {
+		t.Errorf("an untrusted project turned the IAM action check off: dropped %v", d)
+	}
 }

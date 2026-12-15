@@ -2,7 +2,9 @@ package scan
 
 import (
 	"context"
+	"github.com/SomnaiseResearch/terra/internal/iamref"
 	"path/filepath"
+	"time"
 
 	"github.com/SomnaiseResearch/terra/internal/policy"
 )
@@ -42,6 +44,9 @@ func (Policy) Scan(ctx context.Context, _ string, dir string, env Env) ([]Findin
 		return nil, err
 	}
 	out := make([]Finding, 0, len(fs))
+	if env.IAMActions && env.CacheDir != "" {
+		out = append(out, iamActionFindings(ctx, in, dir, filepath.Join(env.CacheDir, "iam-reference"))...)
+	}
 	for _, f := range fs {
 		desc := f.Title
 		if f.Reference != "" {
@@ -59,4 +64,59 @@ func (Policy) Scan(ctx context.Context, _ string, dir string, env Env) ([]Findin
 		})
 	}
 	return out, nil
+}
+
+// iamActionFindings reports IAM actions that do not exist (TFY-AWS-024).
+// Without the service reference (offline) it reports nothing.
+func iamActionFindings(ctx context.Context, in *policy.Input, dir, cacheDir string) []Finding {
+	uses := iamref.Actions(in)
+	if len(uses) == 0 {
+		return nil
+	}
+	ignored := map[string]bool{}
+	for _, r := range in.Resources {
+		for _, id := range r.Ignored {
+			if id == "TFY-AWS-024" {
+				ignored[r.Address] = true
+			}
+		}
+	}
+	var actions []string
+	for _, u := range uses {
+		actions = append(actions, u.Action)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	problems, err := iamref.New(cacheDir).Check(cctx, actions)
+	if err != nil {
+		return nil
+	}
+	bad := map[string]iamref.Problem{}
+	for _, p := range problems {
+		bad[p.Action] = p
+	}
+	var out []Finding
+	seen := map[string]bool{}
+	for _, u := range uses {
+		p, ok := bad[u.Action]
+		if !ok || ignored[u.Address] || seen[u.Address+"|"+u.Action] {
+			continue
+		}
+		fix := "An action AWS does not know grants nothing, and the workload fails with AccessDenied. Use the action that authorizes the operation (the AWS service authorization reference lists them)."
+		if p.Hint != "" {
+			fix = p.Hint + " " + fix
+		}
+		seen[u.Address+"|"+u.Action] = true
+		out = append(out, Finding{
+			RuleID:      "TFY-AWS-024",
+			Title:       "IAM action " + u.Action + " does not exist",
+			Severity:    "high",
+			File:        filepath.Join(dir, u.File),
+			Line:        u.Line,
+			Resource:    u.Address,
+			Description: p.Message + " (checked against the AWS service authorization reference)",
+			Resolution:  fix,
+		})
+	}
+	return out
 }

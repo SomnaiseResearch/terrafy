@@ -1,6 +1,6 @@
 # Policies
 
-Terrafy ships a Rego policy pack that runs inside the binary through an embedded [Open Policy Agent](https://www.openpolicyagent.org/). It needs no installed tool, no network and no credentials, so it is always part of the quality gate, of `terrafy scan` and of `terrafy check`. Its findings are merged with those of Trivy, Checkov, KICS and TFLint when they are installed.
+Terrafy ships a Rego policy pack that runs inside the binary through an embedded [Open Policy Agent](https://www.openpolicyagent.org/). It needs no installed tool, no network and no credentials, so it is always part of the quality gate, of `terrafy scan` and of `terrafy check`. The one exception is TFY-AWS-024, which reads the public AWS service reference (see [IAM action names](#iam-action-names)) and is skipped offline. Its findings are merged with those of Trivy, Checkov, KICS and TFLint when they are installed.
 
 The pack follows the CIS Foundations Benchmarks for AWS, Azure and Google Cloud where a control can be checked from Terraform code, and adds a few high-confidence rules that no CIS control covers.
 
@@ -76,6 +76,7 @@ The rule IDs are stable. "Pinned version" is the CIS control the finding reports
 | TFY-AWS-021 | high | baseline | `aws_s3_bucket_acl`<br>`aws_s3_bucket` | S3 ACL on a bucket that does not accept ACLs (a correctness rule: S3 rejects the apply) | none | none |
 | TFY-AWS-022 | critical | baseline | `aws_iam_role` | IAM role can be assumed by any AWS account (Principal * without a condition) | none | none |
 | TFY-AWS-023 | high | baseline | `aws_s3_bucket_policy`<br>`aws_sqs_queue_policy`<br>`aws_sns_topic_policy`<br>`aws_kms_key`<br>`aws_ecr_repository_policy`<br>`aws_secretsmanager_secret_policy` | Resource policy lets anyone access it (Principal * without a condition) | none | none |
+| TFY-AWS-024 | high | baseline | `aws_iam_policy_document`<br>`policy` and `*_policy` arguments of AWS resources | IAM action does not exist (a correctness rule: it grants nothing, and the workload fails with AccessDenied) | none | none |
 | TFY-GEN-001 | high | baseline | any resource | Secret in code: a password, token, key or secret argument has a literal value (also through a variable default) | none | none |
 | TFY-GEN-002 | critical | baseline | `provider` blocks | Credentials in code: a provider sets access keys, secrets or tokens | none | none |
 | TFY-AZ-001 | high | baseline | `azurerm_storage_account` | Storage account accepts unencrypted HTTP | Azure 2.0.0: 3.1 | Azure 6.0.0: 9.3.4 |
@@ -158,3 +159,15 @@ findings contains f if {
 | `lib.finding(id, r, severity, profile, title, fix)` | Builds a finding with file and line |
 
 Custom policies run sandboxed: `http.send`, `net.lookup_ip_addr` and `opa.runtime` are not available, so a policy file cannot send data anywhere. Try rules with `terrafy policy --json`.
+
+## IAM action names
+
+An IAM action that AWS does not know grants nothing. The policy passes review and `terraform apply`, and the workload fails with AccessDenied at run time. Models write such actions often, usually by naming the API operation instead of the action that authorizes it: `DeleteBucketOwnershipControls` is authorized by `s3:PutBucketOwnershipControls`, and `s3:DeleteBucketOwnershipControls` does not exist.
+
+TFY-AWS-024 checks every action in `aws_iam_policy_document` statements and in JSON policies (`Action` and `NotAction`, also inside a `jsonencode()` that refers to other resources) against the [AWS service authorization reference](https://servicereference.us-east-1.amazonaws.com/), which AWS publishes for programmatic use. Wildcards must match at least one action. The finding names the right action when the wrong one is an API operation, and the closest names for a typo.
+
+- The reference is fetched per service (only the services your policies use) and cached for a day under `~/.terrafy/cache/iam-reference`.
+- Offline, or when the reference cannot be read, the rule reports nothing: an action that cannot be verified is not reported as wrong.
+- `[policy] iam_actions = "off"` turns the check off. An untrusted project cannot turn it off.
+- Suppress one resource with `# terrafy:ignore:TFY-AWS-024 <reason>`, for example for an action AWS has announced but not yet published.
+

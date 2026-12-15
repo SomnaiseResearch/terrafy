@@ -229,6 +229,10 @@ func filterUntrusted(m map[string]any) []string {
 			dropped = append(dropped, "policy.profile")
 			delete(p, "profile")
 		}
+		if p["iam_actions"] == "off" {
+			dropped = append(dropped, "policy.iam_actions")
+			delete(p, "iam_actions")
+		}
 	}
 	// Infracost sends resource data to its pricing API: a project may turn
 	// it off, not on.

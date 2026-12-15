@@ -58,6 +58,9 @@ type Policy struct {
 	Profile string `toml:"profile" json:"profile"`
 	// Dirs holds extra .rego files (project dirs only when trusted).
 	Dirs []string `toml:"dirs" json:"dirs,omitempty"`
+	// IAMActions checks IAM action names against the AWS service reference
+	// ("auto", the default, when it is reachable; "off" never fetches it).
+	IAMActions string `toml:"iam_actions" json:"iam_actions,omitempty"`
 }
 
 // Web configures web search.

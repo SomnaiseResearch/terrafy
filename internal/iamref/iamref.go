@@ -1,0 +1,302 @@
+// Package iamref checks IAM action names against the AWS service
+// authorization reference that AWS publishes for programmatic use
+// (https://servicereference.us-east-1.amazonaws.com/). An action that does
+// not exist grants nothing: the policy looks right in review and the
+// workload fails with AccessDenied at run time. Models invent such actions
+// often, usually by naming the API operation ("s3:DeleteBucketOwnershipControls")
+// instead of the action that authorizes it ("s3:PutBucketOwnershipControls").
+package iamref
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// BaseURL is the service reference endpoint.
+var BaseURL = "https://servicereference.us-east-1.amazonaws.com/"
+
+// maxAge is how long a cached service stays fresh. Short, because a new
+// action missing from a stale copy would be reported as wrong.
+const maxAge = 24 * time.Hour
+
+// Ref loads service data on demand and caches it on disk.
+type Ref struct {
+	CacheDir string
+	Client   *http.Client
+
+	mu       sync.Mutex
+	index    map[string]string // service prefix -> URL
+	services map[string]*Service
+}
+
+// Service is one service's actions and the actions its operations need.
+type Service struct {
+	Prefix  string
+	actions map[string]string   // lower-case name -> canonical name
+	ops     map[string][]string // lower-case operation -> authorized actions
+}
+
+// New returns a Ref that caches under cacheDir.
+func New(cacheDir string) *Ref {
+	return &Ref{CacheDir: cacheDir, Client: &http.Client{Timeout: 8 * time.Second}}
+}
+
+func (r *Ref) fetch(ctx context.Context, url, cacheName string) ([]byte, error) {
+	path := filepath.Join(r.CacheDir, cacheName)
+	if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) < maxAge {
+		if data, err := os.ReadFile(path); err == nil {
+			return data, nil
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		// A stale copy beats no check at all.
+		if data, rerr := os.ReadFile(path); rerr == nil {
+			return data, nil
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if data, rerr := os.ReadFile(path); rerr == nil {
+			return data, nil
+		}
+		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(r.CacheDir, 0o755); err == nil {
+		tmp := path + ".tmp"
+		if os.WriteFile(tmp, data, 0o644) == nil {
+			_ = os.Rename(tmp, path)
+		}
+	}
+	return data, nil
+}
+
+func (r *Ref) loadIndex(ctx context.Context) error {
+	if r.index != nil {
+		return nil
+	}
+	data, err := r.fetch(ctx, BaseURL, "index.json")
+	if err != nil {
+		return err
+	}
+	var list []struct {
+		Service string `json:"service"`
+		URL     string `json:"url"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return fmt.Errorf("service reference index: %w", err)
+	}
+	if len(list) < 100 {
+		return fmt.Errorf("service reference index lists only %d services", len(list))
+	}
+	r.index = map[string]string{}
+	for _, s := range list {
+		r.index[strings.ToLower(s.Service)] = s.URL
+	}
+	return nil
+}
+
+// service returns the data of one service prefix, nil when AWS has no
+// service with that prefix.
+func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
+	if s, ok := r.services[prefix]; ok {
+		return s, nil
+	}
+	url, ok := r.index[prefix]
+	if !ok {
+		return nil, nil
+	}
+	data, err := r.fetch(ctx, url, "service-"+prefix+".json")
+	if err != nil {
+		return nil, err
+	}
+	var raw struct {
+		Actions []struct {
+			Name string `json:"Name"`
+		} `json:"Actions"`
+		Operations []struct {
+			Name              string `json:"Name"`
+			AuthorizedActions []struct {
+				Name    string `json:"Name"`
+				Service string `json:"Service"`
+			} `json:"AuthorizedActions"`
+		} `json:"Operations"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("service reference for %s: %w", prefix, err)
+	}
+	s := &Service{Prefix: prefix, actions: map[string]string{}, ops: map[string][]string{}}
+	for _, a := range raw.Actions {
+		s.actions[strings.ToLower(a.Name)] = a.Name
+	}
+	for _, o := range raw.Operations {
+		for _, a := range o.AuthorizedActions {
+			s.ops[strings.ToLower(o.Name)] = append(s.ops[strings.ToLower(o.Name)], a.Service+":"+a.Name)
+		}
+	}
+	if r.services == nil {
+		r.services = map[string]*Service{}
+	}
+	r.services[prefix] = s
+	return s, nil
+}
+
+// Problem is an action that does not exist.
+type Problem struct {
+	Action  string
+	Message string // what is wrong
+	Hint    string // what to use instead, when known
+}
+
+var actionRE = regexp.MustCompile(`^([A-Za-z0-9-]+):([A-Za-z0-9*?]+)$`)
+
+// Check returns the actions that the service reference does not know.
+// When the reference cannot be loaded (offline), it returns an error and
+// no problems: an unverifiable action is not reported as wrong.
+func (r *Ref) Check(ctx context.Context, actions []string) ([]Problem, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.loadIndex(ctx); err != nil {
+		return nil, err
+	}
+	var out []Problem
+	seen := map[string]bool{}
+	for _, a := range actions {
+		if seen[a] || a == "*" {
+			continue
+		}
+		seen[a] = true
+		m := actionRE.FindStringSubmatch(a)
+		if m == nil {
+			if strings.Contains(a, "${") {
+				continue // interpolated, not checkable
+			}
+			out = append(out, Problem{a, fmt.Sprintf("%q is not an IAM action", a), "Actions look like service:Action, for example s3:GetObject."})
+			continue
+		}
+		prefix, name := strings.ToLower(m[1]), m[2]
+		svc, err := r.service(ctx, prefix)
+		if err != nil {
+			return nil, err
+		}
+		if svc == nil {
+			out = append(out, Problem{a, fmt.Sprintf("AWS has no service with the prefix %q", m[1]), "Check the service prefix in the AWS service authorization reference."})
+			continue
+		}
+		if strings.ContainsAny(name, "*?") {
+			if !svc.matchesAny(name) {
+				out = append(out, Problem{a, fmt.Sprintf("%q matches no %s action", a, prefix), ""})
+			}
+			continue
+		}
+		if _, ok := svc.actions[strings.ToLower(name)]; ok {
+			continue
+		}
+		p := Problem{Action: a, Message: fmt.Sprintf("%q is not an IAM action, so it grants nothing", a)}
+		if auth := svc.ops[strings.ToLower(name)]; len(auth) > 0 {
+			p.Hint = fmt.Sprintf("%s is the API operation; it is authorized by %s.", name, strings.Join(unique(auth), " and "))
+		} else if near := svc.nearest(name, 3); len(near) > 0 {
+			p.Hint = "Did you mean " + strings.Join(near, " or ") + "?"
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func (s *Service) matchesAny(pattern string) bool {
+	expr := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(strings.ToLower(pattern)))
+	re, err := regexp.Compile("^" + expr + "$")
+	if err != nil {
+		return true
+	}
+	for lower := range s.actions {
+		if re.MatchString(lower) {
+			return true
+		}
+	}
+	return false
+}
+
+// nearest returns up to two of the closest actions within the given edit
+// distance.
+func (s *Service) nearest(name string, max int) []string {
+	type cand struct {
+		name string
+		d    int
+	}
+	var cs []cand
+	ln := strings.ToLower(name)
+	for lower, canon := range s.actions {
+		if d := distance(ln, lower); d <= max {
+			cs = append(cs, cand{s.Prefix + ":" + canon, d})
+		}
+	}
+	sort.Slice(cs, func(i, j int) bool {
+		if cs[i].d != cs[j].d {
+			return cs[i].d < cs[j].d
+		}
+		return cs[i].name < cs[j].name
+	})
+	var out []string
+	for i, c := range cs {
+		if i == 2 || c.d > cs[0].d {
+			break // only the closest names: a farther one is noise
+		}
+		out = append(out, c.name)
+	}
+	return out
+}
+
+func distance(a, b string) int {
+	if a == b {
+		return 0
+	}
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
+}
+
+func unique(s []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range s {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}

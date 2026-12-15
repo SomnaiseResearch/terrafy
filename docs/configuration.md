@@ -145,6 +145,7 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 |---|---|---|
 | `profile` | `baseline` | `baseline`, `cis` or `off`; see [policies.md](policies.md) |
 | `dirs` | none | Directories with your own `.rego` files. `~/.terrafy/policies` is always loaded when it exists. |
+| `iam_actions` | `auto` | Check IAM action names against the AWS service reference (TFY-AWS-024; fetched per service, cached for a day, skipped offline). `off` never fetches it. |
 
 ## `[sandbox]`
 

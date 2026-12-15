@@ -189,7 +189,8 @@ func (e *Engine) PolicyDirs() []string {
 // ScanEnv returns scanner settings.
 func (e *Engine) ScanEnv() scan.Env {
 	timeout, _ := time.ParseDuration(e.Cfg.Scanners.Timeout)
-	env := scan.Env{CacheDir: filepath.Join(e.Home, "cache"), Timeout: timeout, PolicyProfile: e.Cfg.Policy.Profile}
+	env := scan.Env{CacheDir: filepath.Join(e.Home, "cache"), Timeout: timeout, PolicyProfile: e.Cfg.Policy.Profile,
+		IAMActions: e.Cfg.Policy.IAMActions != "off"}
 	env.PolicyDirs = e.PolicyDirs()
 	return env
 }
