@@ -121,6 +121,9 @@ All notable changes to this project are documented here. The format follows
 - `terrafy docs` and `tf_docs` for a type whose prefix names no provider say that no such type exists instead of
   `not found in the registry: /v2/providers/hashicorp/not?include=provider-versions`.
 - `terrafy check --help` names the exit codes: 0 when the gate passed, 2 when something must be fixed, 1 on an error.
+- A secret in the code (the unsuppressible TFY-GEN rules) can no longer be accepted through the id another scanner
+  gave the same finding; a `terrafy:ignore` comment with a trivy or checkov id used to drop the whole merged group.
+
 
 ## [0.1.0] - 2026-12-15
 
