@@ -82,6 +82,10 @@ type Action struct {
 	// (and outside Terrafy's own work directories). It always needs the
 	// user's approval or an allow rule, in every permission mode.
 	Outside []string
+	// Sensitive names secrets the action would print (a shell command that
+	// shows state or sensitive outputs). It always needs the user's
+	// approval, in every mode; allow rules do not lift it.
+	Sensitive []string
 	// Parts lists the simple commands of a shell line; allow rules must
 	// match every part, deny rules any part.
 	Parts []string

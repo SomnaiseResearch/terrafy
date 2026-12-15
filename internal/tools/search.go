@@ -214,10 +214,10 @@ func grepRipgrep(ctx context.Context, env *Env, rg, base string, in grepInput) *
 		}
 		return Errorf("grep: %v", err)
 	}
-	text := strings.ReplaceAll(out.String(), base+string(filepath.Separator), "")
+	raw := hideProtectedLines(env, out.String()) // paths are still absolute here
+	text := strings.ReplaceAll(raw, base+string(filepath.Separator), "")
 	if base != env.Root {
-		text = out.String()
-		text = strings.ReplaceAll(text, env.Root+string(filepath.Separator), "")
+		text = strings.ReplaceAll(raw, env.Root+string(filepath.Separator), "")
 	}
 	n := strings.Count(text, "\n")
 	if revealedText, k := textsafe.Reveal(text); k > 0 {
@@ -249,6 +249,9 @@ func grepNative(ctx context.Context, env *Env, base string, in grepInput) *Resul
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if env.Protected != nil && env.Protected(path) {
+			return nil // state, credentials and keys are not searched
 		}
 		if in.Glob != "" {
 			if ok, _ := doublestar.Match(in.Glob, d.Name()); !ok {

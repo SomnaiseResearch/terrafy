@@ -5,6 +5,7 @@ package permission
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -288,10 +289,19 @@ func (e *Engine) AllowForSession(rule string) error {
 	return nil
 }
 
-// IsProtected reports whether a path matches a protected pattern.
+// IsProtected reports whether a path matches a protected pattern. On
+// macOS and Windows file names are case-insensitive, so the match is too:
+// TERRAFORM.TFSTATE is the same file there.
 func (e *Engine) IsProtected(abs string) bool {
 	slash := filepath.ToSlash(abs)
+	fold := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	if fold {
+		slash = strings.ToLower(slash)
+	}
 	for _, p := range e.protected {
+		if fold {
+			p = strings.ToLower(p)
+		}
 		if ok, _ := doublestar.Match(p, slash); ok {
 			return true
 		}
@@ -310,8 +320,17 @@ func (e *Engine) Check(a tools.Action) Verdict {
 	if a.Risk == tools.RiskForbidden {
 		return Verdict{Deny, "blocked: " + strings.Join(a.Reasons, "; ")}
 	}
+	// File tools never touch protected files. A shell command that names
+	// one is found by a static check that can be wrong both ways (git rm
+	// --cached terraform.tfstate is harmless), so it asks instead, in every
+	// mode, and no allow rule lifts that.
+	var sensitive []string
 	for _, p := range a.Paths {
 		if e.IsProtected(p) {
+			if a.Tool == "bash" {
+				sensitive = append(sensitive, p)
+				continue
+			}
 			return Verdict{Deny, fmt.Sprintf("blocked: %s is protected (Terraform state and credentials contain secrets; use tf_state for read-only state inspection)", p)}
 		}
 	}
@@ -322,6 +341,12 @@ func (e *Engine) Check(a tools.Action) Verdict {
 	}
 	if e.mode == ModePlan && a.Risk != tools.RiskSafe && (a.Kind == tools.KindEdit || a.Kind == tools.KindExecute) {
 		return Verdict{Deny, "plan mode is read-only: investigate, then present the plan and call exit_plan_mode"}
+	}
+	if len(sensitive) > 0 {
+		return Verdict{Ask, "names protected files (" + strings.Join(sensitive, ", ") + "): state, credentials and keys contain secrets the model would see; use tf_state for state"}
+	}
+	if len(a.Sensitive) > 0 {
+		return Verdict{Ask, strings.Join(a.Sensitive, "; ")}
 	}
 	if e.allowMatches(a) {
 		return Verdict{Allow, "allowed by rule"}
@@ -377,7 +402,9 @@ func (e *Engine) allowMatches(a tools.Action) bool {
 	if len(rules) == 0 {
 		return false
 	}
-	if a.Tool == "bash" && len(a.Parts) > 1 {
+	// Read-only parts need no rule, unless the command reaches outside the
+	// project: then a rule must match the whole command.
+	if a.Tool == "bash" && len(a.Parts) > 1 && len(a.Outside) == 0 {
 		for i, p := range a.Parts {
 			if i < len(a.PartRisks) && a.PartRisks[i] == tools.RiskSafe {
 				continue

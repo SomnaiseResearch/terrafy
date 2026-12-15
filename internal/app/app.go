@@ -199,6 +199,9 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		// that tool results point to.
 		Allowed: []string{filepath.Join(a.Home, "plans"), filepath.Join(a.Home, "sandbox")},
 	}
+	if a.Perms != nil {
+		a.Env.Protected = a.Perms.IsProtected
+	}
 	a.Tools = tools.NewRegistry(
 		tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{},
 		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},

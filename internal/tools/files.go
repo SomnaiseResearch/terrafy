@@ -71,7 +71,7 @@ func (ReadTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 		return Action{}, err
 	}
 	abs, inside := env.Resolve(in.Path)
-	a := Action{Tool: "read", Kind: KindRead, Risk: RiskSafe, Summary: "Read " + env.Rel(abs), Target: env.Rel(abs), Paths: []string{abs}, RuleHint: "read(" + env.Rel(abs) + ")"}
+	a := Action{Tool: "read", Kind: KindRead, Risk: RiskSafe, Summary: "Read " + env.Rel(abs), Target: env.Rel(abs), Paths: env.RealPaths(abs), RuleHint: "read(" + env.Rel(abs) + ")"}
 	if !inside {
 		a.Risk = RiskNormal
 		a.Reasons = append(a.Reasons, "outside the project")
@@ -176,7 +176,7 @@ func (WriteTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if existed {
 		verb = "Overwrite "
 	}
-	a := Action{Tool: "write", Kind: KindEdit, Risk: RiskNormal, Summary: verb + rel, Target: rel, Paths: []string{abs}, RuleHint: "edit(" + rel + ")"}
+	a := Action{Tool: "write", Kind: KindEdit, Risk: RiskNormal, Summary: verb + rel, Target: rel, Paths: env.RealPaths(abs), RuleHint: "edit(" + rel + ")"}
 	a.Preview = makeDiff(rel, before, in.Content, !existed).Diff
 	if !inside {
 		a.Risk = RiskDangerous
@@ -337,7 +337,7 @@ func (EditTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	}
 	abs, inside := env.Resolve(in.Path)
 	rel := env.Rel(abs)
-	a := Action{Tool: "edit", Kind: KindEdit, Risk: RiskNormal, Summary: "Edit " + rel, Target: rel, Paths: []string{abs}, RuleHint: "edit(" + rel + ")"}
+	a := Action{Tool: "edit", Kind: KindEdit, Risk: RiskNormal, Summary: "Edit " + rel, Target: rel, Paths: env.RealPaths(abs), RuleHint: "edit(" + rel + ")"}
 	if before, ok := readIfExists(abs); ok {
 		if after, err := applyEdits(before, in.ops()); err == nil {
 			a.Preview = makeDiff(rel, before, after, false).Diff

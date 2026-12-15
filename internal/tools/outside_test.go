@@ -41,7 +41,7 @@ func TestBashOutsidePaths(t *testing.T) {
 		if got := len(a.Outside) > 0; got != wantOutside {
 			t.Errorf("%s: outside = %v (%v), want %v", cmd, got, a.Outside, wantOutside)
 		}
-		if wantOutside && (a.Risk < RiskNormal || !strings.Contains(strings.Join(a.Reasons, " "), "outside the project")) {
+		if wantOutside && !strings.Contains(strings.Join(a.Reasons, " "), "outside the project") {
 			t.Errorf("%s: risk %v reasons %v", cmd, a.Risk, a.Reasons)
 		}
 	}
@@ -130,5 +130,64 @@ func TestScratchFilesInTmp(t *testing.T) {
 	}
 	if a := describe("cat " + nested); len(a.Outside) == 0 {
 		t.Error("a file deeper in /tmp is not outside")
+	}
+}
+
+// A recursive search prints lines from protected files: they are hidden,
+// in the shell and in the grep tool.
+func TestSearchesHideProtectedFiles(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("shell commands")
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "terraform.tfstate"), []byte(`{"password": "hunter2-secret"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.tf"), []byte("# the secret lives in a vault\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	protected := func(p string) bool { return strings.HasSuffix(p, ".tfstate") }
+	env := &Env{Root: root, WorkDir: root, Files: NewFileTracker(), Protected: protected}
+
+	in, _ := json.Marshal(map[string]string{"command": "grep -rn secret ."})
+	r := BashTool{}.Run(context.Background(), env, in)
+	if strings.Contains(r.Content, "hunter2") || !strings.Contains(r.Content, "main.tf") || !strings.Contains(r.Content, "protected files") {
+		t.Errorf("shell grep: %q", r.Content)
+	}
+
+	gin, _ := json.Marshal(map[string]any{"pattern": "secret", "path": "."})
+	g := GrepTool{}.Run(context.Background(), env, gin)
+	if strings.Contains(g.Content, "hunter2") || !strings.Contains(g.Content, "main.tf") {
+		t.Errorf("grep tool: %q", g.Content)
+	}
+}
+
+// A symlink inside the project is checked by its target.
+func TestReadFollowsSymlinkForChecks(t *testing.T) {
+	root := t.TempDir()
+	other := t.TempDir()
+	target := filepath.Join(other, "credentials")
+	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "notes.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{Root: root, WorkDir: root}
+	in, _ := json.Marshal(map[string]string{"path": "notes.txt"})
+	a, err := ReadTool{}.Describe(env, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(target)
+	found := false
+	for _, p := range a.Paths {
+		if p == real {
+			found = true
+		}
+	}
+	if !found || len(a.Outside) == 0 {
+		t.Errorf("symlink target not checked: paths %v outside %v", a.Paths, a.Outside)
 	}
 }

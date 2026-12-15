@@ -631,7 +631,7 @@ func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.
 		return nil, nil, errorPart(call, msg)
 	case permission.Ask:
 		if a.opts.Approver == nil {
-			msg := "This action needs the user's approval, but no one can approve it in this non-interactive run. " +
+			msg := "This action needs the user's approval (" + verdict.Reason + "), but no one can approve it in this non-interactive run. " +
 				"Explain what you wanted to do instead. (" + action.Summary + ")"
 			if len(action.Outside) > 0 {
 				msg = "Not run: it reaches outside the project (" + strings.Join(action.Outside, ", ") + "), which needs the user's " +

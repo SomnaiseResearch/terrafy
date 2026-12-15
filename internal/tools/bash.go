@@ -96,16 +96,19 @@ func (t BashTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 		Reasons:   an.Reasons,
 		RuleHint:  "bash(" + commandPrefix(an) + "*)",
 	}
-	// Every existing file the command text names, also inside script code
-	// such as python -c "open('terraform.tfstate')", so protected paths
-	// (state, credentials, keys) are refused for commands as for file tools.
-	a.Paths = namedFiles(env, in.Command)
-	if out := outsidePaths(env, an); len(out) > 0 {
-		a.Outside = out
-		if a.Risk < RiskNormal {
-			a.Risk = RiskNormal
-		}
-		a.Reasons = append(a.Reasons, "outside the project: "+strings.Join(out, ", "))
+	// Every existing file the command names, in its arguments or anywhere in
+	// its text (script code such as python -c "open('terraform.tfstate')"),
+	// with globs, brace lists, $HOME and cd targets resolved: protected
+	// files need approval, and so does anything outside the project.
+	refs := analyzeRefs(env, in.Command, an)
+	a.Paths = refs.files
+	if len(refs.outside) > 0 {
+		a.Outside = refs.outside
+		a.Reasons = append(a.Reasons, "outside the project: "+strings.Join(refs.outside, ", "))
+	}
+	if s := secretPrinters(an); len(s) > 0 {
+		a.Sensitive = s
+		a.Reasons = append(a.Reasons, s...)
 	}
 	return a, nil
 }
@@ -115,69 +118,6 @@ func (t BashTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 var harmlessPaths = map[string]bool{
 	"/dev/null": true, "/dev/stdin": true, "/dev/stdout": true, "/dev/stderr": true,
 	"/dev/tty": true, "/dev/zero": true, "/dev/random": true, "/dev/urandom": true,
-}
-
-// outsidePaths returns the existing files and directories outside the
-// project that a command names in its arguments. Only paths that exist
-// count, so a grep pattern such as "/aws/lambda" is not taken for one.
-func outsidePaths(env *Env, an shellsafe.Analysis) []string {
-	if env == nil || env.Root == "" {
-		return nil
-	}
-	home, _ := os.UserHomeDir()
-	var out []string
-	seen := map[string]bool{}
-	for _, c := range an.Commands {
-		for i, arg := range c.Args {
-			if i == 0 {
-				continue // the program itself
-			}
-			if j := strings.Index(arg, "="); j > 0 && strings.HasPrefix(arg, "-") {
-				arg = arg[j+1:]
-			}
-			if arg == "" || strings.HasPrefix(arg, "-") || strings.Contains(arg, "://") {
-				continue
-			}
-			switch {
-			case arg == "~" || strings.HasPrefix(arg, "~/"):
-				if home == "" {
-					continue
-				}
-				arg = filepath.Join(home, strings.TrimPrefix(arg, "~"))
-			case strings.HasPrefix(arg, "$HOME") || strings.HasPrefix(arg, "${HOME}"):
-				if home == "" {
-					continue
-				}
-				arg = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(arg, "${HOME}"), "$HOME"))
-			case strings.HasPrefix(arg, "/"), strings.Contains(arg, ".."):
-			default:
-				continue
-			}
-			if k := strings.IndexAny(arg, "*?[{$"); k >= 0 {
-				arg = arg[:k] // the fixed part of a glob or expansion
-				if !strings.HasSuffix(arg, "/") {
-					arg = filepath.Dir(arg)
-				}
-			}
-			if arg == "" {
-				continue
-			}
-			abs := arg
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(env.WorkDir, abs)
-			}
-			abs = filepath.Clean(abs)
-			if harmlessPaths[abs] || withinReal(env, abs) || seen[abs] {
-				continue
-			}
-			if _, err := os.Stat(abs); err != nil {
-				continue
-			}
-			seen[abs] = true
-			out = append(out, abs)
-		}
-	}
-	return out
 }
 
 // commandPrefix suggests a rule prefix: the first command and its subcommand.
@@ -328,7 +268,7 @@ func (t BashTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Res
 	if output == "" {
 		output = "(no output)"
 	}
-	shown := env.Limit(output)
+	shown := env.Limit(hideProtectedLines(env, output))
 	b.WriteString(shown)
 	markShownFiles(env, in.Command, shown)
 	switch {
@@ -380,7 +320,7 @@ func namedFiles(env *Env, command string) []string {
 	home, _ := os.UserHomeDir()
 	var out []string
 	seen := map[string]bool{}
-	for _, w := range pathWordRE.FindAllString(command, 200) {
+	for _, w := range pathWordRE.FindAllString(command, -1) {
 		if len(w) > 300 || w == "." || w == ".." || strings.Contains(w, "://") {
 			continue
 		}

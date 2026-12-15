@@ -56,6 +56,9 @@ type Env struct {
 	// Allowed lists directories outside Root that tools may use without
 	// asking, such as Terrafy's saved plans and sandbox copies.
 	Allowed []string
+	// Protected reports whether a path is protected (state, credentials,
+	// keys); tools that print file contents in bulk skip such files.
+	Protected func(abs string) bool
 }
 
 // WithCall returns a copy of env bound to one tool call.
@@ -80,7 +83,22 @@ func (e *Env) Resolve(p string) (abs string, inside bool) {
 		p = filepath.Join(e.WorkDir, p)
 	}
 	abs = filepath.Clean(p)
-	return abs, e.Within(abs)
+	inside = e.Within(abs)
+	// A symlink inside the project may point anywhere: it is inside only
+	// when its target is.
+	if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs && inside {
+		inside = withinReal(e, real)
+	}
+	return abs, inside
+}
+
+// RealPaths returns abs and, when it is a symlink, its target: both are
+// checked against the protected patterns.
+func (e *Env) RealPaths(abs string) []string {
+	if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
+		return []string{abs, real}
+	}
+	return []string{abs}
 }
 
 // Within reports whether an absolute path lies inside the project root or
