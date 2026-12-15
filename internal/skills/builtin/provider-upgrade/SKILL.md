@@ -15,3 +15,4 @@ description: "Upgrade a provider across major versions (for example hashicorp/aw
 Notes:
 - azurerm 4 requires `subscription_id` in the provider block (or ARM_SUBSCRIPTION_ID) and renamed several arguments.
 - AWS provider 4 split aws_s3_bucket into separate resources (versioning, encryption, policy, ...); later versions removed the old inline arguments.
+- Do not turn an inline `acl = "private"` into an `aws_s3_bucket_acl`: new buckets disable ACLs (object ownership BucketOwnerEnforced, the default since April 2023), so S3 rejects any ACL write with AccessControlListNotSupported and the apply fails. Drop the ACL (private is the default) and keep access in bucket policies; only when ACLs are really needed (for example CloudFront standard logging) add `aws_s3_bucket_ownership_controls` with `BucketOwnerPreferred` and make the ACL depend on it. TFY-AWS-021 flags this.
