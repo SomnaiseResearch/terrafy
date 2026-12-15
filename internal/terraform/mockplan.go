@@ -105,12 +105,37 @@ func mockTest(m *Module) (string, error) {
 		names = append(names, p)
 	}
 	sort.Strings(names)
+	defaults := mockDefaults(m)
+	body := func(local string) string {
+		var mb strings.Builder
+		var keys []string
+		for k := range defaults {
+			if strings.HasPrefix(strings.SplitN(k, " ", 2)[1], local+"_") {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			kind, typ, _ := strings.Cut(k, " ")
+			fmt.Fprintf(&mb, "  mock_%s %q {\n    defaults = {\n", kind, typ)
+			var attrs []string
+			for a := range defaults[k] {
+				attrs = append(attrs, a)
+			}
+			sort.Strings(attrs)
+			for _, a := range attrs {
+				fmt.Fprintf(&mb, "      %s = %s\n", a, defaults[k][a])
+			}
+			mb.WriteString("    }\n  }\n")
+		}
+		return mb.String()
+	}
 	for _, p := range names {
-		fmt.Fprintf(&b, "mock_provider %q {}\n", p)
+		fmt.Fprintf(&b, "mock_provider %q {\n%s}\n", p, body(p))
 	}
 	for _, cfg := range m.ProviderConfigs {
 		if i := strings.IndexByte(cfg, '.'); i > 0 && providers[cfg[:i]] {
-			fmt.Fprintf(&b, "mock_provider %q {\n  alias = %q\n}\n", cfg[:i], cfg[i+1:])
+			fmt.Fprintf(&b, "mock_provider %q {\n  alias = %q\n%s}\n", cfg[:i], cfg[i+1:], body(cfg[:i]))
 		}
 	}
 	b.WriteString("\nrun \"terrafy_mock_plan\" {\n  command = plan\n")
@@ -309,4 +334,81 @@ func lastLinesOf(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// mockDefaults gives format-sensitive attributes that the configuration
+// reads from other resources and data sources a value of the right shape.
+// A mock provider fills computed attributes with random strings, and
+// providers validate some arguments during plan: a CIDR block read from
+// data.aws_vpc, or a role ARN passed to a Lambda function, then fails with
+// "Invalid Attribute Value" although the configuration is fine. Keys are
+// "resource <type>" or "data <type>", values HCL literals.
+func mockDefaults(m *Module) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	add := func(kind, typ, attr string) {
+		v := mockFormatValue(typ, attr)
+		if v == "" {
+			return
+		}
+		k := kind + " " + typ
+		if out[k] == nil {
+			out[k] = map[string]string{}
+		}
+		out[k][attr] = v
+	}
+	for _, f := range m.Files {
+		src, err := os.ReadFile(filepath.Join(m.Dir, f))
+		if err != nil {
+			if src, err = os.ReadFile(f); err != nil {
+				continue
+			}
+		}
+		file, diags := hclsyntax.ParseConfig(src, f, hcl.Pos{Line: 1, Column: 1})
+		if diags.HasErrors() {
+			continue
+		}
+		_ = hclsyntax.VisitAll(file.Body.(*hclsyntax.Body), func(n hclsyntax.Node) hcl.Diagnostics {
+			ste, ok := n.(*hclsyntax.ScopeTraversalExpr)
+			if !ok {
+				return nil
+			}
+			var names []string
+			for _, step := range ste.Traversal {
+				switch t := step.(type) {
+				case hcl.TraverseRoot:
+					names = append(names, t.Name)
+				case hcl.TraverseAttr:
+					names = append(names, t.Name)
+				}
+			}
+			switch {
+			case len(names) >= 4 && names[0] == "data":
+				add("data", names[1], names[3])
+			case len(names) >= 3 && strings.Contains(names[0], "_") && names[0] != "data":
+				add("resource", names[0], names[2])
+			}
+			return nil
+		})
+	}
+	return out
+}
+
+// mockFormatValue returns a plausible literal for attributes whose format
+// providers check, or "" when the random mock value is fine.
+func mockFormatValue(typ, attr string) string {
+	a := strings.ToLower(attr)
+	aws := strings.HasPrefix(typ, "aws_")
+	switch {
+	case strings.Contains(a, "ipv6") && strings.Contains(a, "cidr"):
+		return `"2001:db8::/56"`
+	case strings.Contains(a, "cidr"):
+		return `"10.0.0.0/16"`
+	case aws && (a == "arn" || strings.HasSuffix(a, "_arn")):
+		return `"arn:aws:iam::123456789012:role/terrafy-mock"`
+	case a == "private_ip" || a == "public_ip" || strings.HasSuffix(a, "_ip_address") || a == "ip_address":
+		return `"10.0.0.10"`
+	case aws && a == "account_id":
+		return `"123456789012"`
+	}
+	return ""
 }
