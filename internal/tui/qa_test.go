@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ func qaModel(t *testing.T) model {
 	m := pasteModel()
 	m.app = a
 	m.screen = &screenState{}
+	m.streaming, m.thinking = &strings.Builder{}, &strings.Builder{}
 	return m
 }
 
@@ -389,5 +391,67 @@ func TestUpgradePrompt(t *testing.T) {
 	}
 	if p, _ := upgradePrompt("hashicorp/google"); !strings.Contains(p, "to latest") {
 		t.Fatalf("no version: %q", p)
+	}
+}
+
+// pngBytes is a valid 1x1 PNG.
+var pngBytes = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde,
+	0, 0, 0, 12, 'I', 'D', 'A', 'T', 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0, 0, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+	0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82}
+
+// TestImageMentionsAttachImages: @diagram.png attaches the image for the
+// model to see instead of skipping a binary file; a protected image stays
+// out.
+func TestImageMentionsAttachImages(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"diagram.png", "secret.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), pngBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, attached, images := attachMentions("build @diagram.png and @secret.png", dir, func(p string) bool { return strings.HasSuffix(p, "secret.png") })
+	if len(images) != 1 || images[0].MediaType != "image/png" || len(images[0].Data) != len(pngBytes) {
+		t.Fatalf("images %+v", images)
+	}
+	if strings.Join(attached, ",") != "diagram.png" || !strings.Contains(text, "[image diagram.png is attached]") {
+		t.Fatalf("attached %v, text %q", attached, text)
+	}
+}
+
+// TestQueuedMessagesKeepTheTypedText: a message typed during a turn waits
+// as typed; it waited with the attached file contents, which the screen
+// then echoed and esc put back into the input.
+func TestQueuedMessagesKeepTheTypedText(t *testing.T) {
+	m := qaModel(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("resource \"null_resource\" \"x\" {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	perms, err := permission.New(permission.Config{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.app.Perms, m.app.WorkDir = perms, dir
+	m.running = true
+	tm, _ := m.submit("explain @main.tf")
+	if q := tm.(model).queue; len(q) != 1 || q[0] != "explain @main.tf" {
+		t.Fatalf("queue %q", q)
+	}
+}
+
+// TestRefusedImageIsDropped: when the model refuses an image, it leaves
+// the conversation, so the next request does not fail the same way.
+func TestRefusedImageIsDropped(t *testing.T) {
+	m := qaModel(t)
+	img := llm.Part{Kind: llm.PartImage, MediaType: "image/png", Data: pngBytes}
+	m.app.Agent.SetHistory([]llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{{Kind: llm.PartText, Text: "see"}, img}}})
+	tm, _ := m.Update(runDoneMsg{err: errors.New("400: image input is not supported by this model")})
+	if out := ansi.Strip(strings.Join(tm.(model).outbox, "\n")); !strings.Contains(out, "does not read images") {
+		t.Fatalf("printed %q", out)
+	}
+	for _, part := range m.app.Agent.History()[0].Parts {
+		if part.Kind == llm.PartImage {
+			t.Fatal("the image stayed")
+		}
 	}
 }

@@ -33,6 +33,7 @@ General coding agents write Terraform from memory, but provider schemas change w
 - **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 53 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker, runs your checks against it and destroys it.
 - **Plans you can read.** Blast radius, forced replacements, `moved` blocks for renames, drift, and the cost change with Infracost.
+- **From a diagram.** `@architecture.png` in a prompt lets the model see the image, so a diagram or a whiteboard photo becomes Terraform that passes the gate.
 - **Provider upgrades without guesswork.** `terrafy upgrade aws --to 6` lists what the new version breaks in your code before anything changes, with the provider's upgrade guide; `/upgrade aws 6` makes the changes.
 - **Safe by default.** No real `apply` unless you switch to the cloud target and confirm each one by typing. Reaching outside the project always asks, and state files and credentials are protected.
 - **Any model.** Anthropic (Claude Opus 5.5 by default), DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq and xAI, or local models through Ollama, LM Studio or vLLM.

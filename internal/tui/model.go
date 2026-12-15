@@ -320,6 +320,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gate = nil
 		if msg.err != nil {
 			lines = append(lines, ui.Current().Fg(ui.Current().Error).Render("  ✗ "+msg.err.Error()))
+			if refusedImage(msg.err) {
+				if n := m.app.Agent.DropImages(); n > 0 {
+					lines = append(lines, ui.Current().Faint.Render("  The model does not read images, so they were taken out of the conversation; /model picks one that does."))
+				}
+			}
 		}
 		cmds = append(cmds, m.out(lines...))
 		if len(m.queue) > 0 {
@@ -673,16 +678,18 @@ func (m model) submit(text string) (tea.Model, tea.Cmd) {
 		m.bang[fmt.Sprintf("cmd-%d", m.cmdSeq)] = line
 		return m, tea.Batch(cmd, run)
 	}
-	if expanded, attached := attachMentions(text, m.app.WorkDir, m.app.Perms.IsProtected); len(attached) > 0 {
+	if expanded, attached, images := attachMentions(text, m.app.WorkDir, m.app.Perms.IsProtected); len(attached) > 0 {
 		echoText := text + t.Faint.Render("  (attached "+strings.Join(attached, ", ")+")")
 		bar := t.Fg(t.Primary).Render("▌ ")
 		echo := bar + t.Bold.Render(strings.ReplaceAll(echoText, "\n", "\n"+bar))
 		if m.running {
-			m.queue = append(m.queue, expanded)
+			// The typed text waits, not the expanded one: the files are
+			// read when it is sent, and esc gives back what was typed.
+			m.queue = append(m.queue, text)
 			cmd := m.out(echo + t.Faint.Render("  (queued)"))
 			return m, cmd
 		}
-		cmd := tea.Batch(m.out("\n"+echo), m.startRun(expanded))
+		cmd := tea.Batch(m.out("\n"+echo), m.startRun(expanded, images...))
 		return m, cmd
 	}
 	bar := t.Fg(t.Primary).Render("▌ ")
@@ -696,14 +703,14 @@ func (m model) submit(text string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *model) startRun(prompt string) tea.Cmd {
+func (m *model) startRun(prompt string, images ...llm.Part) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.cancel = cancel
 	m.running = true
 	m.turnStart = time.Now()
 	a := m.app
 	return tea.Batch(m.spin.Tick, func() tea.Msg {
-		err := a.Agent.Run(ctx, prompt)
+		err := a.Agent.Run(ctx, prompt, images...)
 		return runDoneMsg{err: err}
 	})
 }
@@ -1422,4 +1429,11 @@ func styleInput(ta *textarea.Model) {
 	st.Blurred.Placeholder = t.Faint
 	st.Cursor.Color = t.Primary
 	ta.SetStyles(st)
+}
+
+// refusedImage tells whether a provider error is about image input, which
+// a model without it refuses on every later request too.
+func refusedImage(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "image") || strings.Contains(s, "vision") || strings.Contains(s, "multimodal")
 }
