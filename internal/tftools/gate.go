@@ -332,7 +332,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			}
 			found = append(found, risks...)
 			if blocking > 0 {
-				stage("plan", "fail", fmt.Sprintf("%d existing object(s) would be destroyed", len(risks)))
+				stage("plan", "fail", fmt.Sprintf("%d existing object(s) would be destroyed or replaced", len(risks)))
 			}
 		}
 	}

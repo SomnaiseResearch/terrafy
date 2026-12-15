@@ -24,6 +24,8 @@ type PlanOptions struct {
 	// GenerateConfigOut writes configuration for import blocks without code.
 	GenerateConfigOut string
 	OnOutput          func(string)
+	// Env adds environment variables to the plan run.
+	Env []string
 }
 
 // PlanResult is a plan with its analysis.
@@ -67,7 +69,7 @@ func (r *Runner) Plan(ctx context.Context, dir, outDir string, o PlanOptions) (*
 	for _, k := range keys {
 		args = append(args, "-var="+k+"="+o.Vars[k])
 	}
-	out, err := r.Run(ctx, dir, args, RunOptions{OnOutput: o.OnOutput})
+	out, err := r.Run(ctx, dir, args, RunOptions{OnOutput: o.OnOutput, Env: o.Env})
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +77,7 @@ func (r *Runner) Plan(ctx context.Context, dir, outDir string, o PlanOptions) (*
 	if out.ExitCode != 0 && out.ExitCode != 2 {
 		return &PlanResult{Output: out.Combined()}, fmt.Errorf("plan failed:\n%s", tail(out.Combined(), 6000))
 	}
-	show, err := r.Run(ctx, dir, []string{"show", "-json", "-no-color", planFile}, RunOptions{})
+	show, err := r.Run(ctx, dir, []string{"show", "-json", "-no-color", planFile}, RunOptions{Env: o.Env})
 	if err != nil {
 		return nil, err
 	}

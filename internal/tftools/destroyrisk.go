@@ -109,12 +109,19 @@ func fileExists(p string) bool {
 // without changing it, the destroy is taken as intended and becomes a note
 // for the answer.
 func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
-	ex, ok := g.existingFor(ctx, dir)
+	risks, ok := g.offlineRisks(ctx, dir)
 	if !ok {
-		return nil
+		ex, found := g.existingFor(ctx, dir)
+		if !found {
+			return nil
+		}
+		var err error
+		risks, err = terraform.DestroyRisks(dir, ex)
+		if err != nil {
+			return nil
+		}
 	}
-	risks, err := terraform.DestroyRisks(dir, ex)
-	if err != nil || len(risks) == 0 {
+	if len(risks) == 0 {
 		return nil
 	}
 	g.mu.Lock()
@@ -139,4 +146,40 @@ func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
 		out = append(out, gateFinding{true, "destroy: " + r.Message + " If destroying it is intended (the user asked to delete it), keep the change and say so in your answer."})
 	}
 	return out
+}
+
+// offlineRisks plans the module offline against its local state file when
+// there is one: exact where the static comparison guesses, and it also sees
+// replacements that changed arguments force. ok is false when no such plan
+// is possible (no local state, other providers, data sources that need the
+// cloud), and the static comparison is used instead.
+func (g *Gate) offlineRisks(ctx context.Context, dir string) ([]terraform.DestroyRisk, bool) {
+	if _, has := terraform.LocalState(dir); !has || g.E.Runner.Bin == nil {
+		return nil, false
+	}
+	m, err := terraform.ScanModule(dir)
+	if err != nil {
+		return nil, false
+	}
+	out := filepath.Join(g.E.Home, "plans", "offline-"+sanitize(dir))
+	res, err := g.E.Runner.OfflineStatePlan(ctx, g.E.Root, dir, out, m, terraform.PlanOptions{})
+	if err != nil {
+		return nil, false
+	}
+	var risks []terraform.DestroyRisk
+	for _, c := range res.Analysis.Changes {
+		switch c.Action {
+		case "delete":
+			risks = append(risks, terraform.DestroyRisk{Address: c.Address, Message: c.Address + " is in the state, and a plan against it destroys it. " +
+				"If it was renamed or moved into a module, add moved { from = " + c.Address + " to = <new address> }; to stop managing it without destroying it, add removed { from = " + c.Address + " } with lifecycle { destroy = false }."})
+		case "replace":
+			why := "a changed argument forces a new resource"
+			if len(c.ReplacePaths) > 0 {
+				why = strings.Join(c.ReplacePaths, ", ") + " forces a new resource"
+			}
+			risks = append(risks, terraform.DestroyRisk{Address: c.Address, Message: c.Address + " is in the state, and a plan against it replaces it (destroys and creates it again): " + why +
+				". Keep the old value unless replacing it is intended; for data stores that means data loss."})
+		}
+	}
+	return risks, true
 }

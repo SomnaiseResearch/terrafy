@@ -307,6 +307,28 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	})
 	if err != nil {
 		msg := tools.StripANSI(err.Error())
+		// Without credentials but with local state, compare the
+		// configuration with the recorded state offline.
+		if credentialErrRE.MatchString(msg) && !in.Destroy && !in.RefreshOnly && in.GenConfig == "" {
+			if _, ok := terraform.LocalState(dir); ok {
+				if m, merr := terraform.ScanModule(dir); merr == nil {
+					off, oerr := t.E.Runner.OfflineStatePlan(ctx, t.E.Root, dir, outDir+"-offline", m, terraform.PlanOptions{
+						Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, OnOutput: progressFn(env),
+					})
+					if oerr == nil {
+						note := "\nNo cloud credentials here, so Terrafy planned offline against terraform.tfstate without refreshing " +
+							"(dummy credentials, no network). The plan compares the configuration with the recorded state: moves, updates, " +
+							"replacements and destroys are real; changes made outside Terraform are not visible. This plan is never applied."
+						return &tools.Result{
+							Content: env.Limit(off.Analysis.Summary() + note),
+							Summary: fmt.Sprintf("offline: +%d ~%d ±%d -%d", off.Analysis.Create, off.Analysis.Update, off.Analysis.Replace, off.Analysis.Delete),
+							Display: &PlanDisplay{Dir: env.Rel(dir) + " (offline, against the local state)", Analysis: off.Analysis},
+						}
+					}
+					msg += "\n\nAn offline plan against terraform.tfstate did not work either: " + tools.StripANSI(oerr.Error())
+				}
+			}
+		}
 		return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
 	}
 	t.E.RememberPlan(dir, res)
