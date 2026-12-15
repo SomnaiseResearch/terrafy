@@ -56,7 +56,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 
   The interface shows the stages live. Terrafy keeps working until blocking findings are fixed, for at most three rounds by default.
 - **Security that serves the goal.**
-  - 53 Rego policies run in process. Almost all of them implement a CIS Foundations Benchmark control; a few catch configurations the cloud rejects at apply time, such as an S3 ACL on a bucket that disables ACLs, and secrets or credentials written into the code. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
+  - 53 Rego policies run in process. 42 of them implement a CIS Foundations Benchmark control; the others catch configurations the cloud rejects at apply time (an S3 ACL on a bucket that disables ACLs), secrets or credentials written into the code, roles anyone can assume, and authoritative IAM resources that remove grants made elsewhere. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
   - IAM action names are checked against the AWS service reference, so an invented action such as `s3:DeleteBucketOwnershipControls` (an API operation; the action is `s3:PutBucketOwnershipControls`) is caught before it fails with AccessDenied. `aws_iam_actions` looks actions up while the agent writes the policy.
   - Functional errors come first and high findings block. Medium and low findings are suggestions.
   - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix". Secrets in code are the exception: they cannot be suppressed.
