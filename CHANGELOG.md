@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   arrows, a digit or by typing to filter. `/model` lists the models of the providers that have a key with their
   context window and price; `/effort` lists only the levels the current model accepts.
 - A main cloud (`/cloud`, `cloud.main`): the cloud Terrafy builds for when a request names none, instead of asking.
+- `@` in the input lists the project's files above it, filtered as you type; tab or enter takes one. State files,
+  keys and tool caches are never offered.
+- Terrafy calls you back while the terminal is in the background: a desktop notification and the bell when a turn of
+  more than 15 seconds ends or it waits for your approval or an answer (`ui.notify`: auto, bell, off).
 - Web search without a key the way Hermes Agent does it: Parallel, Exa and the newly added Keenable are asked in turn
   instead of in a fixed order, one that refuses rests for three minutes, answers are cached for 20 minutes and
   identical searches running at the same time are sent once. A chosen service with a key falls back to them when a
@@ -28,6 +32,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The model's reasoning shows as one line by default; ctrl+o prints the latest in full (`ui.thinking`: line, full,
+  off).
 - `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
   off settings with enter, opens a list for the others, and searches every section as you type.
 

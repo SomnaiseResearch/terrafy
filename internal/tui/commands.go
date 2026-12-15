@@ -134,7 +134,7 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			}
 		}
 		b.WriteString("\n" + t.Title.Render("Keys") + "\n")
-		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"@path", "attach a file to the prompt"}, {"!command", "run a shell command; the agent sees its output next turn"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"wheel, pgup, pgdown", "scroll the conversation"}, {"option or shift + drag", "select text (the wheel scrolls Terrafy)"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
+		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"@path", "attach a file to the prompt"}, {"!command", "run a shell command; the agent sees its output next turn"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"wheel, pgup, pgdown", "scroll the conversation"}, {"@ and tab", "attach a file (the list filters as you type)"}, {"ctrl+o", "show the latest reasoning in full"}, {"option or shift + drag", "select text (the wheel scrolls Terrafy)"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
 			b.WriteString(fmt.Sprintf("  %-22s %s\n", t.Fg(t.Secondary).Render(k[0]), k[1]))
 		}
 		return m, tea.Sequence(echo, m.say(b.String()))

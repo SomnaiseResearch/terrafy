@@ -73,10 +73,21 @@ type model struct {
 	settings *settingsState
 	// picker is an open selection list (/effort, /model, a setting).
 	picker *pickerState
-	input  textarea.Model
-	spin   spinner.Model
-	md     markdown
-	cancel context.CancelFunc
+	// lastThought is the model's latest reasoning in full; ctrl+o shows
+	// it when only its first line was printed.
+	lastThought string
+	// focused is false while the terminal is in the background; Terrafy
+	// calls the user back only then.
+	focused bool
+	// files lists the project's files for @ mentions; fileMatches are the
+	// ones that match the @ word being typed, fileSel the chosen one.
+	files       *fileIndex
+	fileMatches []string
+	fileSel     int
+	input       textarea.Model
+	spin        spinner.Model
+	md          markdown
+	cancel      context.CancelFunc
 
 	running bool
 	// The model is copied on every update, so the stream buffers are
@@ -161,7 +172,8 @@ func newModel(ctx context.Context, a *app.App, initial string) model {
 	sp := spinner.New(spinner.WithSpinner(terraformingSpinner()))
 	sp.Style = lipgloss.NewStyle()
 	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100,
-		streaming: &strings.Builder{}, thinking: &strings.Builder{}, screen: &screenState{}}
+		streaming: &strings.Builder{}, thinking: &strings.Builder{}, screen: &screenState{},
+		focused: true, files: &fileIndex{root: a.Root}}
 }
 
 func (m model) Init() tea.Cmd {
@@ -295,6 +307,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.running = false
 		m.cancel = nil
 		var cmds []tea.Cmd
+		if took := time.Since(m.turnStart); took > 15*time.Second && !m.turnStart.IsZero() {
+			cmds = append(cmds, m.notify(brand.Name+" is done ("+elapsedText(took)+")"))
+		}
 		var lines []string
 		if s := strings.TrimSpace(m.streaming.String()); s != "" {
 			lines = append(lines, assistantBlock(m.md.render(s, m.width-2)))
@@ -355,10 +370,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		st := &approvalState{req: msg.req, reply: msg.reply, shown: time.Now()}
 		st.confirm = msg.req.Tool == "tf_apply"
 		m.approval = st
-		return m, nil
+		return m, m.notify(brand.Name + " waits for your approval: " + msg.req.Action.Summary)
 
 	case questionMsg:
 		m.question = &questionState{q: msg.q, reply: msg.reply}
+		return m, m.notify(brand.Name + " has a question")
+
+	case tea.FocusMsg:
+		m.focused = true
+		return m, nil
+
+	case tea.BlurMsg:
+		m.focused = false
 		return m, nil
 
 	case tea.PasteMsg:
@@ -409,7 +432,27 @@ func (m *model) removeOrder(id string) {
 }
 
 func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if n := len(m.fileMatches); n > 0 {
+		switch msg.String() {
+		case "up":
+			m.fileSel = (m.fileSel - 1 + n) % n
+			return m, nil
+		case "down":
+			m.fileSel = (m.fileSel + 1) % n
+			return m, nil
+		case "tab", "enter":
+			return m.acceptFile(), nil
+		case "esc":
+			m.fileMatches = nil
+			return m, nil
+		}
+	}
 	switch msg.String() {
+	case "ctrl+o":
+		if strings.TrimSpace(m.lastThought) == "" {
+			return m, m.say(ui.Current().Faint.Render("  No reasoning yet."))
+		}
+		return m, m.println(m.fullThought(m.lastThought))
 	case "ctrl+c":
 		if time.Since(m.lastCtrlC) < 2*time.Second {
 			return m, m.quit()
@@ -510,8 +553,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	before := m.input.Value()
 	m.input, cmd = m.input.Update(msg)
 	m.suggestion = suggest(m.input.Value(), m.app.Commands)
+	m.fileMatches = m.fileSuggest()
 	if m.input.Value() != before {
-		m.suggestSel = 0
+		m.suggestSel, m.fileSel = 0, 0
 	}
 	return m, cmd
 }
@@ -659,15 +703,11 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 		m.thinking.WriteString(ev.Text)
 	case agent.EvAssistantDone:
 		var lines []string
-		if th := strings.TrimSpace(m.thinking.String()); th != "" && m.app.Cfg.UI.ShowThinking {
-			short, more := truncateLines(th, 4)
-			txt := t.Faint.Italic(true).Render("  ✻ " + strings.ReplaceAll(clipLines(short, m.width-6), "\n", "\n    "))
-			if more > 0 {
-				// Own line: appended to a line clipped to the width it would
-				// wrap to the left edge.
-				txt += "\n" + t.Faint.Render("    "+moreLines(more))
+		if th := strings.TrimSpace(m.thinking.String()); th != "" {
+			m.lastThought = th
+			if txt := m.renderThought(th); txt != "" {
+				lines = append(lines, txt)
 			}
-			lines = append(lines, txt)
 		}
 		m.thinking.Reset()
 		if ev.Message != nil {
@@ -820,6 +860,8 @@ func (m model) View() tea.View {
 		// two rules that are visible on every background.
 		if len(m.suggestion) > 0 {
 			b.WriteString(m.menuView(w))
+		} else if len(m.fileMatches) > 0 {
+			b.WriteString(m.fileMenuView(w))
 		}
 		box := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true, false, true, false).BorderForeground(t.Muted).Width(w)
 		in := m.input
@@ -835,6 +877,7 @@ func (m model) View() tea.View {
 	v := tea.NewView(m.layout(b.String()))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	v.ReportFocus = true
 	v.WindowTitle = brand.Name + " · " + filepath.Base(m.app.Root)
 	return v
 }

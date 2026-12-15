@@ -212,7 +212,9 @@ Keys for Brave Search, Tavily and Exa raise the limits. Set them in `/settings` 
 | Key | Default | Meaning |
 |---|---|---|
 | `theme` | `auto` | `auto`, `dark` or `light` |
-| `show_thinking` | `true` | Show summarized model reasoning |
+| `thinking` | `line` | How model reasoning shows: `line` (its first line; ctrl+o prints the latest in full), `full` or `off` |
+| `show_thinking` | `true` | The older switch: `false` hides reasoning unless `thinking` is set |
+| `notify` | `auto` | While the terminal is in the background, when a turn of more than 15 seconds ends or Terrafy waits for an answer: `auto` (a desktop notification through OSC 9 and the bell), `bell` or `off` |
 
 ## `[hooks]`
 
