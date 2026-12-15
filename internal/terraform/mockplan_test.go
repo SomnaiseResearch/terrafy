@@ -119,3 +119,41 @@ func TestMockPlanMocksChildProviders(t *testing.T) {
 		t.Fatalf("mock plan did not run: %s", res.Skipped)
 	}
 }
+
+// TestCopyConfigKeepsReferencedFiles: validate evaluates file() and
+// templatefile() with literal paths, so the copy must hold files of any
+// name; state files stay out.
+func TestCopyConfigKeepsReferencedFiles(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	files := map[string]string{
+		"main.tf":                   `locals { p = file("${path.module}/policy.txt") }`,
+		"policy.txt":                "{}",
+		"templates/user_data.tftpl": "#!/bin/sh",
+		"lambda.zip":                "PK",
+		"terraform.tfstate":         `{"secret": true}`,
+	}
+	for name, content := range files {
+		p := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := copyConfig(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"main.tf", "policy.txt", "templates/user_data.tftpl", "lambda.zip"} {
+		data, err := os.ReadFile(filepath.Join(dst, name))
+		if err != nil || string(data) != files[name] {
+			t.Errorf("%s: %q, %v", name, data, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "terraform.tfstate")); err == nil {
+		t.Error("the state file was copied")
+	}
+	if fi, err := os.Lstat(filepath.Join(dst, "main.tf")); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Error("main.tf must be a real copy: Terrafy writes next to it")
+	}
+}

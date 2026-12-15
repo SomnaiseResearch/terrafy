@@ -294,8 +294,13 @@ func singular(name string) string {
 	return name
 }
 
-// copyConfig copies the Terraform files of a project (no state, caches or
-// VCS data) so local module calls keep working.
+// copyConfig mirrors a project for a validate or plan that must not touch
+// it. Terraform's own files are copied (Terrafy adds override and test
+// files next to them, and init writes .terraform into the copy); every
+// other file is linked, so file(), templatefile() and filebase64sha256()
+// find templates, policies and archives of any name and size. Nothing in
+// the copy is written: validate and plan only read. State files and the
+// directories of Terraform, git and Terrafy stay out.
 func copyConfig(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -312,21 +317,34 @@ func copyConfig(src, dst string) error {
 			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
 		}
 		name := d.Name()
-		keep := strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") || strings.HasSuffix(name, ".tfvars") ||
-			name == ".terraform.lock.hcl" || strings.HasSuffix(name, ".tpl") || strings.HasSuffix(name, ".json") ||
-			strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".py")
-		if !keep || strings.Contains(name, ".tfstate") {
+		if strings.Contains(name, ".tfstate") || !d.Type().IsRegular() {
 			return nil
 		}
-		if info, err := d.Info(); err != nil || info.Size() > 5<<20 {
+		target := filepath.Join(dst, rel)
+		if !terraformFile(name) {
+			if abs, err := filepath.Abs(path); err == nil && os.Symlink(abs, target) == nil {
+				return nil
+			}
+		}
+		if info, err := d.Info(); err != nil || info.Size() > 50<<20 {
 			return nil
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil
 		}
-		return os.WriteFile(filepath.Join(dst, rel), data, 0o644)
+		return os.WriteFile(target, data, 0o644)
 	})
+}
+
+// terraformFile reports whether Terraform reads a file as configuration.
+func terraformFile(name string) bool {
+	for _, suffix := range []string{".tf", ".tf.json", ".tfvars", ".tfvars.json", ".tftest.hcl", ".tftest.json", ".tfmock.hcl", ".tfmock.json"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return name == ".terraform.lock.hcl"
 }
 
 var errorStartRE = regexp.MustCompile(`(?m)^│?\s*Error: `)
