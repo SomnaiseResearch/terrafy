@@ -395,14 +395,16 @@ type RegistryTool struct{ E *Engine }
 
 func (RegistryTool) Name() string { return "tf_registry" }
 func (RegistryTool) Description() string {
-	return "Search the public Terraform Registry for modules (query), or show one module's inputs, outputs and provider requirements " +
-		"(module = namespace/name/provider, optional version). Prefer verified and widely used modules, and pin their versions."
+	return "Search the public Terraform Registry for modules (query), show one module's inputs, outputs and provider requirements " +
+		"(module = namespace/name/provider, optional version), or list a provider's current versions (provider_versions = hashicorp/aws) " +
+		"before you pin it. Prefer verified and widely used modules, and pin their versions."
 }
 func (RegistryTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "query":{"type":"string","description":"Search words, e.g. vpc, eks, storage account"},
 "provider":{"type":"string","description":"Filter: aws, azurerm, google, ..."},
 "module":{"type":"string","description":"namespace/name/provider, e.g. terraform-aws-modules/vpc/aws"},
+"provider_versions":{"type":"string","description":"A provider source, e.g. hashicorp/aws or azurerm: its latest version and the latest of each major version"},
 "version":{"type":"string"}},"additionalProperties":false}`)
 }
 func (RegistryTool) Kind() tools.Kind   { return tools.KindNetwork }
@@ -413,13 +415,23 @@ func (t RegistryTool) Describe(env *tools.Env, input json.RawMessage) (tools.Act
 
 func (t RegistryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
 	var in struct {
-		Query    string `json:"query"`
-		Provider string `json:"provider"`
-		Module   string `json:"module"`
-		Version  string `json:"version"`
+		Query            string `json:"query"`
+		Provider         string `json:"provider"`
+		Module           string `json:"module"`
+		ProviderVersions string `json:"provider_versions"`
+		Version          string `json:"version"`
 	}
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if in.ProviderVersions != "" {
+		ns, name := terraform.SplitSource(in.ProviderVersions)
+		vs, err := t.E.Registry.ProviderVersions(ctx, ns, name)
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		text := providerVersionsText(ns+"/"+name, vs)
+		return &tools.Result{Content: text, Summary: firstLineOf(text)}
 	}
 	if in.Module != "" {
 		parts := strings.Split(in.Module, "/")
@@ -475,6 +487,48 @@ func short(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > n {
 		return s[:n-3] + "..."
+	}
+	return s
+}
+
+// providerVersionsText names the latest stable version and the latest of
+// each major version, newest first, with the constraint to pin.
+func providerVersionsText(source string, vs []terraform.ProviderVersion) string {
+	var stable []string
+	for _, v := range vs {
+		if !strings.Contains(v.Version, "-") {
+			stable = append(stable, v.Version)
+		}
+	}
+	if len(stable) == 0 {
+		return source + ": no stable versions published."
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: latest %s.", source, stable[0])
+	majors := map[string]bool{}
+	var perMajor []string
+	for _, v := range stable {
+		major := strings.SplitN(v, ".", 2)[0]
+		if majors[major] {
+			continue
+		}
+		majors[major] = true
+		perMajor = append(perMajor, v)
+		if len(perMajor) == 4 {
+			break
+		}
+	}
+	fmt.Fprintf(&b, " Latest per major version: %s.\n", strings.Join(perMajor, ", "))
+	parts := strings.SplitN(stable[0], ".", 3)
+	if len(parts) >= 2 {
+		fmt.Fprintf(&b, "For new code pin version = \"~> %s.%s\" (or \"~> %s.0\" to take every %s.x release). Upgrading an existing major version is a migration: read the upgrade guide first (provider-upgrade skill).", parts[0], parts[1], parts[0], parts[0])
+	}
+	return b.String()
+}
+
+func firstLineOf(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
 	}
 	return s
 }

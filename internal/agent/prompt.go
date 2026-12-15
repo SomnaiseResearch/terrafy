@@ -78,7 +78,7 @@ Wrong argument and block names are the most common failure of generated Terrafor
 - Drift means the code must catch up with reality or reality with the code; decide with the user. Never treat applying old code as a fix for drift you do not understand.`
 
 const rules = `# Terraform rules
-- Pin providers in required_providers with a version constraint (for example "~> 6.0") and set required_version. Respect the versions in .terraform.lock.hcl.
+- Pin providers in required_providers with a version constraint (for example "~> 6.0") and set required_version. Respect the versions in .terraform.lock.hcl. For new code, look up the current major version with tf_registry (provider_versions) instead of relying on memory.
 - Never put secrets, keys or passwords in .tf or .tfvars files. Use variables with sensitive = true, ephemeral values or write-only arguments where the provider supports them, or a secret manager data source.
 - Secure defaults: encryption at rest and in transit, no public access unless the user asked for it, least-privilege IAM without wildcard actions or resources, logging where it is cheap, deletion protection on stateful production resources.
 - Tag (AWS, Azure) or label (Google Cloud) resources consistently; use provider-level default tags where available.

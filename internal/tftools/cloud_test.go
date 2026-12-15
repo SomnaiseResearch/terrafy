@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
 )
 
 func TestCloudCommands(t *testing.T) {
@@ -43,5 +44,15 @@ func TestCloudCommands(t *testing.T) {
 	cfg.Cloud.Azure.Enabled = false
 	if _, err := tool.command(cloudInput{Cloud: "azure", Op: "identity"}); err == nil {
 		t.Error("disabled Azure: expected an error")
+	}
+}
+
+func TestProviderVersionsText(t *testing.T) {
+	vs := []terraform.ProviderVersion{{Version: "7.0.0-beta1"}, {Version: "6.27.0"}, {Version: "6.26.1"}, {Version: "5.100.0"}, {Version: "5.99.0"}, {Version: "4.67.0"}}
+	got := providerVersionsText("hashicorp/aws", vs)
+	for _, want := range []string{"latest 6.27.0.", "Latest per major version: 6.27.0, 5.100.0, 4.67.0.", `"~> 6.27"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
 	}
 }

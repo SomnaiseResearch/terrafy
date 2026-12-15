@@ -1,6 +1,6 @@
 ---
 name: azure-foundations
-description: "Structure azurerm Terraform for Azure: provider 4 setup, naming and tagging, resource groups, identities, networking and secure storage, key vault and AzAPI for gaps."
+description: "Structure azurerm Terraform for Azure: provider setup (azurerm 4 and later), naming and tagging, resource groups, identities, networking and secure storage, key vault and AzAPI for gaps."
 ---
 # Azure foundations
 
@@ -12,6 +12,7 @@ provider "azurerm" {
 }
 ```
 - `features {}` is required. azurerm 4 also requires `subscription_id` (or ARM_SUBSCRIPTION_ID).
+- Check the current major version with `tf_registry` (provider_versions = hashicorp/azurerm) before you pin new code; azurerm 5 has been released. When the project or your habits are on an older major version, read that version's upgrade guide with `tf_docs` (kind guide) instead of assuming 4.x arguments still exist.
 - Authenticate with Azure CLI locally and with OIDC (workload identity federation) in CI; never client secrets in code.
 - Use the AzAPI provider for resources or properties azurerm does not support yet.
 
