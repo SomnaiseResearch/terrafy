@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/config"
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
 	"github.com/SomnaiseResearch/terrafy/internal/permission"
+	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
@@ -22,24 +24,69 @@ type setting struct {
 	section, label, hint string
 	choices              []string // empty: free text
 	secret               bool
-	get                  func(m *model) string
+	// about explains the setting; desc explains each choice.
+	about string
+	desc  map[string]string
+	get   func(m *model) string
 	// set applies the value to the session and returns the config key and
 	// value to save (key "" saves nothing), or an error.
 	set func(m *model, v string) (string, any, error)
 }
 
-// settingsState is the open settings panel.
+// settingsState is the open settings panel: one section at a time as a
+// tab, or the matches of a search across every section.
 type settingsState struct {
 	items   []setting
-	choice  int
+	tab     int // the section shown
+	choice  int // the chosen row among the rows on screen
 	editing bool
 	input   textinput.Model
 	message string
+	filter  string // search text; non-empty shows matches from every section
 }
 
 func (m model) openSettings() model {
 	m.settings = &settingsState{items: m.settingItems()}
 	return m
+}
+
+// sections are the section names in the order of the items.
+func (st *settingsState) sections() []string {
+	var out []string
+	for _, it := range st.items {
+		if len(out) == 0 || out[len(out)-1] != it.section {
+			out = append(out, it.section)
+		}
+	}
+	return out
+}
+
+// rows are the indexes of the items on screen: the current section, or
+// every item whose name, section or help matches the search.
+func (st *settingsState) rows() []int {
+	var out []int
+	q := strings.ToLower(strings.TrimSpace(st.filter))
+	secs := st.sections()
+	for i, it := range st.items {
+		switch {
+		case q != "":
+			if strings.Contains(strings.ToLower(it.section+" "+it.label+" "+it.about+" "+it.hint), q) {
+				out = append(out, i)
+			}
+		case len(secs) > 0 && it.section == secs[min(st.tab, len(secs)-1)]:
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// current is the chosen setting, if a row is on screen.
+func (st *settingsState) current() (setting, bool) {
+	rows := st.rows()
+	if len(rows) == 0 {
+		return setting{}, false
+	}
+	return st.items[rows[min(st.choice, len(rows)-1)]], true
 }
 
 func (m model) settingItems() []setting {
@@ -53,7 +100,7 @@ func (m model) settingItems() []setting {
 				}
 				return "model", m.app.ModelKey, nil
 			}},
-		setting{section: "Model", label: "Reasoning effort", choices: []string{"low", "medium", "high", "xhigh", "max"},
+		setting{section: "Model", label: "Reasoning effort", choices: m.effortLevels(),
 			get: func(m *model) string { return m.app.Agent.Effort() },
 			set: func(m *model, v string) (string, any, error) {
 				m.app.Agent.SetEffort(v)
@@ -211,32 +258,43 @@ func (m model) settingItems() []setting {
 				m.app.Cfg.Sandbox.Engine = v
 				return "sandbox.engine", v, nil
 			}},
-		setting{section: "Cloud context", label: "AWS profile", hint: "read-only lookups use this profile; empty uses the default chain",
+		setting{section: "Cloud", label: "Main cloud", choices: []string{"auto", "aws", "azure", "gcp"},
+			get: func(m *model) string { return orAuto(m.app.Cfg.Cloud.Main) },
+			set: func(m *model, v string) (string, any, error) {
+				m.app.Cfg.Cloud.Main = v
+				if n := tftools.CloudName(v); n != "" {
+					m.app.Agent.Remind("The user set the main cloud to " + n + ": when a request names no cloud, build for " + n + " without asking which cloud.")
+				} else {
+					m.app.Agent.Remind("The user cleared the main cloud: take the cloud from the request or the workspace, and ask when neither names one.")
+				}
+				return "cloud.main", v, nil
+			}},
+		setting{section: "Cloud", label: "AWS profile", hint: "read-only lookups use this profile; empty uses the default chain",
 			get: func(m *model) string { return orDash(m.app.Cfg.Cloud.AWS.Profile) },
 			set: func(m *model, v string) (string, any, error) {
 				m.app.Cfg.Cloud.AWS.Profile = strings.TrimSpace(v)
 				return "cloud.aws.profile", nilIfEmpty(v), nil
 			}},
-		setting{section: "Cloud context", label: "AWS region",
+		setting{section: "Cloud", label: "AWS region",
 			get: func(m *model) string { return orDash(m.app.Cfg.Cloud.AWS.Region) },
 			set: func(m *model, v string) (string, any, error) {
 				m.app.Cfg.Cloud.AWS.Region = strings.TrimSpace(v)
 				return "cloud.aws.region", nilIfEmpty(v), nil
 			}},
-		setting{section: "Cloud context", label: "Azure subscription",
+		setting{section: "Cloud", label: "Azure subscription",
 			get: func(m *model) string { return orDash(m.app.Cfg.Cloud.Azure.Subscription) },
 			set: func(m *model, v string) (string, any, error) {
 				m.app.Cfg.Cloud.Azure.Subscription = strings.TrimSpace(v)
 				return "cloud.azure.subscription", nilIfEmpty(v), nil
 			}},
-		setting{section: "Cloud context", label: "Google Cloud project",
+		setting{section: "Cloud", label: "Google Cloud project",
 			get: func(m *model) string { return orDash(m.app.Cfg.Cloud.GCP.Project) },
 			set: func(m *model, v string) (string, any, error) {
 				m.app.Cfg.Cloud.GCP.Project = strings.TrimSpace(v)
 				return "cloud.gcp.project", nilIfEmpty(v), nil
 			}},
 	)
-	return items
+	return describe(items)
 }
 
 func orDash(s string) string {
@@ -281,29 +339,45 @@ func modeName(md permission.Mode) string {
 	return string(md)
 }
 
-// applySetting sets an item, saves it to the user config and reports what
-// happened.
-func (m *model) applySetting(it setting, v string) {
-	key, val, err := it.set(m, v)
-	st := m.settings
-	switch {
-	case err != nil:
-		st.message = ui.Current().Fg(ui.Current().Error).Render(err.Error())
-	case key == "":
-		st.message = it.label + ": " + it.get(m)
-	default:
-		if err := config.SetUserValue(m.app.Home, key, val); err != nil {
-			st.message = ui.Current().Fg(ui.Current().Error).Render("not saved: " + err.Error())
-			return
+// effortLevels are the reasoning efforts the current model accepts, all
+// five when the model does not say.
+func (m model) effortLevels() []string {
+	if m.app != nil && m.app.Agent != nil {
+		if lv := m.app.Agent.Model().EffortLevels; len(lv) > 0 {
+			return lv
 		}
-		st.message = it.label + ": " + it.get(m) + ui.Current().Faint.Render("  saved to "+displayRoot(config.UserConfigPath(m.app.Home)))
 	}
+	return []string{"low", "medium", "high", "xhigh", "max"}
+}
+
+// applySetting sets an item, saves it to the user config and returns a
+// line that says what happened.
+func (m *model) applySetting(it setting, v string) string {
+	t := ui.Current()
+	key, val, err := it.set(m, v)
+	if err != nil {
+		return t.Fg(t.Error).Render("✗ " + err.Error())
+	}
+	done := t.Fg(t.Success).Render("✓ ") + it.label + ": " + t.Bold.Render(it.get(m))
+	if key == "" {
+		return done
+	}
+	if err := config.SetUserValue(m.app.Home, key, val); err != nil {
+		return t.Fg(t.Error).Render("✗ not saved: " + err.Error())
+	}
+	return done + t.Faint.Render("  saved")
+}
+
+// isToggle reports whether a setting switches between two states, so
+// enter flips it instead of opening a list.
+func isToggle(choices []string) bool {
+	return len(choices) == 2 && (choices[0] == "on" || choices[0] == "auto") && choices[1] == "off"
 }
 
 func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	st := m.settings
-	it := st.items[st.choice]
 	if st.editing {
+		it, _ := st.current()
 		switch msg.String() {
 		case "esc":
 			st.editing = false
@@ -315,7 +389,7 @@ func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				st.message = it.label + ": nothing entered, the key is unchanged"
 				return m, nil
 			}
-			m.applySetting(it, st.input.Value())
+			st.message = m.applySetting(it, st.input.Value())
 			st.items = m.settingItems()
 			return m, nil
 		}
@@ -323,45 +397,146 @@ func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		st.input, cmd = st.input.Update(msg)
 		return m, cmd
 	}
+	rows := st.rows()
+	secs := st.sections()
 	switch msg.String() {
-	case "esc", "q", "ctrl+c":
+	case "ctrl+c":
 		m.settings = nil
 		return m, nil
-	case "up", "k":
-		st.choice = (st.choice - 1 + len(st.items)) % len(st.items)
+	case "esc":
+		if st.filter != "" {
+			st.filter, st.choice = "", 0
+			return m, nil
+		}
+		m.settings = nil
+		return m, nil
+	case "up":
+		if len(rows) > 0 {
+			st.choice = (st.choice - 1 + len(rows)) % len(rows)
+		}
 		st.message = ""
-	case "down", "j", "tab":
-		st.choice = (st.choice + 1) % len(st.items)
+	case "down":
+		if len(rows) > 0 {
+			st.choice = (st.choice + 1) % len(rows)
+		}
 		st.message = ""
-	case "enter", "right", "l", " ", "left", "h":
-		if len(it.choices) == 0 {
-			in := textinput.New()
-			in.Prompt = it.label + ": "
-			in.Placeholder = it.hint
-			if it.secret {
-				in.EchoMode = textinput.EchoPassword
-				in.EchoCharacter = '•'
-			} else if v := it.get(&m); v != "-" {
-				in.SetValue(v)
-			}
-			in.SetWidth(max(m.width-len(it.label)-6, 20))
-			st.input = in
-			st.editing = true
-			return m, st.input.Focus()
+	case "left", "shift+tab":
+		if st.filter == "" && len(secs) > 0 {
+			st.tab, st.choice, st.message = (st.tab-1+len(secs))%len(secs), 0, ""
 		}
-		cur := slices.Index(it.choices, it.get(&m))
-		step := 1
-		if k := msg.String(); k == "left" || k == "h" {
-			step = len(it.choices) - 1
+	case "right", "tab":
+		if st.filter == "" && len(secs) > 0 {
+			st.tab, st.choice, st.message = (st.tab+1)%len(secs), 0, ""
 		}
-		next := it.choices[(max(cur, 0)+step)%len(it.choices)]
-		if cur < 0 {
-			next = it.choices[0]
+	case "backspace":
+		if r := []rune(st.filter); len(r) > 0 {
+			st.filter, st.choice = string(r[:len(r)-1]), 0
 		}
-		m.applySetting(it, next)
-		st.items = m.settingItems()
+	case "enter", "space", " ":
+		if it, ok := st.current(); ok {
+			return m.changeSetting(it)
+		}
+	default:
+		if msg.Text != "" && msg.Text != " " {
+			st.filter += msg.Text
+			st.choice, st.message = 0, ""
+		}
 	}
 	return m, nil
+}
+
+// changeSetting acts on the chosen row: a toggle flips, fixed values open
+// a selection list, the model opens the list of models, and text opens an
+// input line.
+func (m model) changeSetting(it setting) (tea.Model, tea.Cmd) {
+	st := m.settings
+	switch {
+	case it.label == "Model":
+		return m.modelPicker(it), nil
+	case isToggle(it.choices):
+		next := it.choices[0]
+		if it.get(&m) == next {
+			next = it.choices[1]
+		}
+		st.message = m.applySetting(it, next)
+		st.items = m.settingItems()
+		return m, nil
+	case len(it.choices) > 0:
+		return m.settingPicker(it), nil
+	}
+	in := textinput.New()
+	in.Prompt = it.label + ": "
+	in.Placeholder = it.hint
+	if it.secret {
+		in.EchoMode = textinput.EchoPassword
+		in.EchoCharacter = '•'
+	} else if v := it.get(&m); v != "-" {
+		in.SetValue(v)
+	}
+	in.SetWidth(max(m.width-len(it.label)-6, 20))
+	st.input = in
+	st.editing = true
+	return m, st.input.Focus()
+}
+
+// tabBar draws the sections, the current one highlighted, and keeps the
+// current one in view on narrow terminals.
+func (m model) tabBar(w int) string {
+	t := ui.Current()
+	secs := m.settings.sections()
+	cur := min(m.settings.tab, len(secs)-1)
+	render := func(i int) string {
+		if i == cur {
+			return t.Fg(t.Primary).Reverse(true).Bold(true).Padding(0, 1).Render(secs[i])
+		}
+		return t.Faint.Padding(0, 1).Render(secs[i])
+	}
+	from, to := 0, len(secs)
+	width := func() int {
+		n := 0
+		for i := from; i < to; i++ {
+			n += lipgloss.Width(render(i)) + 1
+		}
+		return n + 4
+	}
+	for width() > w && to-from > 1 {
+		if cur-from > to-1-cur {
+			from++
+		} else {
+			to--
+		}
+	}
+	var parts []string
+	if from > 0 {
+		parts = append(parts, t.Faint.Render("‹"))
+	}
+	for i := from; i < to; i++ {
+		parts = append(parts, render(i))
+	}
+	if to < len(secs) {
+		parts = append(parts, t.Faint.Render("›"))
+	}
+	return strings.Join(parts, " ")
+}
+
+// settingValue renders the value of a row: toggles as on or off, keys as
+// saved or missing, other values in the accent color.
+func (m model) settingValue(it setting) string {
+	t := ui.Current()
+	v := it.get(&m)
+	switch {
+	case isToggle(it.choices) && v == "off":
+		return t.Faint.Render("○ off")
+	case isToggle(it.choices):
+		return t.Fg(t.Success).Render("● " + v)
+	case it.secret && v == "saved":
+		return t.Fg(t.Success).Render("● saved")
+	case it.secret:
+		return t.Faint.Render("○ not set")
+	case v == "" || v == "-":
+		return t.Faint.Render("not set")
+	}
+	return t.Fg(t.Accent).Render(v)
 }
 
 func (m model) settingsView(w int) string {
@@ -369,52 +544,69 @@ func (m model) settingsView(w int) string {
 	st := m.settings
 	var b strings.Builder
 	b.WriteString(t.Fg(t.Primary).Render(strings.Repeat("─", w)) + "\n")
-	b.WriteString(t.Fg(t.Primary).Bold(true).Render("Settings") + t.Faint.Render("  saved to "+displayRoot(config.UserConfigPath(m.app.Home))+" and used right away") + "\n")
-	// A window around the selection keeps the panel on screen.
-	// Title, footer, status line and up to seven section headings must fit
-	// beside the items.
-	limit := max(m.height-20, 6)
-	start := max(0, min(st.choice-limit/2, len(st.items)-limit))
-	end := min(len(st.items), start+limit)
-	section := ""
-	if start > 0 {
-		section = st.items[start-1].section
+	b.WriteString(t.Fg(t.Primary).Bold(true).Render("Settings") + t.Faint.Render("  saved to "+displayRoot(config.UserConfigPath(m.app.Home))+" and used right away") + "\n\n")
+	rows := st.rows()
+	if st.filter != "" {
+		b.WriteString(t.Fg(t.Primary).Render("⌕ ") + st.filter + t.Fg(t.Primary).Render("▏") + t.Faint.Render(fmt.Sprintf("  %d of %d settings", len(rows), len(st.items))) + "\n\n")
+	} else {
+		b.WriteString(m.tabBar(w) + "\n\n")
+	}
+	label := func(it setting) string {
+		if st.filter != "" {
+			return it.section + " · " + it.label
+		}
+		return it.label
 	}
 	labelW := 0
-	for _, it := range st.items {
-		labelW = max(labelW, lipgloss.Width(it.label))
+	for _, i := range rows {
+		labelW = max(labelW, lipgloss.Width(label(st.items[i])))
 	}
-	for i := start; i < end; i++ {
-		it := st.items[i]
-		if it.section != section {
-			section = it.section
-			b.WriteString("\n" + t.Bold.Render(section) + "\n")
+	labelW = min(labelW, max(w/2, 16))
+	limit := max(m.height-20, 5)
+	choice := min(st.choice, max(len(rows)-1, 0))
+	start := max(0, min(choice-limit/2, len(rows)-limit))
+	end := min(len(rows), start+limit)
+	if len(rows) == 0 {
+		b.WriteString(t.Faint.Render("  no setting matches") + "\n")
+	}
+	for r := start; r < end; r++ {
+		it := st.items[rows[r]]
+		marker, name := "  ", clip(label(it), labelW)
+		style := lipgloss.NewStyle()
+		if r == choice {
+			marker = t.Fg(t.Primary).Bold(true).Render("❯ ")
+			style = t.Fg(t.Primary).Bold(true)
 		}
-		marker, label := "  ", it.label
-		val := it.get(&m)
-		valStyle := t.Fg(t.Accent)
-		if i == st.choice {
-			marker = t.Fg(t.Primary).Render("❯ ")
-			label = t.Fg(t.Primary).Render(it.label)
-		}
-		line := marker + label + strings.Repeat(" ", labelW-lipgloss.Width(it.label)+3) + valStyle.Render(val)
-		if len(it.choices) > 0 && i == st.choice {
-			line += t.Faint.Render("  (" + strings.Join(it.choices, " · ") + ")")
-		}
-		b.WriteString(line + "\n")
+		pad := strings.Repeat(" ", max(0, labelW-lipgloss.Width(name))+3)
+		b.WriteString(marker + style.Render(name) + pad + m.settingValue(it) + "\n")
+	}
+	if hidden := len(rows) - (end - start); hidden > 0 {
+		b.WriteString(t.Faint.Render(fmt.Sprintf("  ↑↓ %d more", hidden)) + "\n")
 	}
 	b.WriteString("\n")
-	cur := st.items[st.choice]
-	switch {
-	case st.editing:
+	if st.editing {
 		b.WriteString(st.input.View() + "\n" + t.Faint.Render("enter to save · esc to cancel") + "\n")
-	default:
-		if st.message != "" {
-			b.WriteString(st.message + "\n")
-		} else if cur.hint != "" {
-			b.WriteString(t.Faint.Render(cur.hint) + "\n")
-		}
-		b.WriteString(t.Faint.Render("↑↓ to move · enter or ←→ to change · esc to close") + "\n")
+		return b.String()
 	}
+	if it, ok := st.current(); ok {
+		about := it.about
+		if about == "" {
+			about = it.hint
+		}
+		if about != "" {
+			b.WriteString(t.Faint.Render(lipgloss.NewStyle().Width(w).Render(about)) + "\n")
+		}
+		if d := it.desc[it.get(&m)]; d != "" {
+			b.WriteString(t.Faint.Render("Now: ") + it.get(&m) + t.Faint.Render(", "+d) + "\n")
+		}
+	}
+	if st.message != "" {
+		b.WriteString(st.message + "\n")
+	}
+	keys := "↑↓ choose · enter change · ←→ section · type to search · esc close"
+	if st.filter != "" {
+		keys = "↑↓ choose · enter change · esc clear the search"
+	}
+	b.WriteString(t.Faint.Render(keys) + "\n")
 	return b.String()
 }

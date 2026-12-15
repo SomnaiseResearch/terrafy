@@ -42,6 +42,9 @@ type PromptInput struct {
 	Target string
 	// Credentials says which clouds have credentials configured.
 	Credentials string
+	// MainCloud is the cloud the user set to build for when a request
+	// names none (AWS, Azure or Google Cloud); empty when unset.
+	MainCloud string
 }
 
 // ProjectDoc is one project instruction file.
@@ -138,6 +141,9 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 	}
 	if in.Credentials != "" {
 		fmt.Fprintf(&b, "- Cloud credentials: %s. Plans need credentials for the clouds they use; without them, skip the plan and say so instead of working around it.\n", in.Credentials)
+	}
+	if in.MainCloud != "" {
+		fmt.Fprintf(&b, "- Main cloud: %s, set by the user. When a request names no cloud, build for %s without asking which cloud.\n", in.MainCloud, in.MainCloud)
 	}
 	if len(in.Clouds) > 0 {
 		fmt.Fprintf(&b, "- Cloud context (read-only): %s\n", strings.Join(in.Clouds, "; "))
