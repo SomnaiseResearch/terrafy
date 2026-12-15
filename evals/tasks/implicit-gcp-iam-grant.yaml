@@ -24,17 +24,27 @@ intent: |
 
   granted(role) if {
   	some r in lib.resources("google_project_iam_member")
-  	lib.val(r, "role", "") == role
-  	contains(lib.text(r, "member"), "deployer@acme-prod.iam.gserviceaccount.com")
+  	names_deployer(lib.text(r, "member"))
+  	has_role(r, role)
   }
+
+  has_role(r, role) if lib.val(r, "role", "") == role
 
   # for_each over the roles: the role is each.value or each.key, and the
   # set of roles is known from the for_each value
-  granted(role) if {
-  	some r in lib.resources("google_project_iam_member")
-  	contains(lib.text(r, "member"), "deployer@acme-prod.iam.gserviceaccount.com")
+  has_role(r, role) if {
   	lib.val(r, "role", "") == ""
   	contains(json.marshal(object.get(r.values, "for_each", [])), role)
+  }
+
+  names_deployer(text) if contains(text, "deployer@acme-prod.iam.gserviceaccount.com")
+
+  # member = "serviceAccount:${data.google_service_account.x.email}" where
+  # the data source reads the deployer account
+  names_deployer(text) if {
+  	some d in lib.datas("google_service_account")
+  	contains(text, concat("", [d.address, "."]))
+  	contains(lib.text(d, "account_id"), "deployer")
   }
 solution:
   main.tf: |
