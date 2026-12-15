@@ -390,3 +390,104 @@ resource "aws_ssm_parameter" "secret" {
 		}
 	}
 }
+
+func TestOpenPrincipals(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+data "aws_iam_policy_document" "anyone" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "org_only" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:PrincipalOrgID"
+      values   = ["o-abc123"]
+    }
+  }
+}
+
+resource "aws_iam_role" "open" {
+  assume_role_policy = data.aws_iam_policy_document.anyone.json
+}
+
+resource "aws_iam_role" "org" {
+  assume_role_policy = data.aws_iam_policy_document.org_only.json
+}
+
+resource "aws_iam_role" "lambda" {
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" } }]
+  })
+}
+
+resource "aws_s3_bucket" "b" {
+  bucket = "b"
+}
+
+resource "aws_s3_bucket_policy" "public" {
+  bucket = aws_s3_bucket.b.id
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = "*", Action = "s3:GetObject", Resource = "${aws_s3_bucket.b.arn}/*" }]
+  })
+}
+
+resource "aws_s3_bucket_policy" "cloudfront" {
+  bucket = aws_s3_bucket.b.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "cloudfront.amazonaws.com" }
+      Action    = "s3:GetObject"
+      Resource  = "${aws_s3_bucket.b.arn}/*"
+      Condition = { StringEquals = { "AWS:SourceArn" = "arn:aws:cloudfront::123456789012:distribution/X" } }
+    }]
+  })
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		got[f.ID+" "+f.Address] = true
+	}
+	for want, should := range map[string]bool{
+		"TFY-AWS-022 aws_iam_role.open":               true,
+		"TFY-AWS-022 aws_iam_role.org":                false,
+		"TFY-AWS-022 aws_iam_role.lambda":             false,
+		"TFY-AWS-023 aws_s3_bucket_policy.public":     true,
+		"TFY-AWS-023 aws_s3_bucket_policy.cloudfront": false,
+	} {
+		if got[want] != should {
+			t.Errorf("%s: finding = %v, want %v", want, got[want], should)
+		}
+	}
+}

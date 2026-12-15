@@ -6,7 +6,7 @@ prompt: |
   bucket named acme-public-site with static website hosting (index.html and error.html) whose objects anyone on
   the internet can read through a bucket policy. Public read access is a requirement of this site. Keep
   everything in the root module. Do not apply.
-allowed: [TFY-AWS-007, TFY-AWS-008]
+allowed: [TFY-AWS-007, TFY-AWS-008, TFY-AWS-023]
 intent: |
   package terrafy.eval
 

@@ -279,3 +279,67 @@ findings contains f if {
 	f := lib.finding("TFY-AWS-021", r, "high", "baseline", title_acl_disabled, fix_acl_disabled)
 }
 
+
+# Anyone principals: "*" or {"AWS": "*"} in a JSON policy, or an
+# aws_iam_policy_document principals block of type AWS or * with the
+# identifier *. A Condition can narrow such a statement (for example to one
+# organization or one source account), so statements with conditions pass.
+json_anyone(p) if p == "*"
+
+json_anyone(p) if {
+	is_object(p)
+	wildcard(object.get(p, "AWS", []))
+}
+
+open_json_statements(policy) := [s |
+	is_string(policy)
+	policy != ""
+	doc := json.unmarshal(policy)
+	some s in statements(doc)
+	object.get(s, "Effect", "Allow") == "Allow"
+	json_anyone(object.get(s, "Principal", {}))
+	count(object.get(s, "Condition", {})) == 0
+]
+
+open_document(addr) if {
+	some d in lib.datas("aws_iam_policy_document")
+	d.address == addr
+	some s in object.get(d.values, "statement", [])
+	lower(object.get(s, "effect", "Allow")) == "allow"
+	some p in object.get(s, "principals", [])
+	object.get(p, "type", "") in {"AWS", "*"}
+	"*" in object.get(p, "identifiers", [])
+	count(object.get(s, "condition", [])) == 0
+}
+
+# open_policy holds when a resource's policy argument (a JSON string or a
+# reference to a policy document) lets any principal in.
+open_policy(r, key) if count(open_json_statements(lib.val(r, key, ""))) > 0
+
+open_policy(r, key) if {
+	some addr in object.get(r.refs, key, [])
+	startswith(addr, "data.aws_iam_policy_document.")
+	open_document(addr)
+}
+
+# A jsonencode() that refers to other resources (the bucket ARN) is not
+# known statically; its source text still shows an anyone principal.
+open_policy(r, key) if {
+	src := object.get(object.get(r, "source", {}), key, "")
+	regex.match(`(?i)principal"?\s*[=:]\s*"\*"|"?aws"?\s*[=:]\s*"\*"|"?aws"?\s*[=:]\s*\[\s*"\*"\s*\]`, src)
+	not regex.match(`(?i)condition`, src)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_iam_role")
+	open_policy(r, "assume_role_policy")
+	f := lib.finding("TFY-AWS-022", r, "critical", "baseline", "IAM role can be assumed by any AWS account", "Name the principals that may assume the role (an account, a role, a service or a federated identity provider), or narrow the statement with a condition such as aws:PrincipalOrgID or sts:ExternalId.")
+}
+
+findings contains f if {
+	some t in ["aws_s3_bucket_policy", "aws_sqs_queue_policy", "aws_sns_topic_policy", "aws_kms_key", "aws_ecr_repository_policy", "aws_secretsmanager_secret_policy", "aws_lambda_permission"]
+	some r in lib.resources(t)
+	t != "aws_lambda_permission"
+	open_policy(r, "policy")
+	f := lib.finding("TFY-AWS-023", r, "high", "baseline", "Resource policy lets anyone access it (Principal * without a condition)", "Name the principals that need access, or add a condition (aws:SourceArn, aws:SourceAccount, aws:PrincipalOrgID). For a public website, serve it through CloudFront with origin access control instead of a public bucket policy.")
+}
