@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"encoding/json"
 	"github.com/SomnaiseResearch/terrafy/internal/config"
 	"github.com/SomnaiseResearch/terrafy/internal/scan"
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
@@ -246,3 +247,54 @@ func isTerraformFile(path string) bool {
 }
 
 func rel(env *tools.Env, abs string) string { return env.Rel(abs) }
+
+// stateSeenFile keeps the highest serial Terrafy saw per state lineage, so
+// a state that went back in time is noticed across sessions.
+func (e *Engine) stateSeenFile() string { return filepath.Join(e.Home, "state-serials.json") }
+
+var stateSeenMu sync.Mutex
+
+func (e *Engine) loadStateSeen() map[string]int {
+	seen := map[string]int{}
+	if data, err := os.ReadFile(e.stateSeenFile()); err == nil {
+		_ = json.Unmarshal(data, &seen)
+	}
+	return seen
+}
+
+// StateWarnings checks the local state of dir (not with a remote backend:
+// a terraform.tfstate next to it is stale then) for an older copy or one
+// from another history.
+func (e *Engine) StateWarnings(dir string) []string {
+	if remoteBackend(dir) {
+		return nil
+	}
+	stateSeenMu.Lock()
+	seen := e.loadStateSeen()
+	stateSeenMu.Unlock()
+	_, warnings, _ := terraform.CheckState(dir, seen)
+	return warnings
+}
+
+// RecordState remembers the serial of dir's local state after a plan or an
+// apply.
+func (e *Engine) RecordState(dir string) {
+	if e.Home == "" || remoteBackend(dir) {
+		return
+	}
+	id, err := terraform.ReadStateIdentity(filepath.Join(dir, "terraform.tfstate"))
+	if err != nil {
+		return
+	}
+	stateSeenMu.Lock()
+	defer stateSeenMu.Unlock()
+	seen := e.loadStateSeen()
+	if seen[id.Lineage] >= id.Serial {
+		return
+	}
+	seen[id.Lineage] = id.Serial
+	if data, err := json.Marshal(seen); err == nil {
+		_ = os.MkdirAll(e.Home, 0o700)
+		_ = os.WriteFile(e.stateSeenFile(), data, 0o600)
+	}
+}

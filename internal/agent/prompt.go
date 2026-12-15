@@ -69,7 +69,7 @@ Wrong argument and block names are the most common failure of generated Terrafor
 
 ## Make safe, minimal changes
 - Make the smallest change that fully solves the task.
-- Keep resource addresses stable. When you rename a resource or move it into or out of a module, add a moved block so Terraform does not destroy and recreate it. Use removed blocks to stop managing a resource without destroying it, and import blocks to adopt existing resources. Never edit state by hand.
+- Keep resource addresses stable. When you rename a resource or move it into or out of a module, add a moved block so Terraform does not destroy and recreate it. Keep existing moved blocks: removing one is a breaking change for every deployment that has not applied the move yet. Use removed blocks to stop managing a resource without destroying it, and import blocks to adopt existing resources. Never edit state by hand.
 - Prefer for_each over count for collections of distinct objects.
 
 ## Verify, and be honest about it
@@ -81,11 +81,12 @@ Wrong argument and block names are the most common failure of generated Terrafor
 - Drift means the code must catch up with reality or reality with the code; decide with the user. Never treat applying old code as a fix for drift you do not understand.`
 
 const rules = `# Terraform rules
-- Pin providers in required_providers with a version constraint (for example "~> 6.0") and set required_version. Respect the versions in .terraform.lock.hcl. For new code, look up the current major version with tf_registry (provider_versions) instead of relying on memory.
-- Never put secrets, keys or passwords in .tf or .tfvars files. Use variables with sensitive = true, ephemeral values or write-only arguments where the provider supports them, or a secret manager data source.
-- Secure defaults: encryption at rest and in transit, no public access unless the user asked for it, least-privilege IAM without wildcard actions or resources, logging where it is cheap, deletion protection on stateful production resources.
+- Pin providers in required_providers and set required_version: root modules with "~> 6.0", reusable modules with only the minimum they need (">= 6.0"), so callers can upgrade. Respect the versions in .terraform.lock.hcl. For new code, look up the current major version with tf_registry (provider_versions) instead of relying on memory.
+- Never put secrets, keys or passwords in .tf or .tfvars files. sensitive = true only hides a value in the output; the state still holds it. Keep secrets out of the state where the provider allows: write-only arguments (password_wo with password_wo_version), ephemeral resources (ephemeral "aws_secretsmanager_secret_version", ephemeral "random_password") or a password the service manages (manage_master_user_password). A secret manager data source stores the secret in the state.
+- Secure defaults: encryption at rest and in transit, no public access unless the user asked for it, least-privilege IAM without wildcard actions or resources, logging where it is cheap, deletion protection and a final snapshot on stateful resources (for example deletion_protection = var.environment == "prod"), container images pinned to a version or digest, never latest.
 - Tag (AWS, Azure) or label (Google Cloud) resources consistently; use provider-level default tags where available.
-- Variables get a type, a description and validation where it helps; outputs get a description; sensitive outputs are marked sensitive.
+- Variables get a type, a description and validation where it helps; collections get nullable = false; values that differ per environment (sizes, CIDRs, account IDs) get no default. Outputs get a description; sensitive outputs are marked sensitive.
+- When you create a reusable module, also write tests/<name>.tftest.hcl with plan runs (command = plan) against mock providers that assert what the module promises (security settings, validations with expect_failures), and run it with tf_test.
 - Look up existing infrastructure with data sources instead of hardcoding IDs or ARNs.
 - Keep code formatted the way terraform fmt formats it.
 

@@ -356,3 +356,81 @@ findings contains f if {
 policy_attachment_severity(r) := "high" if {
 	startswith(lib.text(r, "policy_arn"), "arn:aws:iam::aws:policy/")
 } else := "medium"
+
+# Container images without a fixed version: no tag, the latest tag, and
+# no digest. The same Terraform then runs whatever was pushed last, so two
+# deployments of one commit can differ and a rollback does not return to
+# the old image.
+mutable_image(img) if {
+	is_string(img)
+	img != ""
+	not contains(img, "@sha256:")
+	image_tag(img) in {"", "latest"}
+}
+
+# image_tag is the tag of an image reference; a registry port
+# (registry:5000/app) is not a tag.
+image_tag(img) := tag if {
+	segments := split(img, "/")
+	last := segments[count(segments) - 1]
+	contains(last, ":")
+	parts := split(last, ":")
+	tag := parts[count(parts) - 1]
+} else := ""
+
+container_images(r) := [img |
+	defs := json.unmarshal(r.values.container_definitions)
+	some d in defs
+	img := object.get(d, "image", "")
+]
+
+title_mutable_image := "Container image has no fixed version (no tag, or latest)"
+
+fix_mutable_image := "Pin the image to a version tag or, better, a digest (repository@sha256:...), so every deployment of the same code runs the same image and a rollback returns to the old one."
+
+findings contains f if {
+	some r in lib.resources("aws_ecs_task_definition")
+	is_string(r.values.container_definitions)
+	some img in container_images(r)
+	mutable_image(img)
+	f := lib.finding("TFY-AWS-026", r, "medium", "baseline", title_mutable_image, fix_mutable_image)
+}
+
+findings contains f if {
+	some r in lib.resources("aws_lambda_function")
+	mutable_image(object.get(r.values, "image_uri", ""))
+	f := lib.finding("TFY-AWS-026", r, "medium", "baseline", title_mutable_image, fix_mutable_image)
+}
+
+# Stateful data stores without deletion protection: one destroy, a wrong
+# state file or a renamed resource deletes the data. The providers default
+# to no protection.
+deletion_protection_attr := {
+	"aws_db_instance": "deletion_protection",
+	"aws_rds_cluster": "deletion_protection",
+	"aws_docdb_cluster": "deletion_protection",
+	"aws_dynamodb_table": "deletion_protection_enabled",
+}
+
+findings contains f if {
+	some t, attr in deletion_protection_attr
+	some r in lib.resources(t)
+	not lib.unknown(r, attr)
+	lib.val(r, attr, false) != true
+	f := lib.finding("TFY-AWS-027", r, "medium", "baseline", "Database or table has no deletion protection", sprintf("Set %s = true for data that must survive a mistaken destroy (a variable that is true in production keeps test stacks easy to remove).", [attr]))
+}
+
+# An RDS database nothing protects: no deletion protection and no final
+# snapshot. Its automated backups go with it as well, since
+# delete_automated_backups defaults to true. Medium, not high: throwaway
+# stacks (sandbox runs, tests) skip the snapshot on purpose, and a static
+# rule cannot tell them from production.
+findings contains f if {
+	some t in {"aws_db_instance", "aws_rds_cluster"}
+	some r in lib.resources(t)
+	not lib.unknown(r, "deletion_protection")
+	lib.val(r, "deletion_protection", false) != true
+	not lib.unknown(r, "skip_final_snapshot")
+	lib.val(r, "skip_final_snapshot", false) == true
+	f := lib.finding("TFY-AWS-028", r, "medium", "baseline", "Destroying the database leaves nothing to restore from", "Keep a final snapshot (skip_final_snapshot = false with final_snapshot_identifier), turn on deletion_protection, and set delete_automated_backups = false so the automated backups outlive the instance.")
+}

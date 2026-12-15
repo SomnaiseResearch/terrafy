@@ -219,3 +219,19 @@ func asAPIError(err error, target **llm.APIError) bool {
 	}
 	return ok
 }
+
+// TestImagesBecomeImageBlocks: an attached image goes to Claude as a base64
+// image block next to the text.
+func TestImagesBecomeImageBlocks(t *testing.T) {
+	msgs := convertMessages([]llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{
+		{Kind: llm.PartText, Text: "turn this diagram into Terraform"},
+		{Kind: llm.PartImage, MediaType: "image/png", Data: []byte("png bytes")},
+	}}})
+	data, _ := json.Marshal(msgs)
+	s := string(data)
+	for _, want := range []string{`"type":"image"`, `"media_type":"image/png"`, `"data":"cG5nIGJ5dGVz"`, "turn this diagram"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %s in %s", want, s)
+		}
+	}
+}

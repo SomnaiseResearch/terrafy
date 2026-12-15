@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 )
 
 // Role is the author of a message.
@@ -220,3 +221,18 @@ func (e *APIError) Error() string {
 
 // ErrNoCredentials is returned when a provider has no API key.
 var ErrNoCredentials = errors.New("no credentials configured")
+
+// MaxImage is the largest image Terrafy sends; providers refuse bigger ones
+// (Anthropic at 5 MB).
+const MaxImage = 5 << 20
+
+// ImagePart returns data as an image part when it is a PNG, JPEG, GIF or
+// WebP image, the formats every provider with image input reads. The size
+// is the caller's to check against MaxImage.
+func ImagePart(data []byte) (Part, bool) {
+	switch mt := http.DetectContentType(data); mt {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return Part{Kind: PartImage, MediaType: mt, Data: data}, true
+	}
+	return Part{}, false
+}

@@ -38,6 +38,9 @@ type Env struct {
 	Files       *FileTracker
 	Checkpoints *Checkpoints
 	Todos       *TodoList
+	// Shells are the background commands of the session; nil where
+	// commands cannot run in the background.
+	Shells *Shells
 
 	// Emit streams progress to the UI. Never nil once the agent set it up.
 	Emit func(Progress)

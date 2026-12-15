@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -43,7 +45,7 @@ func (t MapTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 		if len(ws.Modules) == 0 {
 			return &tools.Result{Content: "No Terraform files in this project yet.", Summary: "no modules"}
 		}
-		return &tools.Result{Content: ws.Map(0), Summary: fmt.Sprintf("%d modules", len(ws.Modules))}
+		return &tools.Result{Content: ws.Map(0), Summary: plural(len(ws.Modules), "module")}
 	}
 	_, m, err := t.E.ModuleDir(env, in.Dir)
 	if err != nil {
@@ -311,9 +313,17 @@ func (t SchemaTool) one(ctx context.Context, env *tools.Env, in schemaInput) *to
 		return tools.Errorf("%s", msg)
 	}
 	text := terraform.RenderSchema(res, terraform.RenderOptions{Computed: in.Computed})
-	text += fmt.Sprintf("\n(Schema of %s %s. It stays valid for this session, also after tf_init with the same constraint, so there is no need to fetch it again.)",
-		strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)
+	text += fmt.Sprintf("\n(Schema of %s %s.%s)", strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version, schemaReuse)
 	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%s %s)", kind, in.Type, strings.TrimPrefix(res.Provider, "registry.terraform.io/"), res.Version)}
+}
+
+// schemaReuse tells the agent not to fetch a schema again; people who run
+// terrafy schema get the schema without it (UserSchema).
+const schemaReuse = " It stays valid for this session, also after tf_init with the same constraint, so there is no need to fetch it again."
+
+// UserSchema is a schema lookup without the note meant for the agent.
+func UserSchema(text string) string {
+	return strings.ReplaceAll(text, schemaReuse, "")
 }
 
 // DocsTool reads provider documentation from the registry.
@@ -390,6 +400,9 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			_, source = m.ProviderFor(in.Type, "")
 		}
 	}
+	if terraform.IsBuiltinProvider(source) {
+		return builtinDocs(in.Type, category)
+	}
 	if version == "" {
 		for addr, v := range m.Locked {
 			if strings.EqualFold(addr, terraform.FullAddress(source)) {
@@ -432,6 +445,13 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			}
 		}
 	}
+	var noProvider *terraform.ProviderNotFoundError
+	what, typed := map[string]string{"resources": "resource type", "data-sources": "data source", "ephemeral-resources": "ephemeral resource",
+		"functions": "function", "overview": "provider"}[category]
+	if errors.As(err, &noProvider) && in.Provider == "" && typed {
+		// The provider came from the type's prefix: the type is unknown.
+		return tools.Errorf("no %s %s exists: %v. Check the name, or give the provider's source when it is not a HashiCorp provider, for example integrations/github.", what, in.Type, err)
+	}
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
@@ -469,6 +489,35 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		return &tools.Result{Content: env.Limit(header + terraform.DocOutline(content, 6000)), Summary: summary + " (outline)"}
 	}
 	return &tools.Result{Content: env.Limit(header + content), Summary: summary}
+}
+
+// builtinDocPages are Terraform's pages for the types of its built-in
+// provider, which the registry does not document.
+var builtinDocPages = map[string]string{
+	"terraform_data":         "https://developer.hashicorp.com/terraform/language/resources/terraform-data",
+	"terraform_remote_state": "https://developer.hashicorp.com/terraform/language/state/remote-state-data",
+}
+
+// builtinDocs answers a documentation request for the provider built into
+// Terraform with Terraform's own pages.
+func builtinDocs(typ, category string) *tools.Result {
+	if url, ok := builtinDocPages[typ]; ok && category != "overview" {
+		return &tools.Result{
+			Content: fmt.Sprintf("%s is built into Terraform (provider %s), so the provider registry has no page for it. Terraform documents it here:\n%s\n", typ, terraform.BuiltinProvider, url),
+			Summary: "docs " + typ + " (built into Terraform)",
+		}
+	}
+	var pages strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(builtinDocPages)) {
+		fmt.Fprintf(&pages, "%s: %s\n", name, builtinDocPages[name])
+	}
+	if category == "overview" {
+		return &tools.Result{
+			Content: fmt.Sprintf("The terraform provider is built into Terraform (%s), so the provider registry has no page for it. Terraform documents its types here:\n%s", terraform.BuiltinProvider, pages.String()),
+			Summary: "docs " + typ + " (built into Terraform)",
+		}
+	}
+	return tools.Errorf("%s is not a type of the provider built into Terraform (%s). Its types, with Terraform's documentation:\n%s", typ, terraform.BuiltinProvider, pages.String())
 }
 
 // RegistryTool searches modules and shows module interfaces.
@@ -631,4 +680,12 @@ func mainProvider(m *terraform.Module) string {
 		}
 	}
 	return ""
+}
+
+// plural writes a count with its noun: 1 module, 2 modules.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

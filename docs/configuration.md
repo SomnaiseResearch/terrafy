@@ -91,7 +91,7 @@ The keys are `context_window`, `max_output`, `input_price`, `output_price`, `cac
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mode` | `default` | `default`, `accept-edits`, `plan` or `auto`; see the README |
+| `mode` | `normal` | `normal` (or `default`), `accept-edits`, `plan` or `auto`; see the README |
 | `allow` | none | Rules that run without asking |
 | `ask` | none | Rules that always ask, also in `auto` mode |
 | `deny` | none | Rules that are refused |

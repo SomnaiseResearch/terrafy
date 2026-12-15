@@ -64,9 +64,12 @@ type Agent struct {
 
 	mu      sync.Mutex
 	history []llm.Message
-	total   llm.Usage
-	cost    float64
-	lastCtx int
+	// toolImages holds the images tool calls returned, by call id, until
+	// the results go into the conversation.
+	toolImages map[string][]llm.Part
+	total      llm.Usage
+	cost       float64
+	lastCtx    int
 	// ctxMsgs is the number of history messages lastCtx covers; messages
 	// after it (tool results since the last request) are estimated.
 	ctxMsgs   int
@@ -184,6 +187,12 @@ func (a *Agent) Effort() string {
 
 // Env returns the tool environment.
 func (a *Agent) Env() *tools.Env { return a.opts.Env }
+
+// Notice shows an informational note in the interface, from outside a turn
+// (a background shell that ended, for example).
+func (a *Agent) Notice(text string) {
+	a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: text})
+}
 
 // Remind queues a note that is attached to the next user message. It keeps
 // the system prompt (and with it the prompt cache) unchanged.
@@ -318,7 +327,7 @@ func (a *Agent) Clear() {
 var ErrBusy = errors.New("the agent is already working on a request")
 
 // Run processes one user message until the model finishes.
-func (a *Agent) Run(ctx context.Context, prompt string) error {
+func (a *Agent) Run(ctx context.Context, prompt string, images ...llm.Part) error {
 	a.mu.Lock()
 	if a.running {
 		a.mu.Unlock()
@@ -351,11 +360,39 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			text += "\n\n<hook-context>\n" + hr.Context + "\n</hook-context>"
 		}
 	}
-	a.append(llm.UserText(a.takeReminders() + text))
+	msg := llm.UserText(a.takeReminders() + text)
+	msg.Parts = append(msg.Parts, images...)
+	a.append(msg)
 	if err := a.loop(ctx); err != nil {
 		return err
 	}
 	return a.pursueGoal(ctx)
+}
+
+// DropImages replaces the images in the conversation with a short note and
+// reports how many there were. After a model refused an image, every later
+// request would send it again.
+func (a *Agent) DropImages() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for i, m := range a.history {
+		var parts []llm.Part
+		changed := false
+		for _, p := range m.Parts {
+			if p.Kind == llm.PartImage {
+				n++
+				changed = true
+				parts = append(parts, llm.Part{Kind: llm.PartText, Text: "[an image was attached here; the model could not read it]"})
+				continue
+			}
+			parts = append(parts, p)
+		}
+		if changed {
+			a.history[i] = llm.Message{Role: m.Role, Parts: parts}
+		}
+	}
+	return n
 }
 
 // Continue resumes the loop without a new user message, e.g. after an error.
@@ -470,7 +507,7 @@ func (a *Agent) loop(ctx context.Context) error {
 						a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: "Quality gate passed."})
 					}
 				case len(a.gateFailed) > 0:
-					a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("The quality gate still had blocking findings after %d rounds, and the last changes were not checked. Review the findings above before you apply.", a.opts.GateRounds)})
+					a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "The quality gate still had blocking findings after " + plural(a.opts.GateRounds, "round") + ", and the last changes were not checked. Review the findings above before you apply."})
 					a.gateFailed = nil
 				}
 			}
@@ -488,6 +525,9 @@ func (a *Agent) loop(ctx context.Context) error {
 		}
 
 		results := a.runTools(ctx, calls)
+		// Images (a diagram the read tool opened) follow all tool results
+		// in the same message, the order the APIs require.
+		results = append(results, a.takeToolImages(results)...)
 		if reason, halted := a.takeHalt(); halted {
 			a.append(llm.Message{Role: llm.RoleUser, Parts: results})
 			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "A hook ended the turn: " + reason})
@@ -504,7 +544,7 @@ func (a *Agent) loop(ctx context.Context) error {
 			return nil
 		}
 	}
-	a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Stopped after %d model requests (max_turns).", a.opts.MaxTurns)})
+	a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "Stopped after " + plural(a.opts.MaxTurns, "model request") + " (max_turns)."})
 	a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
 	return nil
 }
@@ -794,6 +834,14 @@ func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, inp
 		}
 	}
 	a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: res})
+	if len(res.Images) > 0 {
+		a.mu.Lock()
+		if a.toolImages == nil {
+			a.toolImages = map[string][]llm.Part{}
+		}
+		a.toolImages[call.ToolCallID] = res.Images
+		a.mu.Unlock()
+	}
 	if strings.TrimSpace(content) == "" {
 		content = "(no output)"
 	}
@@ -987,6 +1035,32 @@ func sanitize(h []llm.Message) []llm.Message {
 		} else {
 			out = append(out, llm.Message{Role: llm.RoleUser, Parts: missing})
 		}
+	}
+	return out
+}
+
+// plural writes a count with its noun: 1 round, 2 rounds.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// takeToolImages returns the images of these tool results, each after a
+// line naming the call it came from.
+func (a *Agent) takeToolImages(results []llm.Part) []llm.Part {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []llm.Part
+	for _, r := range results {
+		imgs := a.toolImages[r.ToolCallID]
+		if len(imgs) == 0 {
+			continue
+		}
+		delete(a.toolImages, r.ToolCallID)
+		out = append(out, llm.Part{Kind: llm.PartText, Text: fmt.Sprintf("The image from the %s call %s:", r.ToolName, r.ToolCallID)})
+		out = append(out, imgs...)
 	}
 	return out
 }

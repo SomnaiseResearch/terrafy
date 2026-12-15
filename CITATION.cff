@@ -4,7 +4,7 @@ message: >-
   the model, the reasoning effort and the tasks you ran.
 title: Terrafy
 type: software
-version: 0.1.0
+version: 0.3.0
 date-released: 2026-12-15
 authors:
   - name: Terrafy contributors

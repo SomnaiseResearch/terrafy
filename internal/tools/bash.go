@@ -29,13 +29,16 @@ func (BashTool) Description() string {
 		"Commands are classified before they run: read-only commands run directly, others need approval, and " +
 		"terraform apply/destroy against real clouds is blocked (use sandbox_apply for the local emulator). " +
 		"Prefer the dedicated tools (read, grep, glob, tf_validate, tf_plan, scan) when they fit. " +
-		"There is no interactive input; pass flags like -input=false. Default timeout 120 s, maximum 1800 s."
+		"There is no interactive input; pass flags like -input=false. Default timeout 120 s, maximum 1800 s. " +
+		"With run_in_background the command runs on while you work (a long plan, a test suite, a local server): you get a shell id, " +
+		"read new output with shell_output, stop it with kill_shell, and are told when it ends."
 }
 func (BashTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "command":{"type":"string","description":"The command line, run with bash -c"},
 "description":{"type":"string","description":"Five to ten words saying what the command does"},
-"timeout":{"type":"integer","description":"Timeout in seconds (default 120, max 1800)"}},
+"timeout":{"type":"integer","description":"Timeout in seconds (default 120, max 1800); background commands have none"},
+"run_in_background":{"type":"boolean","description":"Run the command in the background and return at once with its shell id"}},
 "required":["command"],"additionalProperties":false}`)
 }
 func (BashTool) Kind() Kind { return KindExecute }
@@ -44,6 +47,7 @@ type bashInput struct {
 	Command     string `json:"command"`
 	Description string `json:"description"`
 	Timeout     int    `json:"timeout"`
+	Background  bool   `json:"run_in_background"`
 }
 
 // CommandDisplay is the UI payload of a command run.
@@ -267,6 +271,19 @@ func (t BashTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Res
 	}
 	if strings.TrimSpace(in.Command) == "" {
 		return Errorf("command is empty")
+	}
+	if in.Background {
+		if env.Shells == nil {
+			return Errorf("commands cannot run in the background here; run it in the foreground")
+		}
+		sh, err := env.Shells.Start(env, in.Command, in.Description)
+		if err != nil {
+			return Errorf("cannot start the command: %v", err)
+		}
+		return &Result{
+			Content: fmt.Sprintf("Started %s in the background. Read its new output with shell_output (id %s, wait up to 600 s for it to end), stop it with kill_shell; you are told when it ends.", sh.ID, sh.ID),
+			Summary: "started " + sh.ID + " in the background",
+		}
 	}
 	timeout := time.Duration(in.Timeout) * time.Second
 	if timeout > 1800*time.Second {

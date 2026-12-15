@@ -74,7 +74,7 @@ func text(res *mcp.CallToolResult) string {
 func TestServerOffersChecksNeverApplies(t *testing.T) {
 	cs, _ := connect(t, Options{})
 	names := toolNames(t, cs)
-	for _, want := range []string{"tf_check", "tf_schema", "tf_docs", "tf_plan", "tf_validate", "tf_map", "scan", "aws_iam_actions"} {
+	for _, want := range []string{"tf_check", "tf_schema", "tf_docs", "tf_plan", "tf_validate", "tf_map", "scan", "aws_iam_actions", "tf_upgrade"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("%s is not offered: %v", want, names)
 		}

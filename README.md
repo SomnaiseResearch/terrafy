@@ -30,9 +30,11 @@ General coding agents write Terraform from memory, but provider schemas change w
 ## What it does
 
 - **Grounded in your provider version.** Every file is checked against the exact schema in your lock file before `terraform validate` runs.
-- **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 53 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
+- **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 56 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker, runs your checks against it and destroys it.
 - **Plans you can read.** Blast radius, forced replacements, `moved` blocks for renames, drift, and the cost change with Infracost.
+- **From a diagram.** `@architecture.png` in a prompt lets the model see the image, so a diagram or a whiteboard photo becomes Terraform that passes the gate.
+- **Provider upgrades without guesswork.** `terrafy upgrade aws --to 6` lists what the new version breaks in your code before anything changes, with the provider's upgrade guide; `/upgrade aws 6` makes the changes.
 - **Safe by default.** No real `apply` unless you switch to the cloud target and confirm each one by typing. Reaching outside the project always asks, and state files and credentials are protected.
 - **Any model.** Anthropic (Claude Opus 5.5 by default), DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq and xAI, or local models through Ollama, LM Studio or vLLM.
 - **Pull requests and CI.** `/pr` opens a pull request with the blast radius and the gate result, `/checks` fixes failing CI from its logs, `/issue` works on an issue, `/ci` sets up GitHub Actions with OIDC and pinned actions, and `@terrafy` in a comment lets Terrafy fix a pull request in CI.
@@ -43,10 +45,12 @@ General coding agents write Terraform from memory, but provider schemas change w
 ## Install
 
 ```sh
-go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest
+curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh
 ```
 
-Terrafy needs Go 1.26 to build and `terraform` or `tofu` on the PATH. Docker enables the sandbox. `terrafy doctor` shows what else it found.
+The script installs the latest release for macOS or Linux after checking it against the release's checksums. With Go 1.26: `go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest`. Windows archives are on the [releases page](https://github.com/SomnaiseResearch/terrafy/releases).
+
+Terrafy needs `terraform` or `tofu` on the PATH. Docker enables the sandbox. `terrafy doctor` shows what else it found.
 
 ## Quick start
 

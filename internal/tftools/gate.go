@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/cicheck"
 	"github.com/SomnaiseResearch/terrafy/internal/scan"
 	"github.com/SomnaiseResearch/terrafy/internal/secrets"
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
@@ -27,6 +28,9 @@ import (
 // provider schema (when loaded) and hardcoded secrets. The notes go back
 // to the model in the tool result.
 func (e *Engine) PostWrite(ctx context.Context, abs string) string {
+	if isWorkflowFile(abs) {
+		return workflowNotes(abs)
+	}
 	if !isTerraformFile(abs) {
 		return ""
 	}
@@ -52,6 +56,7 @@ func (e *Engine) PostWrite(ctx context.Context, abs string) string {
 		if err == nil {
 			loaded := e.SchemasFor(ctx, m)
 			issues := terraform.CheckFile(abs, src, m, loaded)
+			issues = append(issues, terraform.SecretsInState(abs, src, m, loaded)...)
 			if len(issues) > 0 {
 				var lines []string
 				for _, i := range issues {
@@ -268,6 +273,11 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					n++
 					found = append(found, gateFinding{true, fmt.Sprintf("schema: %s:%d: %s", filepath.Base(f), i.Line, i.Message)})
 				}
+			}
+			// Secrets the state would hold although the provider offers a
+			// write-only argument or an ephemeral resource: a note.
+			for _, i := range terraform.SecretsInState(f, src, m, loaded) {
+				found = append(found, gateFinding{false, fmt.Sprintf("secret in state: %s:%d %s: %s", filepath.Base(f), i.Line, i.Address, i.Message)})
 			}
 		}
 		schemaErrors = n
@@ -551,7 +561,11 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			case len(reason) < 8:
 				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d adds %q without a reason. Fix the finding instead, or state why it does not apply.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
 			default:
-				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). Make sure the user agrees.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100))})
+				ask := "Make sure the user agrees."
+				if g.Review {
+					ask = "Check that the reason holds."
+				}
+				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100), ask)})
 			}
 		}
 	}
@@ -751,4 +765,31 @@ const gateGuidance = "Priorities: first fix functional errors (schema, validate,
 // agent.
 func UserReport(text string) string {
 	return strings.Replace(text, gateGuidance, "", 1)
+}
+
+// isWorkflowFile reports whether abs is a GitHub Actions workflow.
+func isWorkflowFile(abs string) bool {
+	slash := filepath.ToSlash(abs)
+	return strings.Contains(slash, "/.github/workflows/") && (strings.HasSuffix(slash, ".yml") || strings.HasSuffix(slash, ".yaml"))
+}
+
+// workflowNotes checks a written workflow for the CI mistakes the
+// Terraform guides warn about (cicheck).
+func workflowNotes(abs string) string {
+	src, err := os.ReadFile(abs)
+	if err != nil {
+		return ""
+	}
+	fs, err := cicheck.Check(src)
+	if err != nil {
+		return "The workflow is not valid YAML: " + err.Error()
+	}
+	if len(fs) == 0 {
+		return "CI check passed: actions pinned to commits, no long-lived cloud keys, no applies of unreviewed code."
+	}
+	lines := make([]string, 0, len(fs))
+	for _, f := range fs {
+		lines = append(lines, fmt.Sprintf("  line %d: %s %s: %s", f.Line, f.Severity, f.ID, f.Message))
+	}
+	return "CI check of " + filepath.Base(abs) + " found problems; fix the high ones before you finish:\n" + strings.Join(lines, "\n")
 }

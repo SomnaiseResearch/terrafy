@@ -38,6 +38,8 @@ type ModuleCall struct {
 	Version string `json:"version,omitempty"`
 	File    string `json:"file"`
 	Line    int    `json:"line"`
+	// Args are the input variables the call sets (no meta-arguments).
+	Args []string `json:"args,omitempty"`
 }
 
 // Variable is a variable block.
@@ -46,9 +48,11 @@ type Variable struct {
 	Type        string `json:"type,omitempty"`
 	Description string `json:"description,omitempty"`
 	HasDefault  bool   `json:"has_default"`
-	Sensitive   bool   `json:"sensitive,omitempty"`
-	File        string `json:"file"`
-	Line        int    `json:"line"`
+	// Default is the source text of the default, when there is one.
+	Default   string `json:"default,omitempty"`
+	Sensitive bool   `json:"sensitive,omitempty"`
+	File      string `json:"file"`
+	Line      int    `json:"line"`
 }
 
 // OutputBlock is an output block.
@@ -275,12 +279,21 @@ func indexBlock(m *Module, file string, src []byte, b *hclsyntax.Block) {
 		if len(b.Labels) < 1 {
 			return
 		}
-		m.ModuleCalls = append(m.ModuleCalls, ModuleCall{
+		call := ModuleCall{
 			Name:    b.Labels[0],
 			Source:  literalString(b.Body.Attributes["source"]),
 			Version: literalString(b.Body.Attributes["version"]),
 			File:    file, Line: line,
-		})
+		}
+		for name := range b.Body.Attributes {
+			switch name {
+			case "source", "version", "count", "for_each", "providers", "depends_on":
+			default:
+				call.Args = append(call.Args, name)
+			}
+		}
+		sort.Strings(call.Args)
+		m.ModuleCalls = append(m.ModuleCalls, call)
 	case "variable":
 		if len(b.Labels) < 1 {
 			return
@@ -288,7 +301,10 @@ func indexBlock(m *Module, file string, src []byte, b *hclsyntax.Block) {
 		v := Variable{Name: b.Labels[0], File: file, Line: line}
 		v.Type = exprText(src, b.Body.Attributes["type"])
 		v.Description = literalString(b.Body.Attributes["description"])
-		_, v.HasDefault = b.Body.Attributes["default"]
+		if d, ok := b.Body.Attributes["default"]; ok {
+			v.HasDefault = true
+			v.Default = exprText(src, d)
+		}
 		if s, ok := b.Body.Attributes["sensitive"]; ok {
 			if val, d := s.Expr.Value(nil); !d.HasErrors() && val.Type() == cty.Bool {
 				v.Sensitive = val.True()
@@ -372,9 +388,23 @@ func providerReq(name string, attr *hclsyntax.Attribute) ProviderReq {
 		}
 	}
 	if req.Source == "" {
-		req.Source = "hashicorp/" + name
+		req.Source = impliedSource(name)
 	}
 	return req
+}
+
+// BuiltinProvider is the provider built into Terraform and OpenTofu, with
+// terraform_data and terraform_remote_state. It is not in the registry.
+const BuiltinProvider = "terraform.io/builtin/terraform"
+
+// impliedSource is the provider source Terraform assumes for a local name
+// without one: hashicorp/<name>, except terraform, which is the built-in
+// provider (hashicorp/terraform is an unrelated old provider).
+func impliedSource(local string) string {
+	if local == "terraform" {
+		return BuiltinProvider
+	}
+	return "hashicorp/" + local
 }
 
 // linkModules marks local child modules and who uses them.
@@ -417,7 +447,8 @@ func (ws *Workspace) Find(dir string) *Module {
 func (ws *Workspace) ModuleOf(file string) *Module { return ws.Find(filepath.Dir(file)) }
 
 // ProviderFor maps a resource type to the provider source of a module,
-// honoring required_providers local names, e.g. aws_s3_bucket -> hashicorp/aws.
+// honoring required_providers local names, e.g. aws_s3_bucket -> hashicorp/aws
+// and terraform_data -> terraform.io/builtin/terraform.
 func (m *Module) ProviderFor(resourceType, explicit string) (local, source string) {
 	local = resourceType
 	if i := strings.Index(resourceType, "_"); i > 0 {
@@ -429,7 +460,7 @@ func (m *Module) ProviderFor(resourceType, explicit string) (local, source strin
 	if req, ok := m.RequiredProviders[local]; ok && req.Source != "" {
 		return local, req.Source
 	}
-	return local, "hashicorp/" + local
+	return local, impliedSource(local)
 }
 
 // Map renders a compact overview of the workspace, bounded by budget bytes.
@@ -439,7 +470,7 @@ func (ws *Workspace) Map(budget int) string {
 	for _, m := range ws.Modules {
 		res += len(m.Resources)
 	}
-	fmt.Fprintf(&b, "%d Terraform modules, %d resources.\n", len(ws.Modules), res)
+	fmt.Fprintf(&b, "%s, %s.\n", plural(len(ws.Modules), "Terraform module"), plural(res, "resource"))
 	for _, m := range ws.Modules {
 		if budget > 0 && b.Len() > budget {
 			fmt.Fprintf(&b, "[map truncated; use tf_map for details]\n")

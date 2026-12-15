@@ -4,6 +4,7 @@ package anthropic
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -245,6 +246,13 @@ func convertMessages(msgs []llm.Message) []sdk.BetaMessageParam {
 					text = "(no output)"
 				}
 				blocks = append(blocks, sdk.NewBetaToolResultBlock(part.ToolCallID, text, part.IsError))
+			case llm.PartImage:
+				if len(part.Data) > 0 {
+					blocks = append(blocks, sdk.NewBetaImageBlock(sdk.BetaBase64ImageSourceParam{
+						Data:      base64.StdEncoding.EncodeToString(part.Data),
+						MediaType: sdk.BetaBase64ImageSourceMediaType(part.MediaType),
+					}))
+				}
 			}
 		}
 		if len(blocks) == 0 {

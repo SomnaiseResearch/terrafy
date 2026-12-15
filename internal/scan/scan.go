@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/SomnaiseResearch/terrafy/internal/policy"
+	"slices"
 )
 
 // Severity levels, highest first.
@@ -651,6 +652,13 @@ func ApplyIgnores(findings []Finding, ignored map[string][]string) []Finding {
 	}
 	out := findings[:0:0]
 	for _, f := range findings {
+		// A group with an unsuppressible id (a secret in the code) stays,
+		// whichever of its ids a comment names: the other scanners' ids
+		// must not be a way around the rule.
+		if slices.ContainsFunc(f.IDs(), policy.Unsuppressible) {
+			out = append(out, f)
+			continue
+		}
 		accepted := false
 		for _, id := range ignored[f.Resource] {
 			for _, fid := range f.IDs() {

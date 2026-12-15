@@ -5,8 +5,95 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+Terrafy now explains plans by their cause, rehearses a change on top of the deployed version, proves with mutants that
+tests catch mistakes, finds secrets the state would hold, checks a module's interface against its callers and the CI it
+writes, warns before planning against an older state, sees diagrams in the project, runs long commands in the background,
+and asks for what the Terraform guides agree on from the start.
+
 ### Added
 
+- A state check before every plan: when the local `terraform.tfstate` is older than its backup, comes from another
+  history (lineage), or is older than a serial Terrafy saw before, `tf_plan` and `terrafy plan` say so first, and the
+  approval of a real apply lists it. A plan against an older copy of the state destroys or recreates what was deployed
+  since; only the lineage and serial are read.
+- `terrafy explain plan.json --base origin/main` groups a plan's changes by their cause in the branch: a changed
+  resource block, a variable or local they use (through other locals and `.tfvars` files too), a module call's inputs or
+  a local module's source. Changes nothing in the branch explains come first and make it exit with 2.
+- Workflows the agent writes are checked right away (TFY-CI-001 to 007): actions not pinned to a commit, long-lived
+  cloud keys instead of OIDC, `terraform init` without `-lockfile=readonly`, applies on pull request triggers, a
+  `pull_request_target` checkout of the pull request's code, jobs without token permissions, and applies without a saved
+  plan. The agent sees each finding with its line and the fix.
+- `terrafy rehearse [dir] --base origin/main` applies the base version of a module in the local AWS sandbox, then plans
+  and applies the working tree on top of that state, plans once more and destroys everything. It shows what a change does
+  to infrastructure that already exists: forced replacements, failures only an apply finds, perpetual diffs. Exit code 2
+  when the change replaces or deletes something critical or fails to apply.
+- `terrafy review` checks a changed module's interface: it compares variables, outputs and `moved` blocks with the base,
+  and checks every module in the repository that calls it. A caller that sets a removed variable, misses a new required
+  one or reads a removed output blocks the review with its file and line; changed types and defaults and removed `moved`
+  blocks are warnings, and a breaking change without callers in the repository asks for a new major version.
+- `terrafy review` also checks the modules whose variable files (`.tfvars`), lock file or tests a branch changes; a
+  branch that only changed `prod.tfvars` used to report no Terraform change.
+- TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
+  DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
+  snapshot, so a destroy also takes its automated backups.
+- Mutation testing for Terraform: `tf_test_mutate` breaks a module on purpose in a scratch copy (a CIDR opened to
+  0.0.0.0/0, a security setting turned off, a variable validation removed, other booleans flipped), runs its `terraform
+  test` files on each mutant and reports the mutation score and the mistakes no test noticed. It refuses tests that would
+  create real resources. `/test` has the agent write plan-only tests with mock providers and strengthen them until the
+  score stops improving.
+- The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
+  argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
+  ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from
+  the exact provider schema, notes it after every write and in the gate, and names the Terraform version each needs.
+- The sandbox plans again after every apply. A configuration that converged plans no changes; whatever the second plan
+  still changes is a perpetual diff that every later plan would show, and the agent gets each such resource with the
+  changed attributes and the usual causes.
+- TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
+  Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
+  image. A registry port (`registry:5000/app`) is not taken for a tag.
+- Background shells: the agent runs long commands (a slow plan, a test suite, a local server) with
+  `run_in_background`, reads their new output with `shell_output`, stops them with `kill_shell` and is told when they end.
+  The status line counts the running ones (`auto mode on · 1 shell`), `/shells` lists them, shows their output and stops
+  them, and Terrafy stops them when it exits.
+- An install script for macOS and Linux: `curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh`
+  installs the latest release (or `TERRAFY_VERSION`) after checking the archive against the release's checksums.
+- The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
+  "implement docs/architecture.png" works without attaching the diagram with `@`.
+
+### Changed
+
+- The agent writes better Terraform from the start: reusable modules declare only a minimum provider version, secrets go
+  to write-only arguments and ephemeral resources instead of data sources (which store them in state), stateful
+  resources get deletion protection and a final snapshot, container images are pinned, collections are not nullable,
+  values that differ per environment get no default, old moved blocks stay, and new reusable modules come with
+  plan-only tests. The security and database skills no longer suggest secret manager data sources.
+### Fixed
+
+- `terrafy rehearse` resolves symlinks in the module path before comparing it with the repository (on macOS `/var` is
+  `/private/var`), which made the module look outside the repository.
+- `tf_init` says when the lock file has checksums only for this machine's platform, which the interface hid: init
+  on a Linux CI runner then fails its checksum check. The result names the `terraform providers lock` command for the
+  other platforms.
+
+## [0.2.0] - 2026-12-15
+
+Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens
+pull requests and sets up CI, serves its checks to other agents over MCP and searches the web without a key. A QA run
+of every command led to the fixes below.
+
+### Added
+
+- Images in prompts: `@diagram.png` (PNG, JPEG, GIF or WebP up to 5 MB) shows the model the image, so an architecture
+  diagram, a whiteboard photo or a console screenshot can become Terraform. Both provider adapters send images (Claude,
+  and OpenAI compatible APIs such as GPT, Gemini and DeepSeek V4.1 Flash); a model that refuses an image gets it taken
+  out of the conversation with a note. `@path` attachments now also work in `terrafy -p`.
+- `terrafy upgrade <provider> [dir] --to <version>` shows what a provider upgrade breaks before anything changes: the code
+  is checked against the schemas of the current and the target version, and the arguments the target removed, requires
+  or computes, the removed resource types and the deprecations are listed with the provider's upgrade guide from the
+  registry; exit code 2 when the code must change. `/upgrade aws 6` has the agent do the upgrade with that list, and
+  the check is the `tf_upgrade` tool for the agent and for other agents through `terrafy mcp serve`.
 - Commands that take a value (`/model`, `/effort`, `/mode`, `/target`, `/context`, `/gate`, `/theme`, `/sandbox`)
   open a list of the values when typed without one: what each value does, the current one marked, chosen with the
   arrows, a digit or by typing to filter. `/model` lists the models of the providers that have a key with their
@@ -41,6 +128,7 @@ All notable changes to this project are documented here. The format follows
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
   are never offered; `--sandbox` and `--cloud` add the emulator and read-only cloud lookups.
+- `terrafy policy --fail-on <severity>` exits with code 2 when a finding has at least that severity, as `scan` does.
 
 ### Changed
 
@@ -48,6 +136,9 @@ All notable changes to this project are documented here. The format follows
   off).
 - `/settings` shows one section at a time as tabs, explains the chosen setting and its current value, flips on and
   off settings with enter, opens a list for the others, and searches every section as you type.
+- `terrafy plan --json` writes the top-level keys in the style of the nested ones: `create`, `changes`, `move_hints`,
+  `output_changes` and so on instead of `Create`, `Changes`, `MoveHints`. Scripts that read the old keys need the new
+  names.
 
 ### Fixed
 
@@ -69,6 +160,56 @@ All notable changes to this project are documented here. The format follows
 - Conversation text wraps between words and keeps its indent.
 - The settings search matches every word and skips the links in hints ("settings" found the Anthropic key). A
   cleared value says so and leaves no empty table in `config.toml`; `none` removes a saved API key.
+- A command's error shows the whole message instead of a line cut before the reason; a `/sandbox` choice no longer
+  echoes the command twice; long lines in `/settings` end in an ellipsis instead of being cut by the terminal.
+- Commands that take a module directory say `no such directory` or `not a directory` for a bad path, instead of
+  terraform failing to start, an empty `map` or an error about a configuration file below a file.
+- `terrafy check` on a directory without Terraform files fails with `no Terraform files in <dir>` instead of reporting
+  a passed quality gate.
+- `terrafy scan` fails when no scanner could run or `--tools` names an unknown scanner, instead of reporting no
+  findings.
+- Flag values the commands do not take fail with the values they do take: `scan --format`, `--min-severity` and
+  `--fail-on`, `graph --format`, `policy --profile` (`off` too, which would run nothing), `schema --kind` and
+  `docs --section`.
+- `--effort`, `--context` and `--theme` fail with the values they take instead of starting with a value that is
+  ignored.
+- A mistyped command such as `terrafy chek` fails with `unknown command "chek"; did you mean check?` instead of
+  starting the interface with it as the prompt. Prompts of several words work as before.
+- `terrafy sandbox <unknown>` and `/sandbox <unknown>` fail with the valid operations instead of showing the status
+  of the emulators.
+- `terrafy review` finds the changed modules from any directory of the repository; from a subdirectory it reported
+  that no Terraform files changed.
+- `terrafy review` reports a module the branch deletes with all its files: the summary says it was deleted and warns
+  that every resource and module call it declared at the merge base would be destroyed. It used to be left out.
+- A `terrafy:ignore` comment with the policy pack's rule id accepts the same problem from every scanner, as
+  docs/policies.md says: `# terrafy:ignore:TFY-AWS-006 <reason>` left Trivy's AVD-AWS-0180 and Checkov's
+  CKV_AWS_17 for a public database in the report.
+- `terraform_data` and `terraform_remote_state` belong to the provider built into Terraform
+  (`terraform.io/builtin/terraform`), not to the old registry provider `hashicorp/terraform`: `terrafy schema` and
+  `tf_schema` show their schema, the schema check knows them, and `terrafy docs` links Terraform's pages for them.
+- `terrafy check` prints the report without the guidance written for the agent, `terrafy schema` without the note
+  that tells the agent not to fetch the schema again, and a suppression in a `terrafy review` summary asks the
+  reviewer to check its reason instead of saying "Make sure the user agrees."
+- Counts of one are singular: "1 Terraform module, 1 resource" in the workspace map, "1 module", "1 resource" in
+  `terrafy policy`, "Stopped after 1 model request" and "after 1 round" for the quality gate and goals.
+- The hints for a missing model (in the interface, `terrafy init` and `terrafy doctor`) and for MCP servers
+  (`terrafy mcp`) name the configuration file Terrafy reads, also when `TERRAFY_HOME` moves it away from
+  `~/.terrafy`.
+- The text output of a headless run no longer prints a line of spaces before its summary.
+- `terrafy help <unknown>`, `terrafy completion <unknown>` and `terrafy config <unknown>` fail instead of printing
+  help with exit code 0, and `version`, `doctor`, `sessions`, `mcp` and the `config` subcommands refuse arguments
+  they used to ignore.
+- `terrafy review` says what is wrong when it cannot compare (no git repository, no commits, no remote for
+  `--base origin/main` or not fetched, an unknown `--base`, no common history) instead of
+  `git merge-base origin/main HEAD: exit status 128`.
+- The `--mode` help and the documentation call the asking mode `normal`, as errors and the interface do; `default`
+  still works.
+- `terrafy docs` and `tf_docs` for a type whose prefix names no provider say that no such type exists instead of
+  `not found in the registry: /v2/providers/hashicorp/not?include=provider-versions`.
+- `terrafy check --help` names the exit codes: 0 when the gate passed, 2 when something must be fixed, 1 on an error.
+- A secret in the code (the unsuppressible TFY-GEN rules) can no longer be accepted through the id another scanner
+  gave the same finding; a `terrafy:ignore` comment with a trivy or checkov id used to drop the whole merged group.
+
 
 ## [0.1.0] - 2026-12-15
 
@@ -103,5 +244,7 @@ The first release.
   `import discover`, `schema`, `docs`, `sandbox`), a GitHub Action, a pre-commit hook and a Dockerfile.
 - `terrafy eval`, which compares Terrafy with a generic coding agent on 43 Terraform tasks.
 
-[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SomnaiseResearch/terrafy/releases/tag/v0.1.0
