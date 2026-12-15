@@ -1032,7 +1032,12 @@ func (m model) scrollBy(n int) {
 
 func (m model) statusLine(w int) string {
 	t := ui.Current()
-	left := modeLine(m.app.Perms.Mode())
+	// Background commands show next to the mode, as in Claude Code.
+	shells := ""
+	if n := m.shellCount(); n > 0 {
+		shells = t.Faint.Render(" · ") + t.Fg(t.Secondary).Render(plural(n, "shell"))
+	}
+	left := modeLine(m.app.Perms.Mode(), shells)
 	parts := []string{targetBadge(m.app.Target()), t.Faint.Render(m.app.ModelKey + " · " + m.app.Agent.Effort())}
 	if m.window > 0 && m.ctxTokens > 0 {
 		pct := m.ctxTokens * 100 / m.window
@@ -1058,7 +1063,7 @@ func (m model) statusLine(w int) string {
 	}
 	// A narrow terminal: the short mode name and as many parts as fit,
 	// model and target first.
-	left = modeShort(m.app.Perms.Mode())
+	left = modeShort(m.app.Perms.Mode()) + shells
 	for ; len(parts) > 0; parts = parts[:len(parts)-1] {
 		right = strings.Join(parts, sep)
 		if gap := w - lipgloss.Width(left) - lipgloss.Width(right); gap >= 1 {
@@ -1084,18 +1089,20 @@ func modeShort(mode permission.Mode) string {
 
 // modeLine shows the permission mode below the input, with the key that
 // changes it, as Claude Code does.
-func modeLine(mode permission.Mode) string {
+// modeLine is the permission mode with the key hints; extra (the count of
+// background shells) follows the mode itself.
+func modeLine(mode permission.Mode, extra string) string {
 	t := ui.Current()
 	hint := t.Faint.Render(" (shift+tab to cycle)")
 	switch mode {
 	case permission.ModeAuto:
-		return t.Fg(t.Warning).Render("⏵⏵ auto mode on") + hint
+		return t.Fg(t.Warning).Render("⏵⏵ auto mode on") + extra + hint
 	case permission.ModePlan:
-		return t.Fg(t.Secondary).Render("⏸ plan mode on") + hint
+		return t.Fg(t.Secondary).Render("⏸ plan mode on") + extra + hint
 	case permission.ModeAcceptEdits:
-		return t.Fg(t.Accent).Render("⏵⏵ accept edits on") + hint
+		return t.Fg(t.Accent).Render("⏵⏵ accept edits on") + extra + hint
 	}
-	return t.Faint.Render("normal mode · shift+tab to cycle · /help")
+	return t.Faint.Render("normal mode") + extra + t.Faint.Render(" · shift+tab to cycle · /help")
 }
 
 // println adds text to the conversation above the input, wrapped to the
@@ -1436,4 +1443,12 @@ func styleInput(ta *textarea.Model) {
 func refusedImage(err error) bool {
 	s := strings.ToLower(err.Error())
 	return strings.Contains(s, "image") || strings.Contains(s, "vision") || strings.Contains(s, "multimodal")
+}
+
+// shellCount is the number of background commands that still run.
+func (m model) shellCount() int {
+	if m.app == nil || m.app.Env == nil {
+		return 0
+	}
+	return m.app.Env.Shells.Running()
 }
