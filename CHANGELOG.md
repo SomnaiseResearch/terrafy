@@ -89,6 +89,8 @@ All notable changes to this project are documented here. The format follows
   of the emulators.
 - `terrafy review` finds the changed modules from any directory of the repository; from a subdirectory it reported
   that no Terraform files changed.
+- `terrafy review` reports a module the branch deletes with all its files: the summary says it was deleted and warns
+  that every resource and module call it declared at the merge base would be destroyed. It used to be left out.
 
 ## [0.1.0] - 2026-12-15
 

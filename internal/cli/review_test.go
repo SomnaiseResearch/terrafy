@@ -90,3 +90,33 @@ func TestReviewFromSubdirectory(t *testing.T) {
 		t.Fatalf("from modules/app: %v\n%s\nfrom the top level:\n%s", err, fromSub, fromTop)
 	}
 }
+
+// TestReviewReportsDeletedModule: a module the branch deletes with all its
+// files is in the summary, with every object it managed at the base, as
+// renamed resources are.
+func TestReviewReportsDeletedModule(t *testing.T) {
+	r := newReviewRepo(t)
+	r.write("modules/logs/main.tf", "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"logs\"\n}\n\nmodule \"alarms\" {\n  source = \"./alarms\"\n}\n")
+	r.write("modules/logs/versioning.tf", "resource \"aws_s3_bucket_versioning\" \"logs\" {\n  bucket = aws_s3_bucket.logs.id\n  versioning_configuration {\n    status = \"Enabled\"\n  }\n}\n\ndata \"aws_caller_identity\" \"me\" {}\n")
+	r.write("modules/notes/main.tf", "output \"name\" {\n  value = \"notes\"\n}\n")
+	r.commit("base")
+	r.git("checkout", "-q", "-b", "change")
+	r.git("rm", "-q", "-r", "modules")
+	r.commit("delete")
+	out, err := review(t, r.dir, "--base", "main")
+	if err != nil {
+		t.Fatalf("review: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"### ⚠️ `modules/logs` (deleted)\n\n**⚠️ Would destroy existing objects**",
+		"- `aws_s3_bucket.logs`\n- `aws_s3_bucket_versioning.logs`\n- `module.alarms` and every object in it\n",
+		"### ✅ `modules/notes` (deleted)\n\nThis branch deletes the module. It declared no resources",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "No Terraform files changed") || strings.Contains(out, "aws_caller_identity") {
+		t.Errorf("deleted modules reported as no change, or a data source as destroyed:\n%s", out)
+	}
+}

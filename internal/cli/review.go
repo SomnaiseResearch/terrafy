@@ -16,6 +16,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/app"
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 )
 
@@ -46,21 +47,30 @@ func newReviewCmd() *cobra.Command {
 				return err
 			}
 			byDir := map[string][]string{}
+			// deleted holds the files of modules the branch removed
+			// entirely, by module directory.
+			deleted := map[string][]string{}
 			for _, abs := range files {
 				if _, err := os.Stat(abs); err != nil {
+					dir := filepath.Dir(abs)
+					if _, derr := os.Stat(dir); derr != nil {
+						deleted[dir] = append(deleted[dir], abs)
+						continue
+					}
 					// A deleted file: check what remains of its module, so
 					// the destroy check sees the objects it declared.
-					if _, derr := os.Stat(filepath.Dir(abs)); derr == nil {
-						if _, ok := byDir[filepath.Dir(abs)]; !ok {
-							byDir[filepath.Dir(abs)] = nil
-						}
+					if _, ok := byDir[dir]; !ok {
+						byDir[dir] = nil
 					}
 					continue
 				}
 				byDir[filepath.Dir(abs)] = append(byDir[filepath.Dir(abs)], abs)
 			}
-			dirs := make([]string, 0, len(byDir))
+			dirs := make([]string, 0, len(byDir)+len(deleted))
 			for d := range byDir {
+				dirs = append(dirs, d)
+			}
+			for d := range deleted {
 				dirs = append(dirs, d)
 			}
 			sort.Strings(dirs)
@@ -73,6 +83,10 @@ func newReviewCmd() *cobra.Command {
 			blocking := false
 			g := &tftools.Gate{E: e, Env: env, BaseRef: mergeBase, Review: true}
 			for _, dir := range dirs {
+				if gone, ok := deleted[dir]; ok {
+					writeDeletedModule(ctx, &b, env.Rel(dir), top, mergeBase, gone)
+					continue
+				}
 				var stages []reviewStage
 				text, ok := g.CheckModule(ctx, dir, byDir[dir], func(ev agent.Event) {
 					if ev.Kind == agent.EvGate && ev.GateStatus != "running" && ev.GateStage != "done" {
@@ -195,6 +209,42 @@ func changedTerraformFiles(ctx context.Context, base string) (files []string, me
 		}
 	}
 	return files, mergeBase, top, nil
+}
+
+// writeDeletedModule reports a module the branch deleted with all its
+// files: where it is deployed, Terraform would destroy every object it
+// managed. What it declared comes from the merge base.
+func writeDeletedModule(ctx context.Context, b *strings.Builder, rel, top, mergeBase string, files []string) {
+	srcs := map[string][]byte{}
+	for _, f := range files {
+		name, err := filepath.Rel(top, f)
+		if err != nil {
+			continue
+		}
+		if data, err := exec.CommandContext(ctx, "git", "-C", top, "show", mergeBase+":"+filepath.ToSlash(name)).Output(); err == nil {
+			srcs[name] = data
+		}
+	}
+	before := terraform.ExistingFromSources("git", srcs)
+	var objects []string
+	for addr := range before.Resources {
+		objects = append(objects, "`"+addr+"`")
+	}
+	sort.Strings(objects)
+	for _, name := range before.Modules {
+		objects = append(objects, "`module."+name+"` and every object in it")
+	}
+	if len(objects) == 0 {
+		fmt.Fprintf(b, "### ✅ `%s` (deleted)\n\nThis branch deletes the module. It declared no resources, so nothing is destroyed.\n\n", rel)
+		return
+	}
+	fmt.Fprintf(b, "### ⚠️ `%s` (deleted)\n\n", rel)
+	b.WriteString("**⚠️ Would destroy existing objects** (check that this is intended)\n\n")
+	b.WriteString("This branch deletes the module: if it is deployed, Terraform would destroy every object it managed.\n\n")
+	for _, o := range objects {
+		b.WriteString("- " + o + "\n")
+	}
+	b.WriteString("\n")
 }
 
 // reviewMarker identifies Terrafy's review comment, so a new push updates
