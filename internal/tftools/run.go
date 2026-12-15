@@ -89,7 +89,26 @@ func (t InitTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if out.ExitCode != 0 {
 		return &tools.Result{Content: env.Limit(text), IsError: true, Summary: "init failed"}
 	}
-	return &tools.Result{Content: env.Limit(lastLines(text, 30)), Summary: "initialized " + env.Rel(dir)}
+	content, summary := lastLines(text, 30), "initialized "+env.Rel(dir)
+	if note, ok := lockNote(text); ok {
+		content += "\n\n" + note
+		summary += "; the lock file lacks other platforms"
+	}
+	return &tools.Result{Content: env.Limit(content), Summary: summary}
+}
+
+// lockPlatforms are the platforms a lock file needs for teams and CI.
+const lockPlatforms = "terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64"
+
+// lockNote explains terraform's "Incomplete lock file information" warning,
+// which the interface does not show: with providers from a plugin cache or
+// mirror, the lock file only gets checksums for this machine's platform.
+func lockNote(initOutput string) (string, bool) {
+	if !strings.Contains(initOutput, "Incomplete lock file information") {
+		return "", false
+	}
+	return "The lock file now has checksums only for this machine's platform, so terraform init on another one (a Linux CI runner, a colleague's laptop) fails its checksum check. " +
+		"Add the other platforms and commit the lock file: " + lockPlatforms, true
 }
 
 func lastLines(s string, n int) string {
