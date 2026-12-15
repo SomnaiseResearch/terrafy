@@ -7,6 +7,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
@@ -119,6 +121,13 @@ func asker(p *tea.Program) func(ctx context.Context, q tools.Question) (string, 
 
 // Run starts the interface and returns when the user quits.
 func Run(ctx context.Context, opts app.Options, initial string) error {
+	opts, err := startup(ctx, opts)
+	if errors.Is(err, errLeave) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	fwd := &forwarder{}
 	opts.Interactive = true
 	a, err := app.New(ctx, opts, fwd.emit)
@@ -127,6 +136,9 @@ func Run(ctx context.Context, opts app.Options, initial string) error {
 	}
 	defer a.Close()
 	m := newModel(ctx, a, initial)
+	// Terrafy takes the whole terminal, as Claude Code does: clear it, the
+	// header goes to the top and the input to the bottom.
+	fmt.Fprint(os.Stdout, clearTerminal)
 	p := tea.NewProgram(m, tea.WithContext(ctx))
 	fwd.set(p)
 	a.Agent.SetApprover(&approver{p: p})
@@ -139,3 +151,7 @@ func Run(ctx context.Context, opts app.Options, initial string) error {
 	}
 	return err
 }
+
+// clearTerminal moves the cursor home and erases the visible screen; the
+// scrollback stays.
+const clearTerminal = "\x1b[H\x1b[2J"

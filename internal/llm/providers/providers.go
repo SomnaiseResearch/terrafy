@@ -31,6 +31,8 @@ type Resolved struct {
 	Local           bool
 	DefaultModel    string
 	Models          []string
+	// Stored is true when the key comes from the credentials file.
+	Stored bool
 }
 
 // Resolve merges the preset of id (if any) with the user's settings.
@@ -78,6 +80,10 @@ func Resolve(cfg *config.Config, id string) (Resolved, error) {
 	}
 	if r.APIKey == "" && r.APIKeyEnv != "" {
 		r.APIKey = os.Getenv(r.APIKeyEnv)
+	}
+	if r.APIKey == "" {
+		r.APIKey = cfg.StoredKeys[id]
+		r.Stored = r.APIKey != ""
 	}
 	return r, nil
 }
@@ -161,6 +167,9 @@ func Detect(cfg *config.Config) []Available {
 func keySource(r Resolved) string {
 	if r.APIKeyEnv != "" && os.Getenv(r.APIKeyEnv) != "" {
 		return r.APIKeyEnv
+	}
+	if r.Stored {
+		return "the key saved in " + brand.Name
 	}
 	return "config"
 }

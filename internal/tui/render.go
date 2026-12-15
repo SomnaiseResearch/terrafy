@@ -14,6 +14,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/sandbox"
 	"github.com/SomnaiseResearch/terra/internal/scan"
 	"github.com/SomnaiseResearch/terra/internal/textsafe"
@@ -426,7 +427,20 @@ func modeBadge(mode string) string {
 	case "auto":
 		return t.Badge(" AUTO ", t.Warning)
 	}
-	return t.Badge(" ASK ", t.Primary)
+	return t.Badge(" NORMAL ", t.Primary)
+}
+
+// modeHelp says in one line what a permission mode does.
+func modeHelp(mode permission.Mode) string {
+	switch mode {
+	case permission.ModeAcceptEdits:
+		return "file edits run without asking; commands still ask"
+	case permission.ModePlan:
+		return "read only: Terrafy investigates and proposes a plan"
+	case permission.ModeAuto:
+		return "normal actions run without asking; dangerous ones still ask"
+	}
+	return "Terrafy asks before edits and commands"
 }
 
 func targetBadge(target string) string {

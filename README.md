@@ -124,10 +124,11 @@ Terrafy needs `terraform` or `tofu` on the PATH. Some features need newer versio
 ## Quick start
 
 ```sh
-export ANTHROPIC_API_KEY=...        # or DEEPSEEK_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, ...
 cd my-infrastructure
 terrafy
 ```
+
+The first time, Terrafy asks whether you trust the folder, and when no model is set up it lets you pick a provider, paste its API key and choose a model, all inside the interface (the key is saved in `~/.terrafy/credentials.toml`, readable only by you and protected from the agent). A key in the environment (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, ...) works as well. Terrafy takes the whole terminal: the conversation above, the input at the bottom, the permission mode below it. `shift+tab` cycles the modes (normal, accept edits, plan, auto), as do `/normal`, `/accept-edits`, `/plan-mode` and `/auto`.
 
 Then describe what you want:
 

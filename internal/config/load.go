@@ -192,6 +192,9 @@ func Load(opts Options) (*Result, error) {
 	cfg.Permissions.ProtectedPaths = dedupe(append(base.Permissions.ProtectedPaths, lists["permissions.protected_paths"]...))
 
 	applyEnv(cfg)
+	cfg.StoredKeys = APIKeys(res.HomeDir)
+	// The credentials file is protected wherever the home directory is.
+	cfg.Permissions.ProtectedPaths = dedupe(append(cfg.Permissions.ProtectedPaths, CredentialsPath(res.HomeDir)))
 	// The legacy switch maps onto the target.
 	if cfg.Permissions.AllowApply && cfg.Target == "sandbox" {
 		cfg.Target = "cloud"

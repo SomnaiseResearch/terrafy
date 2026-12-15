@@ -30,7 +30,11 @@ var commands = []command{
 	{"help", "", "commands and keys"},
 	{"model", "[provider/model]", "show or switch the model"},
 	{"effort", "[low|medium|high|xhigh|max]", "show or set reasoning effort"},
-	{"mode", "[default|accept-edits|plan|auto]", "permission mode (shift+tab cycles)"},
+	{"mode", "[normal|accept-edits|plan|auto]", "permission mode (shift+tab cycles)"},
+	{"normal", "", "normal mode: ask before edits and commands"},
+	{"plan-mode", "", "plan mode: read only, investigate and propose a plan"},
+	{"auto", "", "auto mode: run normal actions without asking (dangerous ones still ask)"},
+	{"accept-edits", "", "apply file edits without asking"},
 	{"target", "[sandbox|cloud|none]", "where changes may be applied"},
 	{"context", "[self|auto|off]", "who manages the context window"},
 	{"plan", "[dir]", "run terraform plan with blast radius"},
@@ -91,7 +95,7 @@ func permMode(s string) permission.Mode {
 }
 
 func (m model) say(lines ...string) tea.Cmd {
-	return tea.Println(strings.Join(lines, "\n"))
+	return m.println(strings.Join(lines, "\n"))
 }
 
 func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
@@ -101,7 +105,7 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	name, arg := fields[0], strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "/"), fields[0]))
-	echo := tea.Println("\n" + t.Fg(t.Primary).Bold(true).Render("› ") + t.Faint.Render(text))
+	echo := m.println("\n" + t.Fg(t.Primary).Bold(true).Render("› ") + t.Faint.Render(text))
 	busy := func() (tea.Model, tea.Cmd) {
 		return m, m.say(t.Fg(t.Warning).Render("  Terrafy is working. Wait or press esc first."))
 	}
@@ -156,9 +160,13 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return m, tea.Sequence(echo, m.say("  Effort: "+t.Bold.Render(arg)))
 		}
 		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use low, medium, high, xhigh or max.")))
+	case "normal", "plan-mode", "auto", "accept-edits":
+		md, _ := permission.ParseMode(strings.TrimSuffix(name, "-mode"))
+		m.app.Perms.SetMode(md)
+		return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(md))+ui.Current().Faint.Render("  "+modeHelp(md))))
 	case "mode":
 		if arg == "" {
-			return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(m.app.Perms.Mode()))))
+			return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(m.app.Perms.Mode()))+ui.Current().Faint.Render("  shift+tab cycles: normal, accept-edits, plan, auto")))
 		}
 		md, err := permission.ParseMode(arg)
 		if err != nil {
@@ -227,7 +235,10 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return busy()
 		}
 		m.app.Agent.Clear()
-		return m, tea.Sequence(echo, m.say(t.Faint.Render("  Started a fresh conversation.")))
+		// A fresh conversation gets a fresh screen: header on top, input at
+		// the bottom.
+		*m.printed = 0
+		return m, tea.Sequence(tea.Raw(clearTerminal), tea.ClearScreen, m.println(m.welcomeText()), m.say(t.Faint.Render("  Started a fresh conversation.")))
 	case "undo":
 		if m.running {
 			return busy()

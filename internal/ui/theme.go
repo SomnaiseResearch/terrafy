@@ -224,6 +224,9 @@ func (t *Theme) Rule(width int) string {
 	return t.Fg(t.Subtle).Render(strings.Repeat("─", width))
 }
 
+// VersionLabel is the version shown in the interface.
+func VersionLabel() string { return versionLabel() }
+
 func versionLabel() string {
 	v := buildinfo.Version
 	if v == "" || v == "dev" {

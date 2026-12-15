@@ -18,6 +18,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/app"
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/textsafe"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 	"github.com/SomnaiseResearch/terra/internal/ui"
@@ -63,10 +64,14 @@ type model struct {
 	ctx    context.Context
 	app    *app.App
 	width  int
-	input  textarea.Model
-	spin   spinner.Model
-	md     markdown
-	cancel context.CancelFunc
+	height int
+	// printed counts the lines printed above the live view since the
+	// screen was cleared; a pointer, so every copy of the model counts.
+	printed *int
+	input   textarea.Model
+	spin    spinner.Model
+	md      markdown
+	cancel  context.CancelFunc
 
 	running bool
 	// The model is copied on every update, so the stream buffers are
@@ -127,14 +132,14 @@ func newModel(ctx context.Context, a *app.App, initial string) model {
 	t := ui.Current()
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
-	ta.Placeholder = "Describe the infrastructure you want, ask about your Terraform, or type / for commands"
+	ta.Placeholder = `Try "add a versioned S3 bucket to modules/storage" or type / for commands`
 	ta.DynamicHeight = true
 	ta.MinHeight = 1
 	ta.MaxHeight = 10
 	ta.CharLimit = 0
 	ta.SetPromptFunc(2, func(info textarea.PromptInfo) string {
 		if info.LineNumber == 0 {
-			return t.Prompt.Render("› ")
+			return t.Prompt.Render("❯ ")
 		}
 		return "  "
 	})
@@ -149,10 +154,12 @@ func newModel(ctx context.Context, a *app.App, initial string) model {
 	sp := spinner.New(spinner.WithSpinner(terraformingSpinner()))
 	sp.Style = lipgloss.NewStyle()
 	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100,
-		streaming: &strings.Builder{}, thinking: &strings.Builder{}}
+		streaming: &strings.Builder{}, thinking: &strings.Builder{}, printed: new(int)}
 }
 
 func (m model) Init() tea.Cmd {
+	// Terrafy takes the whole terminal, as Claude Code does: the header at
+	// the top, the input at the bottom.
 	cmds := []tea.Cmd{m.welcome()}
 	if strings.TrimSpace(m.initial) != "" {
 		prompt := m.initial
@@ -173,29 +180,37 @@ func (m model) welcomeText() string {
 	t := ui.Current()
 	a := m.app
 	var b strings.Builder
-	b.WriteString(ui.Logo(m.width) + "\n\n")
+	// The mark with name, model and folder beside it, as Claude Code does.
+	mark := t.Mark()
+	info := []string{
+		t.Bold.Render(brand.Name) + " " + t.Faint.Render(ui.VersionLabel()),
+		t.Faint.Render(a.ModelKey + " with " + a.Agent.Effort() + " effort · " + a.Target() + " target"),
+		t.Faint.Render(displayPath(a.Root, max(m.width-20, 30))),
+	}
+	top := max(0, (len(mark)-len(info))/2)
+	for i, row := range mark {
+		line := " " + row
+		if k := i - top; k >= 0 && k < len(info) {
+			line += "   " + info[k]
+		}
+		b.WriteString(line + "\n")
+	}
 	tf := "terraform not found"
 	if a.Facts.Terraform != nil {
 		tf = a.Facts.Terraform.Display()
 	}
-	line := func(label, value string) {
-		b.WriteString("  " + t.Faint.Render(fmt.Sprintf("%-10s", label)) + value + "\n")
-	}
-	line("model", a.ModelKey+t.Faint.Render("  ·  effort "+a.Agent.Effort()))
-	line("project", displayPath(a.Root, min(m.width-14, 48)))
-	line("toolchain", tf+t.Faint.Render("  ·  scanners: "+orNone(strings.Join(a.Facts.Scanners, ", "))))
+	facts := tf + " · " + fmt.Sprintf("%d scanners", len(a.Facts.Scanners))
 	if ws := workspaceLine(a.Root); ws != "" {
-		line("workspace", ws)
+		facts += " · " + ws
 	}
-	line("safety", modeBadge(string(a.Perms.Mode()))+" "+targetBadge(a.Target())+t.Faint.Render("  shift+tab mode  ·  /target sandbox|cloud|none"))
+	b.WriteString("\n" + t.Fg(t.Subtle).Render("▏") + " " + t.Faint.Render(clip(facts+" · /settings", max(m.width-4, 30))) + "\n")
 	if len(a.Loaded.UntrustedKeys) > 0 {
-		b.WriteString("\n  " + t.Fg(t.Warning).Render("! ") + "This project's config sets " + strings.Join(a.Loaded.UntrustedKeys, ", ") +
+		b.WriteString(t.Fg(t.Warning).Render("▏") + " This project's config sets " + strings.Join(a.Loaded.UntrustedKeys, ", ") +
 			"; they stay off until you trust the folder: " + t.Code.Render(brand.Binary+" config trust") + "\n")
 	}
 	if a.Opts.Continue || a.Opts.Resume != "" {
-		b.WriteString("\n  " + t.Faint.Render(fmt.Sprintf("Resumed session %s with %d messages.", a.Session.ID, len(a.Agent.History()))) + "\n")
+		b.WriteString(t.Fg(t.Subtle).Render("▏") + " " + t.Faint.Render(fmt.Sprintf("Resumed session %s with %d messages.", a.Session.ID, len(a.Agent.History()))) + "\n")
 	}
-	b.WriteString("\n  " + t.Faint.Render("/help for commands  ·  @file attaches a file  ·  !cmd runs a shell command  ·  esc interrupts") + "\n")
 	return b.String()
 }
 
@@ -231,17 +246,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
+		m.height = msg.Height
 		m.input.SetWidth(max(msg.Width-4, 20))
 		if !m.welcomed {
 			m.welcomed = true
-			return m, tea.Println(m.welcomeText())
+			return m, m.println(m.welcomeText())
 		}
 		return m, nil
 
 	case welcomeMsg:
 		if !m.welcomed {
 			m.welcomed = true
-			return m, tea.Println(m.welcomeText())
+			return m, m.println(m.welcomeText())
 		}
 		return m, nil
 
@@ -266,7 +282,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		text := strings.Join(m.outbox, "\n")
 		m.outbox = nil
-		return m, tea.Sequence(tea.Println(text), func() tea.Msg { return flushMsg{} })
+		return m, tea.Sequence(m.println(text), func() tea.Msg { return flushMsg{} })
 
 	case runDoneMsg:
 		m.running = false
@@ -370,11 +386,11 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.running && m.cancel != nil {
 			m.cancel()
 			m.lastCtrlC = time.Now()
-			return m, tea.Println(ui.Current().Faint.Render("  Interrupting. Press ctrl+c again to exit."))
+			return m, m.println(ui.Current().Faint.Render("  Interrupting. Press ctrl+c again to exit."))
 		}
 		if m.stopCommands() {
 			m.lastCtrlC = time.Now()
-			return m, tea.Println(ui.Current().Faint.Render("  Stopping the command. Press ctrl+c again to exit."))
+			return m, m.println(ui.Current().Faint.Render("  Stopping the command. Press ctrl+c again to exit."))
 		}
 		if strings.TrimSpace(m.input.Value()) != "" {
 			m.input.Reset()
@@ -384,7 +400,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.quit()
 		}
 		m.lastCtrlC = time.Now()
-		return m, tea.Println(ui.Current().Faint.Render("  Press ctrl+c again to exit."))
+		return m, m.println(ui.Current().Faint.Render("  Press ctrl+c again to exit."))
 	case "ctrl+d":
 		if strings.TrimSpace(m.input.Value()) == "" {
 			return m, m.quit()
@@ -468,7 +484,7 @@ func (m model) quit() tea.Cmd {
 		m.cancel()
 	}
 	pending := strings.Join(append(m.outbox, m.sessionSummary()), "\n")
-	return tea.Sequence(tea.Println(pending), tea.Quit)
+	return tea.Sequence(m.println(pending), tea.Quit)
 }
 
 func (m model) submit(text string) (tea.Model, tea.Cmd) {
@@ -691,7 +707,7 @@ func (m model) View() tea.View {
 	} else if m.question != nil {
 		b.WriteString(m.questionView(w) + "\n")
 	} else {
-		box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.Subtle).Width(w).Padding(0, 1)
+		box := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true, false, true, false).BorderForeground(t.Subtle).Width(w)
 		b.WriteString(box.Render(m.input.View()) + "\n")
 		if len(m.suggestion) > 0 {
 			for i, c := range m.suggestion {
@@ -707,15 +723,23 @@ func (m model) View() tea.View {
 		}
 	}
 	b.WriteString(m.statusLine(w))
-	v := tea.NewView(b.String())
+	body := b.String()
+	// Until the conversation fills the screen, empty lines keep the input
+	// at the bottom of the terminal.
+	// One line stays free: a view that ends on the last row scrolls the
+	// screen by one.
+	if pad := m.height - m.printedLines() - lipgloss.Height(body) - 1; m.height > 0 && pad > 0 {
+		body = strings.Repeat("\n", pad) + body
+	}
+	v := tea.NewView(body)
 	v.WindowTitle = brand.Name + " · " + filepath.Base(m.app.Root)
 	return v
 }
 
 func (m model) statusLine(w int) string {
 	t := ui.Current()
-	left := modeBadge(string(m.app.Perms.Mode())) + " " + targetBadge(m.app.Target()) + "  " + t.Faint.Render(m.app.ModelKey+" · "+m.app.Agent.Effort())
-	var parts []string
+	left := modeLine(m.app.Perms.Mode())
+	parts := []string{targetBadge(m.app.Target()), t.Faint.Render(m.app.ModelKey + " · " + m.app.Agent.Effort())}
 	if m.window > 0 && m.ctxTokens > 0 {
 		pct := m.ctxTokens * 100 / m.window
 		col := t.Muted
@@ -739,6 +763,42 @@ func (m model) statusLine(w int) string {
 		return left
 	}
 	return left + strings.Repeat(" ", gap) + right
+}
+
+// modeLine shows the permission mode below the input, with the key that
+// changes it, as Claude Code does.
+func modeLine(mode permission.Mode) string {
+	t := ui.Current()
+	hint := t.Faint.Render(" (shift+tab to cycle)")
+	switch mode {
+	case permission.ModeAuto:
+		return t.Fg(t.Warning).Render("⏵⏵ auto mode on") + hint
+	case permission.ModePlan:
+		return t.Fg(t.Secondary).Render("⏸ plan mode on") + hint
+	case permission.ModeAcceptEdits:
+		return t.Fg(t.Accent).Render("⏵⏵ accept edits on") + hint
+	}
+	return t.Faint.Render("normal mode · shift+tab to cycle · /help")
+}
+
+// println prints above the live view and counts the lines, so the view
+// knows how much of the screen is left. Every print goes through it.
+func (m model) println(s string) tea.Cmd {
+	if m.printed != nil {
+		w := max(m.width, 1)
+		for _, line := range strings.Split(s, "\n") {
+			*m.printed += max(1, (lipgloss.Width(line)+w-1)/w)
+		}
+	}
+	return tea.Println(s)
+}
+
+// printedLines is what println counted since the screen was cleared.
+func (m model) printedLines() int {
+	if m.printed == nil {
+		return 0
+	}
+	return *m.printed
 }
 
 func (m model) approvalView(w int) string {
@@ -928,7 +988,7 @@ func (m model) questionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		st.reply <- s
 		m.question = nil
 		t := ui.Current()
-		return m, tea.Println(t.Faint.Render("  ? "+clip(st.q.Text, m.width-6)) + "\n" + t.Fg(t.Primary).Render("  › ") + s)
+		return m, m.println(t.Faint.Render("  ? "+clip(st.q.Text, m.width-6)) + "\n" + t.Fg(t.Primary).Render("  › ") + s)
 	}
 	if st.custom {
 		switch msg.String() {

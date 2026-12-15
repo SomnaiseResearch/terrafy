@@ -34,13 +34,16 @@ type Config struct {
 	Scanners    Scanners                 `toml:"scanners" json:"scanners"`
 	Hooks       map[string][]HookMatcher `toml:"hooks" json:"hooks"`
 	MCPServers  map[string]MCPServer     `toml:"mcp_servers" json:"mcp_servers"`
-	Sandbox     Sandbox                  `toml:"sandbox" json:"sandbox"`
-	Cloud       Cloud                    `toml:"cloud" json:"cloud"`
-	UI          UI                       `toml:"ui" json:"ui"`
-	Context     Context                  `toml:"context" json:"context"`
-	Web         Web                      `toml:"web" json:"web"`
-	Policy      Policy                   `toml:"policy" json:"policy"`
-	Cost        Cost                     `toml:"cost" json:"cost"`
+	// StoredKeys are API keys entered in the interface (credentials.toml),
+	// by provider; environment variables and config keys come first.
+	StoredKeys map[string]string `toml:"-" json:"-"`
+	Sandbox    Sandbox           `toml:"sandbox" json:"sandbox"`
+	Cloud      Cloud             `toml:"cloud" json:"cloud"`
+	UI         UI                `toml:"ui" json:"ui"`
+	Context    Context           `toml:"context" json:"context"`
+	Web        Web               `toml:"web" json:"web"`
+	Policy     Policy            `toml:"policy" json:"policy"`
+	Cost       Cost              `toml:"cost" json:"cost"`
 }
 
 // Cost configures cost estimates of plans.
@@ -303,6 +306,7 @@ func Defaults() *Config {
 				"**/id_ed25519*",
 				"**/.env",
 				"**/.env.*",
+				"**/.terrafy/credentials.toml",
 			},
 		},
 		Terraform: Terraform{AutoFormat: true, Timeout: "15m"},

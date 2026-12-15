@@ -37,12 +37,14 @@ func ParseMode(s string) (Mode, error) {
 	switch Mode(s) {
 	case ModeDefault, ModeAcceptEdits, ModePlan, ModeAuto:
 		return Mode(s), nil
-	case "":
+	case "", "normal", "ask":
 		return ModeDefault, nil
 	case "yolo", "bypass":
 		return ModeAuto, nil
+	case "accept", "edits":
+		return ModeAcceptEdits, nil
 	}
-	return "", fmt.Errorf("unknown permission mode %q (use default, accept-edits, plan or auto)", s)
+	return "", fmt.Errorf("unknown permission mode %q (use normal, accept-edits, plan or auto)", s)
 }
 
 // Decision is the outcome of a check.
