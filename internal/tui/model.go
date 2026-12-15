@@ -68,10 +68,12 @@ type model struct {
 	// printed counts the lines printed above the live view since the
 	// screen was cleared; a pointer, so every copy of the model counts.
 	printed *int
-	input   textarea.Model
-	spin    spinner.Model
-	md      markdown
-	cancel  context.CancelFunc
+	// settings is the open /settings panel.
+	settings *settingsState
+	input    textarea.Model
+	spin     spinner.Model
+	md       markdown
+	cancel   context.CancelFunc
 
 	running bool
 	// The model is copied on every update, so the stream buffers are
@@ -355,6 +357,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		if m.settings != nil && m.approval == nil && m.question == nil {
+			return m.settingsKey(msg)
+		}
 		if m.approval != nil {
 			return m.approvalKey(msg)
 		}
@@ -706,6 +711,8 @@ func (m model) View() tea.View {
 		b.WriteString(m.approvalView(w) + "\n")
 	} else if m.question != nil {
 		b.WriteString(m.questionView(w) + "\n")
+	} else if m.settings != nil {
+		b.WriteString(m.settingsView(w))
 	} else {
 		box := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true, false, true, false).BorderForeground(t.Subtle).Width(w)
 		b.WriteString(box.Render(m.input.View()) + "\n")

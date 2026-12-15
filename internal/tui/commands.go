@@ -30,6 +30,7 @@ var commands = []command{
 	{"help", "", "commands and keys"},
 	{"model", "[provider/model]", "show or switch the model"},
 	{"effort", "[low|medium|high|xhigh|max]", "show or set reasoning effort"},
+	{"settings", "", "change every setting: model, keys, mode, gate, scanners, theme, cloud"},
 	{"mode", "[normal|accept-edits|plan|auto]", "permission mode (shift+tab cycles)"},
 	{"normal", "", "normal mode: ask before edits and commands"},
 	{"plan-mode", "", "plan mode: read only, investigate and propose a plan"},
@@ -160,6 +161,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return m, tea.Sequence(echo, m.say("  Effort: "+t.Bold.Render(arg)))
 		}
 		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use low, medium, high, xhigh or max.")))
+	case "settings", "config":
+		return m.openSettings(), echo
 	case "normal", "plan-mode", "auto", "accept-edits":
 		md, _ := permission.ParseMode(strings.TrimSuffix(name, "-mode"))
 		m.app.Perms.SetMode(md)

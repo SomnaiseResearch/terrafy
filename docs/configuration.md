@@ -13,6 +13,8 @@ Terrafy reads TOML files in layers. Later layers override earlier ones; list set
 
 `terrafy config path` prints the paths. `terrafy config show` prints the effective configuration and lists the project settings that were ignored.
 
+
+Every setting below can also be changed inside Terrafy with `/settings`: the panel shows the current values, changes them with enter or the arrow keys, applies them to the running session and saves them to `~/.terrafy/config.toml` (comments in that file are not kept). API keys entered there or at the first start go to `~/.terrafy/credentials.toml`, readable only by you and protected from the agent. The `cloud` target is never saved: real applies need you to choose it in each session.
 ## Trust
 
 Some settings can run code or redirect credentials:
