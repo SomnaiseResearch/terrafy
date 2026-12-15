@@ -54,6 +54,7 @@ Every tool call becomes an `Action` before it runs. `bash` commands are parsed w
 |---|---|---|
 | Safe | `terraform validate`, `ls`, `git diff`, `aws s3 ls` | Runs without asking |
 | Normal | file edits, `terraform init`, `terraform plan`, network fetches | Asks in `default` mode, allowed by rules or `auto` mode |
+| Outside the project | files outside the project root, commands that name such paths | Always asks, also in `auto` mode, unless a rule allows it |
 | Dangerous | `terraform state rm`, cloud deletes, a plan that runs `data "external"` programs | Always asks, also in `auto` mode |
 | Forbidden | `terraform apply` outside the `cloud` target, `rm -rf /`, writes to protected paths | Refused |
 
@@ -68,7 +69,7 @@ Allow rules must cover every non-safe part of a chain, and deny rules match any 
 | `tf_map` | Workspace overview: modules, providers with locked versions, resources, variables, outputs, backends |
 | `tf_schema` | Exact schema of a resource, data source, ephemeral resource or provider, for the locked version |
 | `tf_docs` | Registry documentation for the locked version, split into example, arguments, attributes and import |
-| `tf_registry` | Provider and module versions from the registry |
+| `tf_registry` | Module search and interfaces, and a provider's current versions, from the registry |
 | `tf_init`, `tf_validate`, `tf_fmt` | Terraform commands with parsed diagnostics |
 | `tf_plan` | Saved plan, its JSON, and a blast radius analysis; can generate configuration for import blocks |
 | `tf_state` | Read-only state queries with sensitive values masked |
@@ -77,6 +78,8 @@ Allow rules must cover every non-safe part of a chain, and deny rules match any 
 | `sandbox`, `sandbox_apply` | Local AWS emulator, and isolated applies with verification commands |
 | `tf_apply` | Real apply of a reviewed plan, only with the `cloud` target, always confirmed |
 | `cloud_context` | Read-only identity, inventory and resource details from aws, az and gcloud |
+| `import_discover` | Existing objects (AWS by resource type, an Azure resource group, a Google Cloud project) as import blocks |
+| `aws_iam_actions` | AWS IAM actions from the service authorization reference, and the actions that authorize API operations |
 
 **Schemas.** `SchemaStore` runs `terraform providers schema -json` once per provider version and caches the result. When a module is not initialized, the init runs in a scratch directory, so the user's directory is never touched. `CheckFile` walks every block the model wrote. It reports unknown resource types, unknown arguments and blocks, missing required arguments, wrong nesting and deprecated attributes, with suggestions based on edit distance.
 
