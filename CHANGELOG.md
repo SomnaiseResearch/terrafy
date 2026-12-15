@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   repository has a DCO file); comments; and resolves action references to commit SHAs for pinned workflows. Pushing,
   pull requests and comments ask in every mode; it never force pushes or pushes to the default branch. New commands:
   `/pr`, `/review`, `/checks`, `/issue` and `/ci`.
+- `terrafy drift`: refresh-only plans in every root module report each object changed outside Terraform with its risk
+  and what the next apply would do; exit code 2 on drift. `--issue` keeps one GitHub issue labelled drift up to date
+  and closes it when the drift is gone; `docs/examples/terrafy-drift.yml` runs it daily with a read-only OIDC role.
 - `terrafy mcp serve`: Terrafy's checks for Claude Code, Cursor, Codex or any MCP client over standard input and
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
