@@ -111,6 +111,18 @@ The JSON is for Cursor (`.cursor/mcp.json`); Codex takes `[mcp_servers.terrafy]`
 
 Real applies, state changes and `terraform test` are never offered. `--sandbox` adds deployments to the local AWS emulator, `--cloud` read-only lookups in your accounts and import discovery. Terrafy's own checks still apply to every call: nothing outside the project, nothing its permission rules would only allow after asking the user.
 
+## Drift
+
+`terrafy drift` runs a refresh-only plan in every root module (or the directories you name) and reports each object that changed outside Terraform: what changed, how risky it is and what the next apply would do to it. Planning needs read access to the cloud account; nothing is changed. It exits with 0 when there is no drift, 2 when there is, and 1 on an error.
+
+```sh
+terrafy drift                       # every root module of the workspace
+terrafy drift envs/prod --json      # one module, as JSON
+terrafy drift --issue               # keep a GitHub issue labelled drift up to date
+```
+
+With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
+
 ## Use it without a model
 
 The Terraform tools also work as plain commands. They are useful in CI:

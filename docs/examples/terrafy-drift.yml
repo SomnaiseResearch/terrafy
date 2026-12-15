@@ -1,0 +1,51 @@
+# Every morning Terrafy runs a refresh-only plan in every root module and
+# keeps one issue labelled drift up to date: opened when something changed
+# outside Terraform, closed when it matches the code again. Comment
+# "@terrafy adopt this drift into the code" on the issue (with the agent
+# workflow) to get a pull request.
+#
+# The role needs read access only, and its trust policy should allow just
+# this repository's main branch (token.actions.githubusercontent.com:sub).
+name: Drift
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  issues: write
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.TERRAFORM_READ_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Install Terrafy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo SomnaiseResearch/terrafy --json tagName -q .tagName)
+          gh release download "$tag" --repo SomnaiseResearch/terrafy --pattern "terrafy_${tag#v}_linux_amd64.tar.gz" --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP"/terrafy_*.tar.gz -C "$RUNNER_TEMP" terrafy
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Check for drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Exit code 2 means drift: the issue carries it, so the job passes.
+        run: terrafy drift --issue || [ $? -eq 2 ]
