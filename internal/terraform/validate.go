@@ -56,7 +56,7 @@ func (r *Runner) Validate(ctx context.Context, dir string, allowInit bool, onOut
 	return v, nil
 }
 
-// needsModuleInstall reports whether validate failed only because a module
+// needsModuleInstall reports whether validate failed (also) because a module
 // is not installed or its source changed since the last init.
 func needsModuleInstall(v *ValidateResult) bool {
 	if v == nil || v.Valid {

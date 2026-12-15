@@ -305,7 +305,7 @@ Latest results with DeepSeek Flash (details in [evals/results](evals/results/REA
 | Refactor runs of existing infrastructure that keep every object (state tasks) | 38/38 | 37/38 |
 | Results that deploy in the AWS emulator | 14/14 | 15/15 |
 | Five judgment tasks at low reasoning effort | 10/10 | 5/10 |
-| All 35 tasks at low reasoning effort | 35/35 | 32/35 |
+| All 35 tasks at low reasoning effort (rounds 15 and 17) | 70/70 | 62/70 |
 
 A strong model already writes valid Terraform; the difference is what nobody spells out: SSH that should not be open, objects a refactor must not destroy, secrets that must not be in code.
 
