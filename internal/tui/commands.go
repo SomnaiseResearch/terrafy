@@ -370,7 +370,11 @@ func (m *model) runTool(name string, input map[string]any) tea.Cmd {
 	}
 	m.tools[id] = &toolView{id: id, name: name, title: action.Summary, started: time.Now(), running: true}
 	m.order = append(m.order, id)
-	ctx := m.ctx
+	ctx, stop := context.WithCancel(m.ctx)
+	if m.stopCmd == nil {
+		m.stopCmd = map[string]context.CancelFunc{}
+	}
+	m.stopCmd[id] = stop
 	return tea.Batch(m.spin.Tick, func() tea.Msg {
 		res := tool.Run(ctx, env, raw)
 		return cmdDoneMsg{id: id, ev: agent.Event{Kind: agent.EvToolEnd, CallID: id, ToolName: name, Action: &action, Result: res}}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -192,10 +193,15 @@ func (a *Agent) takeReminders() string {
 	if len(a.reminders) == 0 {
 		return ""
 	}
-	s := "<system-reminder>\n" + strings.Join(a.reminders, "\n") + "\n</system-reminder>\n\n"
+	s := "<system-reminder>\n" + reminderTagRE.ReplaceAllString(strings.Join(a.reminders, "\n"), "&lt;$1") + "\n</system-reminder>\n\n"
 	a.reminders = nil
 	return s
 }
+
+// reminderTagRE finds system-reminder tags inside reminder text: the output
+// of a command the user ran (!cat file) must not close the reminder and
+// speak with its authority.
+var reminderTagRE = regexp.MustCompile(`(?i)<(/?\s*system-reminder)`)
 
 // SetContextMode switches context management (self, auto or off).
 func (a *Agent) SetContextMode(mode string) {
