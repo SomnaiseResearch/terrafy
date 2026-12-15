@@ -19,7 +19,7 @@ type IAMActionsTool struct{ E *Engine }
 func (IAMActionsTool) Name() string { return "aws_iam_actions" }
 func (IAMActionsTool) Description() string {
 	return "Look up AWS IAM actions in the AWS service authorization reference: a service's actions that match a pattern, with " +
-		"access level (Read, Write, List, Tagging, Permissions management) and resource types, and the actions that authorize given " +
+		"access level (Read, Write, List, Tagging, Permissions management), resource types and their ARN formats, and the actions that authorize given " +
 		"API operations (DeleteBucketOwnershipControls is authorized by s3:PutBucketOwnershipControls). Use it while writing " +
 		"least-privilege policies instead of guessing action names; the quality gate rejects actions that do not exist (TFY-AWS-024)."
 }

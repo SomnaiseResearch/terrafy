@@ -46,6 +46,7 @@ type Service struct {
 	ops     map[string][]string // lower-case operation -> authorized actions
 	opNames map[string]string   // lower-case operation -> canonical name
 	details map[string]Action   // lower-case name -> details
+	arns    map[string][]string // resource type -> ARN formats
 }
 
 // Action describes one IAM action.
@@ -155,6 +156,10 @@ func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
 				Name string `json:"Name"`
 			} `json:"Resources"`
 		} `json:"Actions"`
+		Resources []struct {
+			Name       string   `json:"Name"`
+			ARNFormats []string `json:"ARNFormats"`
+		} `json:"Resources"`
 		Operations []struct {
 			Name              string `json:"Name"`
 			AuthorizedActions []struct {
@@ -166,7 +171,10 @@ func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("service reference for %s: %w", prefix, err)
 	}
-	s := &Service{Prefix: prefix, actions: map[string]string{}, ops: map[string][]string{}, opNames: map[string]string{}, details: map[string]Action{}}
+	s := &Service{Prefix: prefix, actions: map[string]string{}, ops: map[string][]string{}, opNames: map[string]string{}, details: map[string]Action{}, arns: map[string][]string{}}
+	for _, r := range raw.Resources {
+		s.arns[r.Name] = r.ARNFormats
+	}
 	for _, a := range raw.Actions {
 		s.actions[strings.ToLower(a.Name)] = a.Name
 		p := a.Annotations.Properties
@@ -389,6 +397,27 @@ func (r *Ref) Lookup(ctx context.Context, prefix, match string, operations []str
 				res = "* (no resource-level permissions)"
 			}
 			fmt.Fprintf(&b, "  %s:%s  %s  %s\n", prefix, a.Name, a.Access, res)
+		}
+		// The ARN formats of the resource types these actions use, for
+		// scoping the Resource element.
+		used := map[string]bool{}
+		for _, n := range names {
+			for _, rt := range svc.details[strings.ToLower(n)].Resources {
+				used[rt] = true
+			}
+		}
+		var rts []string
+		for rt := range used {
+			if len(svc.arns[rt]) > 0 {
+				rts = append(rts, rt)
+			}
+		}
+		sort.Strings(rts)
+		if len(rts) > 0 && len(rts) <= 20 {
+			b.WriteString("Resource types (ARN formats for the Resource element):\n")
+			for _, rt := range rts {
+				fmt.Fprintf(&b, "  %s  %s\n", rt, strings.Join(svc.arns[rt], " | "))
+			}
 		}
 	}
 	if len(operations) > 0 {
