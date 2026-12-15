@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/SomnaiseResearch/terrafy/internal/cost"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,10 +41,7 @@ func init() {
 
 // engineFor loads configuration and builds the Terraform engine for dir.
 func engineFor(ctx context.Context, dir string) (*tftools.Engine, *tools.Env, error) {
-	if dir == "" {
-		dir = "."
-	}
-	abs, err := filepath.Abs(dir)
+	abs, err := dirArg(dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -54,6 +53,29 @@ func engineFor(ctx context.Context, dir string) (*tftools.Engine, *tools.Env, er
 	e := tftools.NewEngine(loaded.ProjectRoot, loaded.HomeDir, loaded.Config, bin)
 	env := &tools.Env{Root: loaded.ProjectRoot, WorkDir: abs, Files: tools.NewFileTracker(), Checkpoints: tools.NewCheckpoints(), Todos: &tools.TodoList{}, OutputLimit: 1 << 20}
 	return e, env, nil
+}
+
+// dirArg resolves a directory argument and checks that it is one: a
+// mistyped path must be named as such, not show up later as a failing
+// terraform, an empty workspace or a configuration file below a file.
+func dirArg(dir string) (string, error) {
+	if dir == "" {
+		dir = "."
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(abs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("no such directory: %s", dir)
+	case err != nil:
+		return "", err
+	case !st.IsDir():
+		return "", fmt.Errorf("not a directory: %s", dir)
+	}
+	return abs, nil
 }
 
 func newScanCmd() *cobra.Command {

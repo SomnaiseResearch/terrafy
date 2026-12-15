@@ -72,6 +72,8 @@ All notable changes to this project are documented here. The format follows
   cleared value says so and leaves no empty table in `config.toml`; `none` removes a saved API key.
 - A command's error shows the whole message instead of a line cut before the reason; a `/sandbox` choice no longer
   echoes the command twice; long lines in `/settings` end in an ellipsis instead of being cut by the terminal.
+- Commands that take a module directory say `no such directory` or `not a directory` for a bad path, instead of
+  terraform failing to start, an empty `map` or an error about a configuration file below a file.
 
 ## [0.1.0] - 2026-12-15
 

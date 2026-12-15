@@ -1,0 +1,60 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+)
+
+// runCmd runs a command with args in a Terrafy home of its own and returns
+// what it wrote to its output and its error.
+func runCmd(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
+	t.Helper()
+	t.Setenv(brand.EnvVar("HOME"), t.TempDir())
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(context.Background())
+	return out.String(), err
+}
+
+// TestBadPathsAreNamed: a missing path, or a file where a module directory
+// belongs, is reported as such, not as terraform failing to start, an
+// empty workspace or a configuration file below a file.
+func TestBadPathsAreNamed(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.tf")
+	if err := os.WriteFile(file, []byte("resource \"aws_s3_bucket\" \"b\" {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "nonexistent")
+	cases := []struct {
+		cmd  func() *cobra.Command
+		args []string
+		want string
+	}{
+		{newPlanCmd, []string{missing}, "no such directory: " + missing},
+		{newMapCmd, []string{missing}, "no such directory: " + missing},
+		{newScanCmd, []string{missing}, "no such directory: " + missing},
+		{newCheckCmd, []string{missing}, "no such directory: " + missing},
+		{newMapCmd, []string{file}, "not a directory: " + file},
+		{newPlanCmd, []string{file}, "not a directory: " + file},
+		{newCheckCmd, []string{file}, "not a directory: " + file},
+	}
+	for _, c := range cases {
+		cmd := c.cmd()
+		_, err := runCmd(t, cmd, c.args...)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%s %s: got %v, want %q", cmd.Name(), strings.Join(c.args, " "), err, c.want)
+		}
+	}
+}
