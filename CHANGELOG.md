@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Background shells: the agent runs long commands (a slow plan, a test suite, a local server) with
+  `run_in_background`, reads their new output with `shell_output`, stops them with `kill_shell` and is told when they end.
+  The status line counts the running ones (`auto mode on · 1 shell`), `/shells` lists them, shows their output and stops
+  them, and Terrafy stops them when it exits.
+
 ## [0.2.0] - 2026-12-15
 
 Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens

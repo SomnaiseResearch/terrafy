@@ -59,6 +59,7 @@ var commands = []command{
 	{"map", "[dir]", "show the Terraform workspace"},
 	{"graph", "[dir]", "resource dependency tree of a module"},
 	{"sandbox", "[status|start|stop]", "the local cloud emulator"},
+	{"shells", "[id | stop id]", "the commands running in the background: their output, or stop one"},
 	{"gate", "[on|off]", "turn the quality gate on or off"},
 	{"goal", "[text|clear]", "keep working until an independent check confirms the goal"},
 	{"compact", "[instructions]", "summarize the conversation now"},
@@ -287,6 +288,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+note)))
 		}
 		return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+note)), m.startRun(prompt))
+	case "shells":
+		return m, tea.Sequence(echo, m.shellsCommand(arg))
 	case "upgrade":
 		if m.running {
 			return busy()
@@ -591,4 +594,59 @@ func upgradePrompt(arg string) (prompt, note string) {
 		"Finish with what changed per module, what the guide says to watch in the plan, and anything left for the user.",
 		provider, to, provider, to)
 	return prompt, fmt.Sprintf("Upgrading %s to %s: first the report of what breaks, then the changes.", provider, to)
+}
+
+// shellsCommand lists the background commands, shows the output of one
+// (/shells shell-1) or stops one (/shells stop shell-1).
+func (m *model) shellsCommand(arg string) tea.Cmd {
+	t := ui.Current()
+	var shells *tools.Shells
+	if m.app != nil && m.app.Env != nil {
+		shells = m.app.Env.Shells
+	}
+	if shells == nil || len(shells.List()) == 0 {
+		return m.say(t.Faint.Render("  No background shells. The agent starts one with bash and run_in_background."))
+	}
+	fields := strings.Fields(arg)
+	switch {
+	case len(fields) == 2 && fields[0] == "stop":
+		sh, ok := shells.Get(fields[1])
+		if !ok {
+			return m.say(t.Fg(t.Error).Render("  No shell " + fields[1] + "."))
+		}
+		sh.Stop()
+		sh.Wait(10 * time.Second)
+		return m.say("  " + sh.ID + " " + sh.Status() + ".")
+	case len(fields) == 1:
+		sh, ok := shells.Get(fields[0])
+		if !ok {
+			return m.say(t.Fg(t.Error).Render("  No shell " + fields[0] + "."))
+		}
+		out := strings.TrimSpace(sh.Tail(30))
+		if out == "" {
+			out = "(no output yet)"
+		}
+		lines := []string{"  " + t.Bold.Render(sh.ID) + t.Faint.Render("  "+sh.Status()+"  ·  "+sh.Command), indent(out, "    ")}
+		if sh.Running() {
+			lines = append(lines, t.Faint.Render("  Stop it with /shells stop "+sh.ID+"."))
+		}
+		return m.say(lines...)
+	case len(fields) > 0:
+		return m.say(t.Fg(t.Error).Render("  Use /shells, /shells <id> or /shells stop <id>."))
+	}
+	var b strings.Builder
+	b.WriteString(t.Title.Render("Background shells") + "\n")
+	for _, sh := range shells.List() {
+		mark := t.Faint.Render("○")
+		if sh.Running() {
+			mark = t.Fg(t.Secondary).Render("●")
+		}
+		cmd := sh.Command
+		if r := []rune(cmd); len(r) > 60 {
+			cmd = string(r[:59]) + "…"
+		}
+		fmt.Fprintf(&b, "  %s %s  %s  %s\n", mark, t.Bold.Render(sh.ID), t.Faint.Render(sh.Status()), cmd)
+	}
+	b.WriteString(t.Faint.Render("  /shells <id> shows the output, /shells stop <id> stops one."))
+	return m.say(b.String())
 }

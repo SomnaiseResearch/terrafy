@@ -185,6 +185,12 @@ func (a *Agent) Effort() string {
 // Env returns the tool environment.
 func (a *Agent) Env() *tools.Env { return a.opts.Env }
 
+// Notice shows an informational note in the interface, from outside a turn
+// (a background shell that ended, for example).
+func (a *Agent) Notice(text string) {
+	a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: text})
+}
+
 // Remind queues a note that is attached to the next user message. It keeps
 // the system prompt (and with it the prompt cache) unchanged.
 func (a *Agent) Remind(text string) {

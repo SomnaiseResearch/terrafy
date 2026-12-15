@@ -204,6 +204,21 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		// that tool results point to.
 		Allowed: []string{filepath.Join(a.Home, "plans"), filepath.Join(a.Home, "sandbox")},
 	}
+	a.Env.Shells = tools.NewShells()
+	a.Env.Shells.OnExit = func(sh *tools.Shell) {
+		label := sh.Description
+		if label == "" {
+			label = sh.Command
+		}
+		if r := []rune(label); len(r) > 60 {
+			label = string(r[:59]) + "…"
+		}
+		msg := fmt.Sprintf("Background shell %s (%s) %s.", sh.ID, label, sh.Status())
+		if a.Agent != nil {
+			a.Agent.Remind(msg + " Read the rest of its output with shell_output.")
+			a.Agent.Notice(msg)
+		}
+	}
 	if a.Perms != nil {
 		// Searches skip protected files and files a deny rule keeps from
 		// being read.
@@ -225,6 +240,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{},
 		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},
 		tools.BashTool{AllowApply: cfg.Target == "cloud"},
+		tools.ShellOutputTool{}, tools.KillShellTool{},
 		tools.TodoTool{},
 		tools.GitHubTool{},
 	)
@@ -516,6 +532,8 @@ func (a *App) gate() agent.Gate {
 
 // Close ends the session.
 func (a *App) Close() {
+	// Background commands end with the session.
+	a.Env.Shells.StopAll()
 	for _, e := range a.extensions {
 		_ = e.Close()
 	}
