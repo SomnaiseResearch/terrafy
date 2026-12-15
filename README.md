@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img alt="Terrafy builds an EC2 web server: it looks up the current AWS provider and the exact schemas, writes the code with SSH limited to the admin network, IMDSv2 and an encrypted volume, validates it, deploys it to the local AWS emulator and destroys it again, and the quality gate passes (3x speed)" src="assets/demo.gif" width="820">
+  <img alt="Terrafy opens full screen in an empty folder, switches to auto mode with shift+tab and builds an EC2 web server with nginx: it writes the module with port 80 open and no SSH, IMDSv2 and an encrypted volume, validates it, deploys it to the local AWS emulator and destroys it again, and the quality gate passes (DeepSeek Flash at low effort, 3x speed)" src="assets/demo.gif" width="820">
 </p>
 
 <p align="center">
