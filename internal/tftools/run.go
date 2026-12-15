@@ -523,6 +523,23 @@ func testSafety(dir string) (applies bool, reasons []string) {
 			}
 		}
 	}
+	// The providers the module needs; a run is safe only when every one
+	// that reaches a cloud is mocked.
+	needed := map[string]bool{}
+	if m, err := terraform.ScanModule(dir); err == nil {
+		add := func(local, src string) {
+			if !helperProvider(src) {
+				needed[local] = true
+			}
+		}
+		for name, req := range m.RequiredProviders {
+			add(name, terraform.FullAddress(req.Source))
+		}
+		for _, b := range append(append([]terraform.Block{}, m.Resources...), m.DataSources...) {
+			local, src := m.ProviderFor(b.Type, b.Provider)
+			add(local, terraform.FullAddress(src))
+		}
+	}
 	parser := hclparse.NewParser()
 	for _, f := range files {
 		src, err := os.ReadFile(f)
@@ -534,10 +551,17 @@ func testSafety(dir string) (applies bool, reasons []string) {
 			continue
 		}
 		body := hf.Body.(*hclsyntax.Body)
-		mocked := false
+		mockedSet := map[string]bool{}
 		for _, b := range body.Blocks {
-			if b.Type == "mock_provider" {
-				mocked = true
+			if b.Type == "mock_provider" && len(b.Labels) > 0 {
+				mockedSet[b.Labels[0]] = true
+			}
+		}
+		// One mock_provider does not make the others mocks.
+		mocked := len(mockedSet) > 0
+		for local := range needed {
+			if !mockedSet[local] {
+				mocked = false
 			}
 		}
 		for _, b := range body.Blocks {
@@ -560,6 +584,15 @@ func testSafety(dir string) (applies bool, reasons []string) {
 		}
 	}
 	return applies, reasons
+}
+
+// helperProvider reports whether a provider runs without a cloud account.
+func helperProvider(addr string) bool {
+	switch strings.TrimPrefix(addr, "registry.terraform.io/") {
+	case "hashicorp/random", "hashicorp/null", "hashicorp/local", "hashicorp/tls", "hashicorp/time", "hashicorp/archive":
+		return true
+	}
+	return false
 }
 
 func (t TestTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
