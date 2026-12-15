@@ -431,6 +431,7 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 	defer imports.Teardown(context.WithoutCancel(ctx))
 	setupErr := map[string]string{}
 	work, _ := os.MkdirTemp("", "terrafy-rescore-")
+	defer os.RemoveAll(work) // setup sources only; the deployed copies live under home
 	for _, r := range results {
 		t, ok := byID[r.Task]
 		if !ok || t.Emulator == nil {
