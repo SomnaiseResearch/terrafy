@@ -37,6 +37,15 @@ type Config struct {
 	Context     Context                  `toml:"context" json:"context"`
 	Web         Web                      `toml:"web" json:"web"`
 	Policy      Policy                   `toml:"policy" json:"policy"`
+	Cost        Cost                     `toml:"cost" json:"cost"`
+}
+
+// Cost configures cost estimates of plans.
+type Cost struct {
+	// Infracost prices plans when infracost is installed and has an API
+	// key: "auto" (default) or "off". Infracost sends resource types and
+	// attributes to its pricing API.
+	Infracost string `toml:"infracost" json:"infracost"`
 }
 
 // Policy configures the built-in Rego policy checks.
@@ -301,6 +310,7 @@ func Defaults() *Config {
 		UI:         UI{Theme: "auto", ShowThinking: true},
 		Web:        Web{Search: "auto"},
 		Policy:     Policy{Profile: "baseline"},
+		Cost:       Cost{Infracost: "auto"},
 		Cloud: Cloud{
 			AWS:   AWSCloud{Enabled: true},
 			Azure: AzureCloud{Enabled: true},

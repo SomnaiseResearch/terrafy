@@ -64,6 +64,7 @@ var untrustedAllowed = map[string]bool{
 	"policy":            true, // filtered further: no custom policy directories
 	"target":            true, // filtered further: may not unlock real clouds
 	"terraform":         true, // filtered further: no binary override
+	"cost":              true, // filtered further: may only turn Infracost off
 }
 
 // appendKeys are list settings that accumulate across layers instead of
@@ -226,6 +227,14 @@ func filterUntrusted(m map[string]any) []string {
 		if p["profile"] == "off" {
 			dropped = append(dropped, "policy.profile")
 			delete(p, "profile")
+		}
+	}
+	// Infracost sends resource data to its pricing API: a project may turn
+	// it off, not on.
+	if c, ok := m["cost"].(map[string]any); ok {
+		if v, ok := c["infracost"]; ok && v != "off" {
+			dropped = append(dropped, "cost.infracost")
+			delete(c, "infracost")
 		}
 	}
 	// Checks may be tightened by an untrusted project, never switched off.

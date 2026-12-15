@@ -255,6 +255,17 @@ func renderPlan(d *tftools.PlanDisplay, width int) string {
 	if bar := blastBar(a.Create, a.Update, a.Replace, a.Delete, min(width-8, 48)); bar != "" {
 		lines = append(lines, "    "+bar)
 	}
+	if c := d.Cost; c != nil && c.Diff != nil {
+		color := t.Success
+		if *c.Diff > 0 {
+			color = t.Warning
+		}
+		line := fmt.Sprintf("%+.2f %s per month", *c.Diff, c.Currency)
+		if c.Past != nil && c.Total != nil {
+			line += fmt.Sprintf("  (%.2f to %.2f, Infracost)", *c.Past, *c.Total)
+		}
+		lines = append(lines, "    "+t.Fg(color).Render("$ "+line))
+	}
 	for i, c := range a.Changes {
 		if i == 14 {
 			lines = append(lines, t.Faint.Render(fmt.Sprintf("    … %d more changes", len(a.Changes)-14)))

@@ -132,6 +132,12 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 | `min_severity` | `low` | Hide findings below this severity in reports |
 | `timeout` | `2m` | Limit for one scanner run |
 
+## `[cost]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `infracost` | `auto` | Price plans with [Infracost](https://www.infracost.io) when the `infracost` binary is installed and has an API key (`INFRACOST_API_KEY` or `infracost auth login`); `off` never runs it. `tf_plan`, `terrafy plan` and the plan card then show the monthly cost change and the largest changes. Infracost sends resource types and attributes to its pricing API, so a project file can only turn it off. |
+
 ## `[policy]`
 
 | Key | Default | Meaning |

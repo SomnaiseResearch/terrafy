@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/cost"
 	"os"
 	"path/filepath"
 	"sort"
@@ -286,12 +287,14 @@ func newPlanCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var analysis *terraform.Analysis
+			planJSON := ""
 			if from != "" {
 				p, err := terraform.ReadPlanJSON(from)
 				if err != nil {
 					return err
 				}
 				analysis = terraform.Analyze(p)
+				planJSON = from
 			} else {
 				dir := "."
 				if len(args) > 0 {
@@ -331,6 +334,9 @@ func newPlanCmd() *cobra.Command {
 					return err
 				}
 				analysis = res.Analysis
+				if res.PlanFile != "" {
+					planJSON = filepath.Join(filepath.Dir(res.PlanFile), "terrafy.tfplan.json")
+				}
 			}
 			if asJSON {
 				data, _ := json.MarshalIndent(analysis, "", "  ")
@@ -338,6 +344,15 @@ func newPlanCmd() *cobra.Command {
 				return nil
 			}
 			fmt.Print(analysis.Summary())
+			if planJSON != "" && cost.Available() {
+				if loaded, err := config.Load(config.Options{Cwd: "."}); err != nil || loaded.Config.Cost.Infracost != "off" {
+					if est, err := cost.FromPlan(cmd.Context(), planJSON); err == nil {
+						fmt.Println(est.Summary())
+					} else {
+						fmt.Fprintln(os.Stderr, "Cost: "+err.Error())
+					}
+				}
+			}
 			return nil
 		},
 	}

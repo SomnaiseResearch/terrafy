@@ -58,7 +58,11 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **Plans you can read.** `tf_plan` saves the plan and computes a rule-based blast radius:
   - deletes, and replacements with the attributes that force them;
   - changes to IAM, network and data resources;
-  - `moved` hints for renames.
+  - exact `moved` blocks for renames and count to for_each switches;
+  - drift rated by what the next apply would undo;
+  - the monthly cost change when [Infracost](https://www.infracost.io) is installed.
+
+  Without cloud credentials it plans offline against a local state file.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are the official AWS Emulator, Floci, moto and LocalStack. Real credentials are removed from the environment.
 - **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources. This helps with imports and with references to existing infrastructure.
 - **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool; whatever it removes is archived and can be recalled by id, and emergency compaction is the fallback.

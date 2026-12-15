@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/cost"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,6 +231,21 @@ func (t FmtTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 type PlanDisplay struct {
 	Dir      string
 	Analysis *terraform.Analysis
+	// Cost is the Infracost estimate, when Infracost ran.
+	Cost *cost.Estimate
+}
+
+// planCost prices a saved plan with Infracost when it is configured; the
+// text is empty when it did not run.
+func (e *Engine) planCost(ctx context.Context, planJSON string) (*cost.Estimate, string) {
+	if e.Cfg.Cost.Infracost == "off" || !cost.Available() {
+		return nil, ""
+	}
+	est, err := cost.FromPlan(ctx, planJSON)
+	if err != nil {
+		return nil, "\nCost: " + err.Error()
+	}
+	return est, "\n" + est.Summary()
 }
 
 // PlanTool runs terraform plan and analyzes the blast radius.
@@ -320,10 +336,11 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 						note := "\nNo cloud credentials here, so Terrafy planned offline against terraform.tfstate without refreshing " +
 							"(dummy credentials, no network). The plan compares the configuration with the recorded state: moves, updates, " +
 							"replacements and destroys are real; changes made outside Terraform are not visible. This plan is never applied."
+						est, costText := t.E.planCost(ctx, filepath.Join(outDir+"-offline", "terrafy.tfplan.json"))
 						return &tools.Result{
-							Content: env.Limit(off.Analysis.Summary() + note),
+							Content: env.Limit(off.Analysis.Summary() + costText + note),
 							Summary: fmt.Sprintf("offline: +%d ~%d ±%d -%d", off.Analysis.Create, off.Analysis.Update, off.Analysis.Replace, off.Analysis.Delete),
-							Display: &PlanDisplay{Dir: env.Rel(dir) + " (offline, against the local state)", Analysis: off.Analysis},
+							Display: &PlanDisplay{Dir: env.Rel(dir) + " (offline, against the local state)", Analysis: off.Analysis, Cost: est},
 						}
 					}
 					msg += "\n\nAn offline plan against terraform.tfstate did not work either: " + tools.StripANSI(oerr.Error())
@@ -333,7 +350,8 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
 	}
 	t.E.RememberPlan(dir, res)
-	summary := res.Analysis.Summary()
+	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
+	summary := res.Analysis.Summary() + costText
 	note := fmt.Sprintf("\nPlan saved to %s (JSON next to it).", res.PlanFile)
 	switch t.E.target() {
 	case "cloud":
@@ -346,7 +364,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	return &tools.Result{
 		Content: env.Limit(summary + note),
 		Summary: fmt.Sprintf("+%d ~%d ±%d -%d", res.Analysis.Create, res.Analysis.Update, res.Analysis.Replace, res.Analysis.Delete),
-		Display: &PlanDisplay{Dir: env.Rel(dir), Analysis: res.Analysis},
+		Display: &PlanDisplay{Dir: env.Rel(dir), Analysis: res.Analysis, Cost: est},
 	}
 }
 

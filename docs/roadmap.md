@@ -21,26 +21,21 @@ The full history is in `evals/results/README.md`. In short:
 - More of them: provider upgrades with state, moves across nested modules, `removed` blocks, renames that force replacement.
 - Several runs per task, and a weaker model next to a strong one: grounding should help weaker models more.
 
-### 2. Cost in the plan review
-**Bottleneck:** Plans show what changes, not what it costs.
-
-**Build:** When Infracost is installed (it needs a free API key), add the monthly cost delta to the plan card, the `tf_plan` result and `terrafy review`. Never estimate costs with the model.
-
-### 3. Terragrunt and HCP Terraform
+### 2. Terragrunt and HCP Terraform
 **Bottleneck:** Many enterprise repositories wrap Terraform in Terragrunt or run it in HCP Terraform, Spacelift or Atlantis.
 
 **Build:**
 - Detect `terragrunt.hcl` and run the matching `terragrunt` commands.
 - With a `cloud` block, run speculative plans remotely through the HCP API, or through the HashiCorp Terraform MCP server that the README already shows.
 
-### 4. Drift and import at scale
+### 3. Drift and import at scale
 **Bottleneck:** Brownfield work starts from existing cloud resources.
 
 **Build:**
 - Combine `cloud_context` inventories with `terraform query` (Terraform 1.14 and later) or aztfexport to generate import blocks for many resources at once.
 - Generate a drift report from a refresh-only plan, with each change classified by risk.
 
-### 5. Model routing
+### 4. Model routing
 **Bottleneck:** One model does everything, from reading files to final reviews.
 
 **Build:**
@@ -53,6 +48,7 @@ The full history is in `evals/results/README.md`. In short:
 - Gate: a destroy check against the local state, the last commit or the turn's start, exact with an offline plan when a local state exists, including the moved blocks to add; scanner calibration (open egress is not critical); mocked plans with plausible values for CIDRs, ARNs, policies, zones, keys and network ids.
 - `tf_plan` and `terrafy plan` plan offline against a local state without credentials; plan analysis pairs deletes and creates into exact moved block hints.
 - `tf_schema` looks up several types in one call; `tf_docs` outlines long pages and returns the passages that match.
+- Cost: plans show the monthly cost change from Infracost when it is installed and configured (`[cost] infracost`).
 
 - Gate: offline plan with mocked providers for every cloud; optional deploy stage in the AWS sandbox with content caching; blocking only on each tool's own rating; structure stage; fast scanners; one suppression covering every scanner; TFLint with the cloud rulesets; configuration errors during init blocking.
 - `terrafy review` for pull requests (the gate on the changed modules, Markdown summary, `--post`, `--ai` reviewer notes) and the `review` input of the GitHub Action.
