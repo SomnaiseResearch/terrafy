@@ -83,6 +83,8 @@ All notable changes to this project are documented here. The format follows
   `docs --section`.
 - `--effort`, `--context` and `--theme` fail with the values they take instead of starting with a value that is
   ignored.
+- A mistyped command such as `terrafy chek` fails with `unknown command "chek"; did you mean check?` instead of
+  starting the interface with it as the prompt. Prompts of several words work as before.
 
 ## [0.1.0] - 2026-12-15
 

@@ -29,3 +29,19 @@ func TestRootFlagValues(t *testing.T) {
 		}
 	}
 }
+
+// TestMistypedCommand: one word close to a command name is a mistyped
+// command, not a prompt for the agent; prompts keep working.
+func TestMistypedCommand(t *testing.T) {
+	for word, want := range map[string]string{"chek": "check", "Sacn": "scan", "reveiw": "review", "sandbx": "sandbox"} {
+		_, err := runCmd(t, newRoot(), headlessArgs(t, word)...)
+		if err == nil || err.Error() != `unknown command "`+word+`"; did you mean `+want+`?` {
+			t.Errorf("%s: got %v", word, err)
+		}
+	}
+	for _, prompt := range [][]string{{"fix the bug"}, {"chek", "the", "bucket"}, {"hello"}} {
+		if _, err := runCmd(t, newRoot(), headlessArgs(t, prompt...)...); err != nil {
+			t.Errorf("prompt %q: %v", prompt, err)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/agext/levenshtein"
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
@@ -80,6 +81,9 @@ func newRoot() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := f.check(); err != nil {
 				return err
+			}
+			if name := mistypedCommand(cmd, args); name != "" {
+				return fmt.Errorf("unknown command %q; did you mean %s?", args[0], name)
 			}
 			f.printSet = cmd.Flags().Changed("print")
 			prompt := strings.Join(args, " ")
@@ -151,6 +155,29 @@ func (f *rootFlags) check() error {
 		errs = append(errs, oneOf("theme", f.theme, "auto", "dark", "light"))
 	}
 	return firstError(errs...)
+}
+
+// mistypedCommand returns the command that a single argument was most
+// likely meant to be: one word within edit distance 2 of a command name.
+// A prompt of several words, or a word far from every command, is a
+// prompt.
+func mistypedCommand(root *cobra.Command, args []string) string {
+	if len(args) != 1 || args[0] == "" || args[0] == "-" || strings.ContainsAny(args[0], " \t\n") {
+		return ""
+	}
+	word := strings.ToLower(args[0])
+	best, bestDist := "", 3
+	for _, c := range root.Commands() {
+		if !c.IsAvailableCommand() {
+			continue
+		}
+		for _, name := range append([]string{c.Name()}, c.Aliases...) {
+			if d := levenshtein.Distance(word, strings.ToLower(name), nil); d < bestDist {
+				best, bestDist = c.Name(), d
+			}
+		}
+	}
+	return best
 }
 
 // extraCommands are registered by other files of this package.
