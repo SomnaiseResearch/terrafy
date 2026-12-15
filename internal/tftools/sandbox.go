@@ -150,13 +150,18 @@ func (t SandboxTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 	}
 	switch in.Op {
 	case "start":
-		inst, err := sandbox.Start(ctx, eng, func(s string) { progressFn(env)(s + "\n") })
+		var inst *sandbox.Instance
+		err := sandbox.Exclusive(ctx, eng.Name, func() error {
+			var err error
+			inst, err = sandbox.Start(ctx, eng, func(s string) { progressFn(env)(s + "\n") })
+			return err
+		})
 		if err != nil {
 			return tools.Errorf("%v", err)
 		}
 		return &tools.Result{Content: fmt.Sprintf("%s runs at %s (account %s).", eng.Name, inst.Endpoint, eng.Account), Summary: eng.Name + " running"}
 	case "stop":
-		if err := sandbox.Stop(ctx, eng); err != nil {
+		if err := sandbox.Exclusive(ctx, eng.Name, func() error { return sandbox.Stop(ctx, eng) }); err != nil {
 			return tools.Errorf("%v", err)
 		}
 		return &tools.Result{Content: eng.Name + " stopped.", Summary: eng.Name + " stopped"}
@@ -195,16 +200,21 @@ func (e *Engine) sandboxDeploy(ctx context.Context, root, dir, engineName string
 		progress = func(string) {}
 	}
 	apply := func(eng sandbox.Engine) (*sandbox.Result, error) {
-		inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
-		if err != nil {
-			return nil, fmt.Errorf("could not start the %s sandbox: %v", eng.Name, err)
-		}
-		opts := o
-		opts.Root = root
-		opts.ModuleDir = dir
-		opts.WorkDir = filepath.Join(e.Home, "sandbox", sanitize(root))
-		opts.Progress = progress
-		return sandbox.Apply(ctx, e.Runner, inst, opts), nil
+		var res *sandbox.Result
+		err := sandbox.Exclusive(ctx, eng.Name, func() error {
+			inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
+			if err != nil {
+				return fmt.Errorf("could not start the %s sandbox: %v", eng.Name, err)
+			}
+			opts := o
+			opts.Root = root
+			opts.ModuleDir = dir
+			opts.WorkDir = filepath.Join(e.Home, "sandbox", sanitize(root))
+			opts.Progress = progress
+			res = sandbox.Apply(ctx, e.Runner, inst, opts)
+			return nil
+		})
+		return res, err
 	}
 	res, err = apply(eng)
 	if err != nil {

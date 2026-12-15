@@ -421,7 +421,12 @@ func newSandboxCmd() *cobra.Command {
 			t := ui.Current()
 			switch op {
 			case "up", "start":
-				inst, err := sandbox.Start(cmd.Context(), eng, func(s string) { lipgloss.Println(t.Faint.Render("  · " + s)) })
+				var inst *sandbox.Instance
+				err := sandbox.Exclusive(cmd.Context(), eng.Name, func() error {
+					var err error
+					inst, err = sandbox.Start(cmd.Context(), eng, func(s string) { lipgloss.Println(t.Faint.Render("  · " + s)) })
+					return err
+				})
 				if err != nil {
 					return err
 				}
@@ -433,7 +438,7 @@ func newSandboxCmd() *cobra.Command {
 					}
 				}
 			case "down", "stop":
-				if err := sandbox.Stop(cmd.Context(), eng); err != nil {
+				if err := sandbox.Exclusive(cmd.Context(), eng.Name, func() error { return sandbox.Stop(cmd.Context(), eng) }); err != nil {
 					return err
 				}
 				lipgloss.Println(t.Fg(t.Success).Render("  ✓ " + eng.Name + " stopped"))

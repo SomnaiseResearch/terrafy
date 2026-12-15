@@ -32,16 +32,12 @@ type StateChecker struct {
 // (not inside) its workspace, so the agent cannot change it.
 func startStatePath(ws string) string { return ws + "-start.tfstate" }
 
-func (s *StateChecker) instance(ctx context.Context) (*sandbox.Instance, error) {
+func (s *StateChecker) engine() (sandbox.Engine, error) {
 	name := s.Engine
 	if name == "" {
 		name = "floci"
 	}
-	eng, err := sandbox.Resolve(name)
-	if err != nil {
-		return nil, err
-	}
-	return sandbox.Start(ctx, eng, nil)
+	return sandbox.Resolve(name)
 }
 
 // Build applies the start files of t in the sandbox and returns the state
@@ -54,25 +50,39 @@ func (s *StateChecker) Build(ctx context.Context, t Task, workDir string) ([]byt
 	if err := WriteFiles(src, t.Files); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	inst, err := s.instance(ctx)
+	eng, err := s.engine()
 	if err != nil {
 		return nil, err
 	}
-	res := sandbox.Apply(ctx, s.Runner, inst, sandbox.ApplyOptions{
-		Root:      src,
-		ModuleDir: src,
-		Keep:      true,
-		WorkDir:   filepath.Join(s.Home, "sandbox", "eval-state"),
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var state []byte
+	err = sandbox.Exclusive(ctx, eng.Name, func() error {
+		inst, err := sandbox.Start(ctx, eng, nil)
+		if err != nil {
+			return err
+		}
+		res := sandbox.Apply(ctx, s.Runner, inst, sandbox.ApplyOptions{
+			Root:      src,
+			ModuleDir: src,
+			Keep:      true,
+			WorkDir:   filepath.Join(s.Home, "sandbox", "eval-state"),
+		})
+		if !res.Applied {
+			_ = sandbox.Stop(ctx, eng) // a half-applied start would collide with the next build
+			why := firstLine(res.Error)
+			if errs := sandbox.ApplyErrors(res.ApplyLog); len(errs) > 0 {
+				why = strings.Join(errs, "; ")
+			}
+			return fmt.Errorf("the start files do not deploy in the %s sandbox: %s", eng.Name, why)
+		}
+		data, rerr := os.ReadFile(sandbox.StateFile(res.CopyDir))
+		if derr := sandbox.Destroy(ctx, s.Runner, inst, res.CopyDir); derr != nil {
+			_ = sandbox.Stop(ctx, eng) // leftovers would collide with the next task
+		}
+		state = data
+		return rerr
 	})
-	if !res.Applied {
-		return nil, fmt.Errorf("the start files do not deploy in the %s sandbox: %s", inst.Engine.Name, firstLine(res.Error))
-	}
-	state, err := os.ReadFile(sandbox.StateFile(res.CopyDir))
-	if derr := sandbox.Destroy(ctx, s.Runner, inst, res.CopyDir); derr != nil {
-		_ = sandbox.Stop(ctx, inst.Engine) // leftovers would collide with the next task
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -108,16 +118,29 @@ func (s *StateChecker) Check(ctx context.Context, t Task, dir, startState string
 	if data, err := os.ReadFile(stateFile); err == nil {
 		_ = os.WriteFile(filepath.Join(work, "terraform.tfstate"), data, 0o644)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	inst, err := s.instance(ctx)
+	eng, err := s.engine()
 	if err != nil {
 		c.State, c.StateIssues = DeploySkip, []string{"sandbox: " + firstLine(err.Error())}
 		return
 	}
-	plan, err := sandbox.PlanJSON(ctx, s.Runner, inst, work)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var plan []byte
+	var planErr error
+	err = sandbox.Exclusive(ctx, eng.Name, func() error {
+		inst, err := sandbox.Start(ctx, eng, nil)
+		if err != nil {
+			return err
+		}
+		plan, planErr = sandbox.PlanJSON(ctx, s.Runner, inst, work)
+		return nil
+	})
 	if err != nil {
-		fail("plan against the state failed: " + firstLine(err.Error()))
+		c.State, c.StateIssues = DeploySkip, []string{"sandbox: " + firstLine(err.Error())}
+		return
+	}
+	if planErr != nil {
+		fail("plan against the state failed: " + firstLine(planErr.Error()))
 		return
 	}
 	changes, err := sandbox.ManagedChanges(plan)

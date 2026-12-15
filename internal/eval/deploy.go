@@ -87,25 +87,32 @@ func (d *Deployer) Check(ctx context.Context, t Task, dir string, c *Checks) {
 	defer d.mu.Unlock()
 	c.Deploy = DeployPass
 	for _, root := range roots {
-		inst, err := sandbox.Start(ctx, eng, nil)
+		var res *sandbox.Result
+		err := sandbox.Exclusive(ctx, eng.Name, func() error {
+			inst, err := sandbox.Start(ctx, eng, nil)
+			if err != nil {
+				return err
+			}
+			res = sandbox.Apply(ctx, d.Runner, inst, sandbox.ApplyOptions{
+				Root:      dir,
+				ModuleDir: root,
+				WorkDir:   filepath.Join(d.Home, "sandbox", "eval"),
+			})
+			if !res.Applied || !res.Destroyed {
+				// A failed apply or destroy can leave objects behind that
+				// would collide with the next run of the task: start fresh.
+				_ = sandbox.Stop(ctx, eng)
+			}
+			return nil
+		})
 		if err != nil {
 			c.Deploy, c.DeployNote = DeploySkip, "sandbox: "+firstLine(err.Error())
 			return
 		}
-		res := sandbox.Apply(ctx, d.Runner, inst, sandbox.ApplyOptions{
-			Root:      dir,
-			ModuleDir: root,
-			WorkDir:   filepath.Join(d.Home, "sandbox", "eval"),
-		})
 		rel, _ := filepath.Rel(dir, root)
 		prefix := ""
 		if rel != "." {
 			prefix = filepath.ToSlash(rel) + ": "
-		}
-		if !res.Applied || !res.Destroyed {
-			// A failed apply or destroy can leave objects behind that would
-			// collide with the next run of the task: start fresh.
-			_ = sandbox.Stop(ctx, eng)
 		}
 		switch {
 		case res.Applied:
