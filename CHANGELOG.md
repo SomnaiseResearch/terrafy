@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The agent action (`SomnaiseResearch/terrafy/agent`): a comment with `@terrafy` by someone with write access makes
+  Terrafy work on the pull request or issue in CI, check its changes with the quality gate, push them (on an issue to
+  a new branch with a pull request) and reply. It never runs on pull requests from forks, never commits state, plans or
+  `.terraform`, and never applies. An example workflow is in `docs/examples/terrafy-agent.yml`.
+
 ## [0.3.0] - 2026-12-15
 
 Terrafy now explains plans by their cause, rehearses a change on top of the deployed version, proves with mutants that

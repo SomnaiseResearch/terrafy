@@ -1,0 +1,37 @@
+# Terrafy works on a pull request or an issue when someone with write
+# access writes @terrafy in a comment, for example
+# "@terrafy fix the failing checks" or "@terrafy add a lifecycle rule".
+# Put the model provider's key into a repository secret first.
+name: Terrafy agent
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: terrafy-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  terrafy:
+    if: contains(github.event.comment.body, '@terrafy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      # v0.4.0 is the first release with the agent action. In your own
+      # workflows pin the commit SHA of the release, as for every action.
+      - uses: SomnaiseResearch/terrafy/agent@v0.4.0
+        with:
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          model: anthropic/claude-opus-5-5
