@@ -26,8 +26,10 @@ type commandRefs struct {
 // separators, redirections and = end a word.
 var refWordRE = regexp.MustCompile("[^\\s'\"`;|&<>()=]+")
 
-// topLevelDirs appear as arguments that are patterns or delimiters far more
-// often than as file accesses (tr '/' '_', grep "/etc" .).
+// topLevelDirs appear as text far more often than as file accesses
+// (tr '/' '_', grep '/etc' main.tf): they count only where a command
+// takes them as files to read or list (grep -r AKIA /home, find /), see
+// dirOperands.
 var topLevelDirs = map[string]bool{
 	"/": true, "/etc": true, "/tmp": true, "/var": true, "/usr": true, "/opt": true, "/bin": true, "/sbin": true,
 	"/dev": true, "/private": true, "/Users": true, "/home": true, "/Library": true, "/System": true,
@@ -136,13 +138,57 @@ func analyzeRefs(env *Env, command string, an shellsafe.Analysis) commandRefs {
 		}
 	}
 
+	reads := dirOperands(an)
 	for _, p := range refs.files {
-		if harmlessPaths[p] || topLevelDirs[p] || withinReal(env, p) {
+		if harmlessPaths[p] || (topLevelDirs[p] && !reads[p]) || withinReal(env, p) {
 			continue
 		}
 		refs.outside = append(refs.outside, p)
 	}
 	return refs
+}
+
+// textOnly are commands that take a top-level directory as text or only
+// look at its name, never reading or listing it.
+var textOnly = map[string]bool{
+	"tr": true, "sed": true, "awk": true, "gawk": true, "cut": true, "echo": true, "printf": true,
+	"basename": true, "dirname": true, "realpath": true, "test": true, "[": true, "[[": true, "expr": true, "mktemp": true,
+}
+
+// grepLike commands take a pattern as their first operand unless -e or -f
+// gives it.
+var grepLike = map[string]bool{"grep": true, "egrep": true, "fgrep": true, "rg": true, "ag": true, "ack": true}
+
+// dirOperands returns the top-level directories that commands take as
+// files to read or list. Unknown commands count as reading; a misread
+// option value only makes a word count, so errors lead to a question.
+func dirOperands(an shellsafe.Analysis) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range an.Commands {
+		if len(c.Args) == 0 || textOnly[filepath.Base(c.Args[0])] {
+			continue
+		}
+		pattern := grepLike[filepath.Base(c.Args[0])]
+		for _, a := range c.Args[1:] {
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "ef") ||
+				strings.HasPrefix(a, "--regexp") || strings.HasPrefix(a, "--file") {
+				pattern = false // the pattern comes from an option
+			}
+		}
+		for _, a := range c.Args[1:] {
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
+			if pattern {
+				pattern = false
+				continue
+			}
+			if p := filepath.Clean(a); topLevelDirs[p] {
+				out[p] = true
+			}
+		}
+	}
+	return out
 }
 
 // expandVars replaces $HOME, ${HOME}, $PWD and ${PWD}, the variables

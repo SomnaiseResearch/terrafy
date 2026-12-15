@@ -191,3 +191,26 @@ func TestReadFollowsSymlinkForChecks(t *testing.T) {
 		t.Errorf("symlink target not checked: paths %v outside %v", a.Paths, a.Outside)
 	}
 }
+
+// TestTopLevelDirsAsOperands: a top-level directory that a command
+// searches or lists is outside the project; on Linux grep -r AKIA /home
+// ran without asking. As text (tr '/' '_', a grep pattern) it is not.
+func TestTopLevelDirsAsOperands(t *testing.T) {
+	root := t.TempDir()
+	env := &Env{Root: root, WorkDir: root}
+	describe := func(cmd string) Action {
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		a, _ := BashTool{}.Describe(env, in)
+		return a
+	}
+	for _, cmd := range []string{"grep -r AKIA /usr", "grep -rn -e AKIA /usr", "find / -name '*.pem'", "ls /", "du -sh /usr", "tar -czf x.tgz /usr", "rg AKIA /usr"} {
+		if a := describe(cmd); len(a.Outside) == 0 {
+			t.Errorf("%s: not outside", cmd)
+		}
+	}
+	for _, cmd := range []string{"tr '/' '_' < notes.txt", "grep '/usr' main.tf", "grep -n /usr main.tf", "test -d /usr", "cut -d/ -f2 main.tf", "sed 's|/usr|/opt|' main.tf"} {
+		if a := describe(cmd); len(a.Outside) > 0 {
+			t.Errorf("%s: outside %v", cmd, a.Outside)
+		}
+	}
+}

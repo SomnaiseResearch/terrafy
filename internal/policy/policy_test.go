@@ -734,7 +734,13 @@ func TestSubstitutionIsBounded(t *testing.T) {
 			}
 		}
 	}
-	if d := time.Since(start); d > 5*time.Second {
+	// Bounded work takes under a second; unbounded work would take hours.
+	// The race detector slows this code about eight times.
+	limit := 5 * time.Second
+	if raceEnabled {
+		limit *= 8
+	}
+	if d := time.Since(start); d > limit {
 		t.Errorf("took %s", d)
 	}
 }
