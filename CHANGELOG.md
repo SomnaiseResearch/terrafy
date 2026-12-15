@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   and applies the working tree on top of that state, plans once more and destroys everything. It shows what a change does
   to infrastructure that already exists: forced replacements, failures only an apply finds, perpetual diffs. Exit code 2
   when the change replaces or deletes something critical or fails to apply.
+- TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
+  DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
+  snapshot, so a destroy also takes its automated backups.
 - Mutation testing for Terraform: `tf_test_mutate` breaks a module on purpose in a scratch copy (a CIDR opened to
   0.0.0.0/0, a security setting turned off, a variable validation removed, other booleans flipped), runs its `terraform
   test` files on each mutant and reports the mutation score and the mistakes no test noticed. It refuses tests that would
