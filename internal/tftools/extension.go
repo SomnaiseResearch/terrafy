@@ -3,6 +3,7 @@ package tftools
 import (
 	"context"
 	"fmt"
+	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +63,9 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	if note := terragruntNote(a.Root); note != "" {
 		in.WorkspaceMap += "\n" + note
 	}
+	if note := remoteRunNote(ws); note != "" {
+		in.WorkspaceMap += "\n" + note
+	}
 	return nil
 }
 
@@ -111,4 +115,23 @@ func (x *extension) Close() error { return nil }
 // EngineOf returns the engine of a session (for commands and the UI).
 func EngineOf(a *app.App) *Engine {
 	return NewEngine(a.Root, a.Home, a.Cfg, a.Facts.Terraform)
+}
+
+// remoteRunNote explains modules whose runs happen in HCP Terraform or
+// Terraform Enterprise (a cloud block or the remote backend).
+func remoteRunNote(ws *terraform.Workspace) string {
+	var dirs []string
+	for _, m := range ws.Modules {
+		if m.Backend == "cloud" || m.Backend == "remote" {
+			dirs = append(dirs, m.Rel)
+		}
+	}
+	if len(dirs) == 0 {
+		return ""
+	}
+	sort.Strings(dirs)
+	return fmt.Sprintf("HCP Terraform: %s run in HCP Terraform or Terraform Enterprise (cloud block or remote backend). "+
+		"tf_plan there starts a speculative remote run with the user's terraform login credentials, its variables live in the "+
+		"workspace, and applies happen in HCP Terraform, never from here. The quality gate's checks run locally as usual.",
+		strings.Join(dirs, ", "))
 }

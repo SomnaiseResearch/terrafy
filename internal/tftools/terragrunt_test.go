@@ -1,6 +1,7 @@
 package tftools
 
 import (
+	"github.com/SomnaiseResearch/terra/internal/terraform"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,5 +25,19 @@ func TestTerragruntNote(t *testing.T) {
 	note := terragruntNote(root)
 	if !strings.Contains(note, "Terragrunt: 2 file(s) (live/dev/app/terragrunt.hcl, live/prod/app/terragrunt.hcl). tf_plan and tf_validate") {
 		t.Fatalf("note: %s", note)
+	}
+}
+
+func TestRemoteRunNote(t *testing.T) {
+	ws := &terraform.Workspace{Modules: []*terraform.Module{
+		{Rel: "envs/prod", Backend: "cloud"},
+		{Rel: "envs/dev", Backend: "s3"},
+	}}
+	note := remoteRunNote(ws)
+	if !strings.Contains(note, "HCP Terraform: envs/prod run in HCP Terraform") || strings.Contains(note, "envs/dev") {
+		t.Fatalf("note: %s", note)
+	}
+	if remoteRunNote(&terraform.Workspace{}) != "" {
+		t.Error("note without remote runs")
 	}
 }
