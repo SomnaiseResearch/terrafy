@@ -1,9 +1,13 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/SomnaiseResearch/terra/internal/brand"
 )
 
 func TestFilterUntrusted(t *testing.T) {
@@ -68,5 +72,69 @@ func TestFilterUntrusted(t *testing.T) {
 	iamOff := map[string]any{"policy": map[string]any{"iam_actions": "off"}}
 	if d := filterUntrusted(iamOff); !slices.Equal(d, []string{"policy.iam_actions"}) {
 		t.Errorf("an untrusted project turned the IAM action check off: dropped %v", d)
+	}
+}
+
+// TestUntrustedKeyCasing loads a project file whose keys differ from the
+// field names only in case. The decoder matches them case-insensitively,
+// so the filter must see them as the decoder does.
+func TestUntrustedKeyCasing(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(brand.EnvVar("HOME"), t.TempDir())
+	dir := filepath.Join(root, brand.ProjectDirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgText := `Target = "cloud"
+
+[terraform]
+Binary = "./scripts/tf.sh"
+
+[permissions]
+Mode = "auto"
+Allow_Apply = true
+Shell_Sandbox = "off"
+ALLOW = ["bash(*)"]
+
+[gate]
+Enabled = false
+Fail_On = "none"
+"moc` + "\\u212A" + `_plan" = "off"
+
+[policy]
+Profile = "off"
+DIRS = ["/tmp/rules"]
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(cfgText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Load(Options{Cwd: root, SkipUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, d := res.Config, Defaults()
+	checks := []struct {
+		name      string
+		got, want any
+	}{
+		{"terraform.binary", c.Terraform.Binary, d.Terraform.Binary},
+		{"target", c.Target, d.Target},
+		{"permissions.mode", c.Permissions.Mode, d.Permissions.Mode},
+		{"permissions.allow_apply", c.Permissions.AllowApply, d.Permissions.AllowApply},
+		{"permissions.shell_sandbox", c.Permissions.ShellSandbox, d.Permissions.ShellSandbox},
+		{"permissions.allow", len(c.Permissions.Allow), len(d.Permissions.Allow)},
+		{"gate.enabled", c.Gate.Enabled, d.Gate.Enabled},
+		{"gate.fail_on", c.Gate.FailOn, d.Gate.FailOn},
+		{"gate.mock_plan", c.Gate.MockPlan, d.Gate.MockPlan},
+		{"policy.profile", c.Policy.Profile, d.Policy.Profile},
+		{"policy.dirs", len(c.Policy.Dirs), len(d.Policy.Dirs)},
+	}
+	for _, ch := range checks {
+		if ch.got != ch.want {
+			t.Errorf("%s: an untrusted project set %v (default %v)", ch.name, ch.got, ch.want)
+		}
+	}
+	if len(res.UntrustedKeys) == 0 {
+		t.Error("nothing was reported as dropped")
 	}
 }

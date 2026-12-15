@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -146,6 +147,7 @@ func Load(opts Options) (*Result, error) {
 		if err := toml.Unmarshal(data, &m); err != nil {
 			return fmt.Errorf("parse %s: %w", path, err)
 		}
+		canonicalKeys(m, configType)
 		if isProject && !trusted {
 			layer.Dropped = filterUntrusted(m)
 			res.UntrustedKeys = append(res.UntrustedKeys, layer.Dropped...)
@@ -309,6 +311,110 @@ func filterUntrusted(m map[string]any) []string {
 	}
 	slices.Sort(dropped)
 	return dropped
+}
+
+var configType = reflect.TypeFor[Config]()
+
+// canonicalKeys renames every key that names a field of t to the field's
+// own name. The decoder matches keys to fields case-insensitively (it
+// compares strings.ToLower of both), so "Binary" sets terraform.binary;
+// the untrusted filter and the list handling compare exact names and must
+// see the keys as the decoder will. Map keys (provider, hook and server
+// names) are left alone. When two keys name the same field, the exact one
+// wins.
+func canonicalKeys(m map[string]any, t reflect.Type) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Map:
+		for _, v := range m {
+			canonicalValue(v, t.Elem())
+		}
+	case reflect.Struct:
+		fields := tomlFields(t)
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			f, ok := fields[strings.ToLower(k)]
+			if !ok {
+				continue
+			}
+			v := m[k]
+			if k != f.name {
+				delete(m, k)
+				if _, exact := m[f.name]; exact {
+					continue
+				}
+				m[f.name] = v
+			}
+		}
+		for _, f := range fields {
+			if v, ok := m[f.name]; ok {
+				canonicalValue(v, f.typ)
+			}
+		}
+	}
+}
+
+func canonicalValue(v any, t reflect.Type) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		canonicalKeys(x, t)
+	case []any:
+		if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+			for _, e := range x {
+				canonicalValue(e, t.Elem())
+			}
+		}
+	}
+}
+
+type tomlField struct {
+	name string
+	typ  reflect.Type
+}
+
+// tomlFields maps the lowercased key of every field of t to the field, the
+// way the decoder names them: the toml tag, or the Go name without one.
+func tomlFields(t reflect.Type) map[string]tomlField {
+	out := map[string]tomlField{}
+	for f := range t.Fields() {
+		if !f.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
+		if name == "-" {
+			continue
+		}
+		if f.Anonymous && name == "" {
+			ft := f.Type
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct {
+				for k, v := range tomlFields(ft) {
+					if _, ok := out[k]; !ok {
+						out[k] = v
+					}
+				}
+				continue
+			}
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if _, ok := out[strings.ToLower(name)]; !ok {
+			out[strings.ToLower(name)] = tomlField{name: name, typ: f.Type}
+		}
+	}
+	return out
 }
 
 // collectLists records accumulating list values of one layer.
