@@ -565,7 +565,8 @@ type ScanTool struct{ E *Engine }
 func (ScanTool) Name() string { return "scan" }
 func (ScanTool) Description() string {
 	return "Scan a module with the built-in policy pack and the installed scanners. By default the fast set runs (policy pack, TFLint, " +
-		"Trivy: the same as the quality gate); deep=true adds checkov and KICS, which take much longer. Findings of different tools " +
+		"Trivy: the same as the quality gate, which runs it anyway when the turn ends); deep=true adds checkov and KICS, which take a minute or more: " +
+		"use deep only when the user asks for a full security review or audit. Findings of different tools " +
 		"about the same issue are merged and ranked by severity; high ratings from a single scanner are marked advisory. Fix the " +
 		"configuration rather than suppressing findings."
 }
@@ -573,7 +574,7 @@ func (ScanTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "dir":{"type":"string"},
 "tools":{"type":"array","items":{"type":"string","enum":["policy","trivy","checkov","tflint","kics","tfsec","terrascan"]},"description":"Exactly these scanners"},
-"deep":{"type":"boolean","description":"Run every installed scanner, including the slow checkov and KICS"},
+"deep":{"type":"boolean","description":"Run every installed scanner, including the slow checkov and KICS (a minute or more); only for a full review the user asked for"},
 "min_severity":{"type":"string","enum":["critical","high","medium","low","info"],"description":"default low"},
 "files":{"type":"array","items":{"type":"string"},"description":"Only report findings in these files (relative to dir)"}},
 "additionalProperties":false}`)
