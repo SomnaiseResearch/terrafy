@@ -6,16 +6,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/SomnaiseResearch/terra/internal/terraform"
 )
 
-// existingFor describes what exists before the current change of dir:
-// the local state file when there is one, else the module as of the last
-// git commit, else the files as they were when this turn began.
+// existingFor describes what exists before the current change of dir: the
+// local state file when the module keeps its state there, else what the
+// module declared at the git base revision together with the files as they
+// were when this turn began. Both count: a module first written in an
+// earlier turn is not in git yet, and a commit made in this turn moves
+// HEAD past the objects the turn removed.
 func (g *Gate) existingFor(ctx context.Context, dir string) (terraform.Existing, bool) {
-	if st := filepath.Join(dir, "terraform.tfstate"); fileExists(st) {
+	if st := filepath.Join(dir, "terraform.tfstate"); fileExists(st) && !remoteBackend(dir) {
 		if ex, err := terraform.ExistingFromState(st); err == nil {
 			return ex, true
 		}
@@ -24,9 +28,25 @@ func (g *Gate) existingFor(ctx context.Context, dir string) (terraform.Existing,
 	if ref == "" {
 		ref = "HEAD"
 	}
-	if ex, ok := gitExisting(ctx, dir, ref); ok {
-		return ex, true
+	ex, ok := gitExisting(ctx, dir, ref)
+	if session, sok := g.sessionExisting(dir); sok {
+		if !ok || (len(ex.Resources) == 0 && len(ex.Instances) == 0) {
+			return session, true
+		}
+		ex = mergeExisting(ex, session)
 	}
+	return ex, ok || len(ex.Resources) > 0 || len(ex.Instances) > 0
+}
+
+// remoteBackend reports whether the module keeps its state elsewhere: a
+// terraform.tfstate left next to it is then stale, not the truth.
+func remoteBackend(dir string) bool {
+	m, err := terraform.ScanModule(dir)
+	return err == nil && m.Backend != "" && m.Backend != "local"
+}
+
+// sessionExisting is the module as it was when this turn began.
+func (g *Gate) sessionExisting(dir string) (terraform.Existing, bool) {
 	if g.Env == nil || g.Env.Checkpoints == nil {
 		return terraform.Existing{}, false
 	}
@@ -52,6 +72,29 @@ func (g *Gate) existingFor(ctx context.Context, dir string) (terraform.Existing,
 	return terraform.ExistingFromSources("session", files), true
 }
 
+// mergeExisting adds what only b knows to a.
+func mergeExisting(a, b terraform.Existing) terraform.Existing {
+	if a.Resources == nil {
+		a.Resources = map[string]string{}
+	}
+	for addr, mode := range b.Resources {
+		if _, ok := a.Resources[addr]; !ok {
+			a.Resources[addr] = mode
+		}
+	}
+	for _, inst := range b.Instances {
+		if !slices.Contains(a.Instances, inst) {
+			a.Instances = append(a.Instances, inst)
+		}
+	}
+	for _, mod := range b.Modules {
+		if !slices.Contains(a.Modules, mod) {
+			a.Modules = append(a.Modules, mod)
+		}
+	}
+	return a
+}
+
 // gitExisting reads the module's .tf files at the git revision ref.
 func gitExisting(ctx context.Context, dir, ref string) (terraform.Existing, bool) {
 	real, err := filepath.EvalSymlinks(dir)
@@ -74,7 +117,8 @@ func gitExisting(ctx context.Context, dir, ref string) (terraform.Existing, bool
 	if rel != "." {
 		prefix = filepath.ToSlash(rel) + "/"
 	}
-	args := []string{"-C", root, "ls-tree", "--name-only", ref}
+	// -z: names with non-ASCII characters come unquoted, as git show needs.
+	args := []string{"-C", root, "ls-tree", "-z", "--name-only", ref}
 	if prefix != "" {
 		args = append(args, "--", prefix) // git rejects an empty pathspec
 	}
@@ -83,7 +127,7 @@ func gitExisting(ctx context.Context, dir, ref string) (terraform.Existing, bool
 		return terraform.Existing{}, false // no commits yet
 	}
 	files := map[string][]byte{}
-	for _, name := range strings.Split(strings.TrimSpace(string(list)), "\n") {
+	for _, name := range strings.Split(string(list), "\x00") {
 		if !strings.HasSuffix(name, ".tf") {
 			continue
 		}
