@@ -60,6 +60,19 @@ type Input struct {
 	Outputs []Output `json:"outputs"`
 	// Backends lists backend blocks (configuration only).
 	Backends []Backend `json:"backends"`
+	// Providers lists provider configuration blocks (configuration only).
+	Providers []Provider `json:"providers"`
+}
+
+// Provider is one provider block with its known argument values.
+type Provider struct {
+	Name    string         `json:"name"`
+	Alias   string         `json:"alias,omitempty"`
+	Address string         `json:"address"`
+	File    string         `json:"file"`
+	Line    int            `json:"line"`
+	Values  map[string]any `json:"values"`
+	Unknown []string       `json:"unknown,omitempty"`
 }
 
 // Output is one output block; Value is the known value as a string or the
@@ -173,6 +186,15 @@ func FromConfig(dir string) (*Input, error) {
 	for _, f := range files {
 		for _, b := range f.body.Blocks {
 			switch {
+			case b.Type == "provider" && len(b.Labels) == 1:
+				pv := Provider{Name: b.Labels[0], Address: "provider." + b.Labels[0], File: f.name, Line: b.TypeRange.Start.Line}
+				pv.Values, pv.Unknown = bodyValues(b.Body, ctx, map[string][]string{}, "")
+				if a, ok := pv.Values["alias"].(string); ok && a != "" {
+					pv.Alias = a
+					pv.Address += "." + a
+				}
+				in.Providers = append(in.Providers, pv)
+				continue
 			case b.Type == "moved":
 				in.Moved = append(in.Moved, Move{From: traversalText(b.Body.Attributes["from"]), To: traversalText(b.Body.Attributes["to"])})
 				continue

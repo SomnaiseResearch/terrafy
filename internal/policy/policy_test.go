@@ -301,3 +301,92 @@ resource "aws_s3_bucket_acl" "enforced" {
 		}
 	}
 }
+
+func TestSecretsInCode(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+variable "db_password" {
+  type      = string
+  sensitive = true
+}
+
+provider "aws" {
+  region     = "eu-central-1"
+  access_key = "AKIAIOSFODNN7EXAMPLE"
+}
+
+resource "random_password" "db" {
+  length = 24
+}
+
+resource "aws_db_instance" "literal" {
+  password = "SuperSecret123!"
+}
+
+resource "aws_db_instance" "generated" {
+  password = random_password.db.result
+}
+
+resource "aws_db_instance" "variable" {
+  password = var.db_password
+}
+
+resource "aws_db_instance" "managed" {
+  manage_master_user_password = true
+}
+
+resource "azurerm_kubernetes_cluster" "aks" {
+  windows_profile {
+    admin_username = "azureuser"
+    admin_password = "P@ssw0rd-in-code"
+  }
+}
+
+resource "aws_ssm_parameter" "plain" {
+  name  = "/app/region"
+  type  = "String"
+  value = "eu-central-1"
+}
+
+resource "aws_ssm_parameter" "secret" {
+  name  = "/app/token"
+  type  = "SecureString"
+  value = "abc123"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		if strings.HasPrefix(f.ID, "TFY-GEN") {
+			got[f.ID+" "+f.Address] = true
+		}
+	}
+	for want, should := range map[string]bool{
+		"TFY-GEN-002 provider.aws":                   true,
+		"TFY-GEN-001 aws_db_instance.literal":        true,
+		"TFY-GEN-001 azurerm_kubernetes_cluster.aks": true,
+		"TFY-GEN-001 aws_ssm_parameter.secret":       true,
+		"TFY-GEN-001 aws_db_instance.generated":      false,
+		"TFY-GEN-001 aws_db_instance.variable":       false,
+		"TFY-GEN-001 aws_db_instance.managed":        false,
+		"TFY-GEN-001 aws_ssm_parameter.plain":        false,
+	} {
+		if got[want] != should {
+			t.Errorf("%s: finding = %v, want %v (all: %v)", want, got[want], should, got)
+		}
+	}
+}

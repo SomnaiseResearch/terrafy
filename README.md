@@ -51,7 +51,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 
   The interface shows the stages live. Terrafy keeps working until blocking findings are fixed, for at most three rounds by default.
 - **Security that serves the goal.**
-  - 45 Rego policies run in process. Almost all of them implement a CIS Foundations Benchmark control; a few catch configurations the cloud rejects at apply time, such as an S3 ACL on a bucket that disables ACLs. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
+  - 47 Rego policies run in process. Almost all of them implement a CIS Foundations Benchmark control; a few catch configurations the cloud rejects at apply time, such as an S3 ACL on a bucket that disables ACLs, and secrets or credentials written into the code. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
   - Functional errors come first and high findings block. Medium and low findings are suggestions.
   - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix".
 - **Honest fixes.** Suppressions need a reason, and findings that appear after a fix are flagged as possible regressions.
