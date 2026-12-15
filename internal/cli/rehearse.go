@@ -42,6 +42,11 @@ func newRehearseCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// git names the top level with symlinks resolved (/private/var on
+			// macOS), so the module path must be resolved the same way.
+			if real, err := filepath.EvalSymlinks(abs); err == nil {
+				abs = real
+			}
 			e, _, err := engineFor(ctx, top)
 			if err != nil {
 				return err

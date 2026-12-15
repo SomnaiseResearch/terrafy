@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   history (lineage), or is older than a serial Terrafy saw before, `tf_plan` and `terrafy plan` say so first, and the
   approval of a real apply lists it. A plan against an older copy of the state destroys or recreates what was deployed
   since; only the lineage and serial are read.
+- `terrafy explain plan.json --base origin/main` groups a plan's changes by their cause in the branch: a changed
+  resource block, a variable or local they use (through other locals and `.tfvars` files too), a module call's inputs or
+  a local module's source. Changes nothing in the branch explains come first and make it exit with 2.
 - Workflows the agent writes are checked right away (TFY-CI-001 to 007): actions not pinned to a commit, long-lived
   cloud keys instead of OIDC, `terraform init` without `-lockfile=readonly`, applies on pull request triggers, a
   `pull_request_target` checkout of the pull request's code, jobs without token permissions, and applies without a saved
@@ -61,6 +64,8 @@ All notable changes to this project are documented here. The format follows
   plan-only tests. The security and database skills no longer suggest secret manager data sources.
 ### Fixed
 
+- `terrafy rehearse` resolves symlinks in the module path before comparing it with the repository (on macOS `/var` is
+  `/private/var`), which made the module look outside the repository.
 - `tf_init` says when the lock file has checksums only for this machine's platform, which the interface hid: init
   on a Linux CI runner then fails its checksum check. The result names the `terraform providers lock` command for the
   other platforms.
