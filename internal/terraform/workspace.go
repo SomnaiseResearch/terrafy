@@ -454,7 +454,7 @@ func (ws *Workspace) Map(budget int) string {
 	for _, m := range ws.Modules {
 		res += len(m.Resources)
 	}
-	fmt.Fprintf(&b, "%d Terraform modules, %d resources.\n", len(ws.Modules), res)
+	fmt.Fprintf(&b, "%s, %s.\n", plural(len(ws.Modules), "Terraform module"), plural(res, "resource"))
 	for _, m := range ws.Modules {
 		if budget > 0 && b.Len() > budget {
 			fmt.Fprintf(&b, "[map truncated; use tf_map for details]\n")

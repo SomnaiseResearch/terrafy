@@ -182,3 +182,15 @@ func TestSchemaCommandSpeaksToPeople(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// TestPolicyCountsOneResource: the policy header says "1 resource".
+func TestPolicyCountsOneResource(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("resource \"terraform_data\" \"x\" {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCmd(t, newPolicyCmd(), dir)
+	if err != nil || !strings.Contains(out, "profile cis  ·  1 resource\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

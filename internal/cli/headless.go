@@ -132,7 +132,7 @@ func (h *headless) emit(e agent.Event) {
 			} else {
 				head := fmt.Sprintf("  ◎ goal not yet (round %d of %d): ", e.GoalRound+1, e.GoalMax)
 				if e.GoalRound >= e.GoalMax {
-					head = fmt.Sprintf("  ◎ goal not achieved after %d rounds: ", e.GoalMax)
+					head = fmt.Sprintf("  ◎ goal not achieved after %d %s: ", e.GoalMax, plural(e.GoalMax, "round", "rounds"))
 				}
 				lipgloss.Fprintln(h.err, t.Fg(t.Warning).Render(head)+e.Text)
 			}

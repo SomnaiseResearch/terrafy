@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
@@ -31,5 +32,15 @@ func TestUnfinishedRuns(t *testing.T) {
 		if got := h.unfinished(c.goal) != ""; got != c.want {
 			t.Errorf("%s: unfinished = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// TestGoalOfOneRound: a goal with one round left says "after 1 round".
+func TestGoalOfOneRound(t *testing.T) {
+	var errOut strings.Builder
+	h := &headless{format: "text", out: io.Discard, err: &errOut}
+	h.emit(agent.Event{Kind: agent.EvGoal, Text: "tests fail", GoalRound: 1, GoalMax: 1})
+	if !strings.Contains(errOut.String(), "goal not achieved after 1 round: tests fail") {
+		t.Fatalf("got %q", errOut.String())
 	}
 }

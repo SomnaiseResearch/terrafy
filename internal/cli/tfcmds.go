@@ -303,20 +303,22 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
 			if asJSON {
 				data, _ := json.MarshalIndent(fs, "", "  ")
-				fmt.Println(string(data))
+				fmt.Fprintln(out, string(data))
 				return nil
 			}
 			t := ui.Current()
-			lipgloss.Println(t.Title.Render("Policy") + t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d resources", profile, len(in.Resources))))
+			n := len(in.Resources)
+			lipgloss.Fprintln(out, t.Title.Render("Policy")+t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d %s", profile, n, plural(n, "resource", "resources"))))
 			for _, f := range fs {
 				sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
-				lipgloss.Println("  " + sev + " " + f.ID + "  " + f.Title)
-				lipgloss.Println(t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
+				lipgloss.Fprintln(out, "  "+sev+" "+f.ID+"  "+f.Title)
+				lipgloss.Fprintln(out, t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
 			}
 			if len(fs) == 0 {
-				lipgloss.Println(t.Fg(t.Success).Render("  ✓ no policy violations"))
+				lipgloss.Fprintln(out, t.Fg(t.Success).Render("  ✓ no policy violations"))
 			}
 			return nil
 		},

@@ -45,7 +45,7 @@ func (t MapTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 		if len(ws.Modules) == 0 {
 			return &tools.Result{Content: "No Terraform files in this project yet.", Summary: "no modules"}
 		}
-		return &tools.Result{Content: ws.Map(0), Summary: fmt.Sprintf("%d modules", len(ws.Modules))}
+		return &tools.Result{Content: ws.Map(0), Summary: plural(len(ws.Modules), "module")}
 	}
 	_, m, err := t.E.ModuleDir(env, in.Dir)
 	if err != nil {
@@ -673,4 +673,12 @@ func mainProvider(m *terraform.Module) string {
 		}
 	}
 	return ""
+}
+
+// plural writes a count with its noun: 1 module, 2 modules.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

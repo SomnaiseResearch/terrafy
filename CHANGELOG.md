@@ -100,6 +100,8 @@ All notable changes to this project are documented here. The format follows
 - `terrafy check` prints the report without the guidance written for the agent, `terrafy schema` without the note
   that tells the agent not to fetch the schema again, and a suppression in a `terrafy review` summary asks the
   reviewer to check its reason instead of saying "Make sure the user agrees."
+- Counts of one are singular: "1 Terraform module, 1 resource" in the workspace map, "1 module", "1 resource" in
+  `terrafy policy`, "Stopped after 1 model request" and "after 1 round" for the quality gate and goals.
 
 ## [0.1.0] - 2026-12-15
 

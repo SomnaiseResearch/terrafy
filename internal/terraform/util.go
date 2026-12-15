@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,4 +83,12 @@ func Suggest(name string, candidates []string, n int) []string {
 		out = append(out, list[i].s)
 	}
 	return out
+}
+
+// plural writes a count with its noun: 1 resource, 2 resources.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
