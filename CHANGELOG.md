@@ -34,6 +34,9 @@ All notable changes to this project are documented here. The format follows
   Terrafy work on the pull request or issue in CI, check its changes with the quality gate, push them (on an issue to
   a new branch with a pull request) and reply. It never runs on pull requests from forks, never commits state, plans or
   `.terraform`, and never applies. An example workflow is in `docs/examples/terrafy-agent.yml`.
+- `terrafy drift`: refresh-only plans in every root module report each object changed outside Terraform with its risk
+  and what the next apply would do; exit code 2 on drift. `--issue` keeps one GitHub issue labelled drift up to date
+  and closes it when the drift is gone; `docs/examples/terrafy-drift.yml` runs it daily with a read-only OIDC role.
 - `terrafy mcp serve`: Terrafy's checks for Claude Code, Cursor, Codex or any MCP client over standard input and
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
