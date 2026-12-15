@@ -24,9 +24,10 @@ func iamActionFindings(ctx context.Context, in *policy.Input) []string {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	problems, err := iamref.New(filepath.Join(evalHome(), "cache", "iam-reference")).Check(cctx, actions)
-	if err != nil {
-		return nil
+	ref := iamref.New(filepath.Join(evalHome(), "cache", "iam-reference"))
+	problems, err := ref.Check(cctx, actions)
+	if err != nil || ref.Stale() {
+		return nil // unverifiable: an old copy must not fail a run
 	}
 	bad := map[string]bool{}
 	for _, p := range problems {

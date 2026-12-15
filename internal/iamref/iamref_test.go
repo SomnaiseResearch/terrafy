@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SomnaiseResearch/terra/internal/policy"
 )
@@ -180,5 +181,94 @@ func TestLookup(t *testing.T) {
 	}
 	if _, err := ref.Lookup(context.Background(), "s4", "", nil); err == nil {
 		t.Error("unknown prefix accepted")
+	}
+}
+
+// A miss fetches the service again when the copy is older than a few
+// minutes: an action launched today is not reported as wrong.
+func TestCheckRefetchesOnMiss(t *testing.T) {
+	calls := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			var list []map[string]string
+			list = append(list, map[string]string{"service": "s3", "url": srv.URL + "/s3.json"})
+			for i := 0; i < 100; i++ {
+				list = append(list, map[string]string{"service": fmt.Sprintf("svc%d", i), "url": srv.URL + "/none"})
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		case "/s3.json":
+			calls++
+			if calls == 1 {
+				_, _ = w.Write([]byte(`{"Name":"s3","Actions":[{"Name":"GetObject"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"Name":"s3","Actions":[{"Name":"GetObject"},{"Name":"PutNewThing"}]}`))
+		}
+	}))
+	defer srv.Close()
+	old := BaseURL
+	BaseURL = srv.URL + "/"
+	defer func() { BaseURL = old }()
+	dir := t.TempDir()
+	if _, err := New(dir).Check(context.Background(), []string{"s3:GetObject"}); err != nil {
+		t.Fatal(err)
+	}
+	// Age the cached copy beyond the miss threshold.
+	past := time.Now().Add(-20 * time.Minute)
+	_ = os.Chtimes(filepath.Join(dir, "service-s3.json"), past, past)
+	problems, err := New(dir).Check(context.Background(), []string{"s3:PutNewThing", "*:*"})
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("problems %v err %v (calls %d)", problems, err, calls)
+	}
+}
+
+// Without the network an old copy is used and marked stale; an answer that
+// is not the reference is never used or cached.
+func TestStaleAndInvalidAnswers(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer bad.Close()
+	old := BaseURL
+	defer func() { BaseURL = old }()
+	BaseURL = bad.URL + "/"
+	dir := t.TempDir()
+	if _, err := New(dir).Check(context.Background(), []string{"s3:GetObject"}); err == nil {
+		t.Error("an answer that is not the index was used")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "index.json")); err == nil {
+		t.Error("an invalid answer was cached")
+	}
+
+	srv := fakeReference(t)
+	BaseURL = srv.URL + "/"
+	if _, err := New(dir).Check(context.Background(), []string{"s3:GetObject"}); err != nil {
+		t.Fatal(err)
+	}
+	long := time.Now().Add(-48 * time.Hour)
+	for _, f := range []string{"index.json", "service-s3.json"} {
+		_ = os.Chtimes(filepath.Join(dir, f), long, long)
+	}
+	BaseURL = "http://127.0.0.1:9/"
+	ref := New(dir)
+	problems, err := ref.Check(context.Background(), []string{"s3:GetObjekt"})
+	if err != nil || len(problems) != 1 || !ref.Stale() {
+		t.Errorf("offline with an old copy: problems %v err %v stale %v", problems, err, ref.Stale())
+	}
+}
+
+func TestExtractionSkipsConditionKeysAndComments(t *testing.T) {
+	src := `jsonencode({
+    Statement = [{
+      # Action = "s3:Bogus"
+      Action    = ["s3:GetObject"]
+      Condition = { StringEquals = { "aws:ResourceTag/Action" = "deploy" } }
+    }]
+  })`
+	got := sourceActions(src)
+	if len(got) != 1 || got[0] != "s3:GetObject" {
+		t.Errorf("actions %v", got)
 	}
 }

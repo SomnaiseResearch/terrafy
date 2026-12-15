@@ -107,13 +107,19 @@ func jsonActions(text string) []string {
 }
 
 // actionListRE finds Action = [...] or "Action": "..." in HCL or JSON
-// source. Case-sensitive and anchored on a non-identifier character, so
-// arguments such as default_action do not match.
-var actionListRE = regexp.MustCompile(`(?s)(?:^|[^A-Za-z0-9_])"?(?:Not)?Action"?\s*[=:]\s*(\[[^\]]*\]|"[^"]*")`)
+// source. Case-sensitive, and the key must start a line or follow {, a
+// comma or a bracket, so default_action and condition keys such as
+// "aws:ResourceTag/Action" do not match.
+var actionListRE = regexp.MustCompile(`(?s)(?:^|[\s{,(\[])"?(?:Not)?Action"?\s*[=:]\s*(\[[^\]]*\]|"[^"]*")`)
 var quotedRE = regexp.MustCompile(`"([^"]*)"`)
+
+// commentLineRE matches whole HCL comment lines, which may mention actions
+// that are not part of the policy.
+var commentLineRE = regexp.MustCompile(`(?m)^\s*(#|//).*$`)
 
 // sourceActions returns the literal actions in policy source text.
 func sourceActions(src string) []string {
+	src = commentLineRE.ReplaceAllString(src, "")
 	var out []string
 	for _, m := range actionListRE.FindAllStringSubmatch(src, -1) {
 		for _, q := range quotedRE.FindAllStringSubmatch(m[1], -1) {

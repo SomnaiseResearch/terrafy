@@ -34,9 +34,19 @@ type Ref struct {
 	CacheDir string
 	Client   *http.Client
 
-	mu       sync.Mutex
-	index    map[string]string // service prefix -> URL
-	services map[string]*Service
+	mu        sync.Mutex
+	index     map[string]string // service prefix -> URL
+	services  map[string]*Service
+	refreshed map[string]bool // services fetched again after a miss
+	stale     bool            // some data came from an old copy after a failed fetch
+}
+
+// Stale reports whether a check used an old copy because the reference
+// could not be fetched: its findings may be outdated.
+func (r *Ref) Stale() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stale
 }
 
 // Service is one service's actions and the actions its operations need.
@@ -62,12 +72,22 @@ func New(cacheDir string) *Ref {
 	return &Ref{CacheDir: cacheDir, Client: &http.Client{Timeout: 8 * time.Second}}
 }
 
-func (r *Ref) fetch(ctx context.Context, url, cacheName string) ([]byte, error) {
+// fetch returns the document at url, from the cache when it is younger
+// than fresh. valid decides whether an answer may be used and cached.
+func (r *Ref) fetch(ctx context.Context, url, cacheName string, fresh time.Duration, valid func([]byte) bool) ([]byte, error) {
 	path := filepath.Join(r.CacheDir, cacheName)
-	if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) < maxAge {
-		if data, err := os.ReadFile(path); err == nil {
+	if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) < fresh {
+		if data, err := os.ReadFile(path); err == nil && valid(data) {
 			return data, nil
 		}
+	}
+	stale := func(cause error) ([]byte, error) {
+		// An old copy beats no check at all, but its findings are marked.
+		if data, rerr := os.ReadFile(path); rerr == nil && valid(data) {
+			r.stale = true
+			return data, nil
+		}
+		return nil, cause
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -75,37 +95,69 @@ func (r *Ref) fetch(ctx context.Context, url, cacheName string) ([]byte, error) 
 	}
 	resp, err := r.Client.Do(req)
 	if err != nil {
-		// A stale copy beats no check at all.
-		if data, rerr := os.ReadFile(path); rerr == nil {
-			return data, nil
-		}
-		return nil, err
+		return stale(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if data, rerr := os.ReadFile(path); rerr == nil {
-			return data, nil
-		}
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+		return stale(fmt.Errorf("%s: %s", url, resp.Status))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return nil, err
+		return stale(err)
+	}
+	// A proxy or captive portal can answer 200 with something else: never
+	// cache or use an answer that does not look like the reference.
+	if !valid(data) {
+		return stale(fmt.Errorf("%s: unexpected answer", url))
 	}
 	if err := os.MkdirAll(r.CacheDir, 0o755); err == nil {
-		tmp := path + ".tmp"
-		if os.WriteFile(tmp, data, 0o644) == nil {
-			_ = os.Rename(tmp, path)
+		if f, err := os.CreateTemp(r.CacheDir, cacheName+".*.tmp"); err == nil {
+			_, werr := f.Write(data)
+			cerr := f.Close()
+			if werr == nil && cerr == nil {
+				_ = os.Rename(f.Name(), path)
+			} else {
+				_ = os.Remove(f.Name())
+			}
 		}
 	}
 	return data, nil
 }
 
+// validIndex accepts a service list of realistic size.
+func validIndex(data []byte) bool {
+	var list []struct {
+		Service string `json:"service"`
+	}
+	return json.Unmarshal(data, &list) == nil && len(list) >= 100
+}
+
+// validService accepts a service document with actions.
+func validService(data []byte) bool {
+	var doc struct {
+		Actions []struct {
+			Name string `json:"Name"`
+		} `json:"Actions"`
+	}
+	return json.Unmarshal(data, &doc) == nil && len(doc.Actions) > 0 && doc.Actions[0].Name != ""
+}
+
 func (r *Ref) loadIndex(ctx context.Context) error {
+	return r.loadIndexFresh(ctx, maxAge)
+}
+
+func ensure(m map[string]bool) map[string]bool {
+	if m == nil {
+		return map[string]bool{}
+	}
+	return m
+}
+
+func (r *Ref) loadIndexFresh(ctx context.Context, fresh time.Duration) error {
 	if r.index != nil {
 		return nil
 	}
-	data, err := r.fetch(ctx, BaseURL, "index.json")
+	data, err := r.fetch(ctx, BaseURL, "index.json", fresh, validIndex)
 	if err != nil {
 		return err
 	}
@@ -129,6 +181,14 @@ func (r *Ref) loadIndex(ctx context.Context) error {
 // service returns the data of one service prefix, nil when AWS has no
 // service with that prefix.
 func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
+	return r.serviceFresh(ctx, prefix, maxAge)
+}
+
+// missFresh is how old a copy may be before a miss fetches it again: a
+// new action or service should not be reported as wrong for a day.
+const missFresh = 10 * time.Minute
+
+func (r *Ref) serviceFresh(ctx context.Context, prefix string, fresh time.Duration) (*Service, error) {
 	if s, ok := r.services[prefix]; ok {
 		return s, nil
 	}
@@ -136,7 +196,7 @@ func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
 	if !ok {
 		return nil, nil
 	}
-	data, err := r.fetch(ctx, url, "service-"+prefix+".json")
+	data, err := r.fetch(ctx, url, "service-"+prefix+".json", fresh, validService)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +275,7 @@ type Problem struct {
 	Hint    string // what to use instead, when known
 }
 
-var actionRE = regexp.MustCompile(`^([A-Za-z0-9-]+):([A-Za-z0-9*?]+)$`)
+var actionRE = regexp.MustCompile(`^([A-Za-z0-9*?-]+):([A-Za-z0-9*?]+)$`)
 
 // Check returns the actions that the service reference does not know.
 // When the reference cannot be loaded (offline), it returns an error and
@@ -242,21 +302,56 @@ func (r *Ref) Check(ctx context.Context, actions []string) ([]Problem, error) {
 			continue
 		}
 		prefix, name := strings.ToLower(m[1]), m[2]
+		if strings.ContainsAny(prefix, "*?") {
+			continue // *:* and similar match across services
+		}
 		svc, err := r.service(ctx, prefix)
 		if err != nil {
 			return nil, err
 		}
 		if svc == nil {
-			out = append(out, Problem{a, fmt.Sprintf("AWS has no service with the prefix %q", m[1]), "Check the service prefix in the AWS service authorization reference."})
+			// A service launched since the index was fetched: fetch it once more.
+			if !r.refreshed[""] {
+				r.refreshed = ensure(r.refreshed)
+				r.refreshed[""] = true
+				r.index = nil
+				if err := r.loadIndexFresh(ctx, missFresh); err != nil {
+					return nil, err
+				}
+				svc, err = r.service(ctx, prefix)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if svc == nil {
+				out = append(out, Problem{a, fmt.Sprintf("AWS has no service with the prefix %q", m[1]), "Check the service prefix in the AWS service authorization reference."})
+				continue
+			}
+		}
+		known := func() bool {
+			if strings.ContainsAny(name, "*?") {
+				return svc.matchesAny(name)
+			}
+			_, ok := svc.actions[strings.ToLower(name)]
+			return ok
+		}
+		if known() {
 			continue
+		}
+		// An action launched since the copy was fetched: fetch it once more.
+		if !r.refreshed[prefix] {
+			r.refreshed = ensure(r.refreshed)
+			r.refreshed[prefix] = true
+			delete(r.services, prefix)
+			if fresh, err := r.serviceFresh(ctx, prefix, missFresh); err == nil && fresh != nil {
+				svc = fresh
+				if known() {
+					continue
+				}
+			}
 		}
 		if strings.ContainsAny(name, "*?") {
-			if !svc.matchesAny(name) {
-				out = append(out, Problem{a, fmt.Sprintf("%q matches no %s action", a, prefix), ""})
-			}
-			continue
-		}
-		if _, ok := svc.actions[strings.ToLower(name)]; ok {
+			out = append(out, Problem{a, fmt.Sprintf("%q matches no %s action", a, prefix), ""})
 			continue
 		}
 		p := Problem{Action: a, Message: fmt.Sprintf("%q is not an IAM action, so it grants nothing", a)}

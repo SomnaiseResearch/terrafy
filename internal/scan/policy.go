@@ -87,9 +87,16 @@ func iamActionFindings(ctx context.Context, in *policy.Input, dir, cacheDir stri
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	problems, err := iamref.New(cacheDir).Check(cctx, actions)
+	ref := iamref.New(cacheDir)
+	problems, err := ref.Check(cctx, actions)
 	if err != nil {
 		return nil
+	}
+	// Checked against an old copy because the reference could not be
+	// fetched: still worth reporting, but not as a blocker.
+	severity, note := "high", ""
+	if ref.Stale() {
+		severity, note = "medium", " The AWS reference could not be fetched, so this used an older copy and may be out of date."
 	}
 	bad := map[string]iamref.Problem{}
 	for _, p := range problems {
@@ -110,11 +117,11 @@ func iamActionFindings(ctx context.Context, in *policy.Input, dir, cacheDir stri
 		out = append(out, Finding{
 			RuleID:      "TFY-AWS-024",
 			Title:       "IAM action " + u.Action + " does not exist",
-			Severity:    "high",
+			Severity:    severity,
 			File:        filepath.Join(dir, u.File),
 			Line:        u.Line,
 			Resource:    u.Address,
-			Description: p.Message + " (checked against the AWS service authorization reference)",
+			Description: p.Message + " (checked against the AWS service authorization reference)." + note,
 			Resolution:  fix,
 		})
 	}

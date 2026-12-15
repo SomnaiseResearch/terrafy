@@ -169,8 +169,10 @@ An IAM action that AWS does not know grants nothing. The policy passes review an
 
 TFY-AWS-024 checks every action in `aws_iam_policy_document` statements and in JSON policies (`Action` and `NotAction`, also inside a `jsonencode()` that refers to other resources) against the [AWS service authorization reference](https://servicereference.us-east-1.amazonaws.com/), which AWS publishes for programmatic use. Wildcards must match at least one action. The finding names the right action when the wrong one is an API operation, and the closest names for a typo.
 
-- The reference is fetched per service (only the services your policies use) and cached for a day under `~/.terrafy/cache/iam-reference`.
-- Offline, or when the reference cannot be read, the rule reports nothing: an action that cannot be verified is not reported as wrong.
+- The reference is fetched per service (only the services your policies use) and cached for a day under `~/.terrafy/cache/iam-reference`. An action or service the copy does not know is looked up again once the copy is older than ten minutes, so something AWS launched today is not reported as wrong.
+- Answers that do not look like the reference (a proxy or captive portal) are neither used nor cached.
+- Offline, an older copy is used and its findings are rated medium with a note; without any copy the rule reports nothing: an action that cannot be verified is not reported as wrong.
+- `*:*` and other wildcards in the service prefix are not checked.
 - `[policy] iam_actions = "off"` turns the check off. An untrusted project cannot turn it off.
 - Suppress one resource with `# terrafy:ignore:TFY-AWS-024 <reason>`, for example for an action AWS has announced but not yet published.
 
