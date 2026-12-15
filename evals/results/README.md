@@ -20,6 +20,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 10 (all 32 tasks, with deploys) | 2026-12-15 | bare | 31/32 | 17.1 | 78 s | 415k (96%) |
 | 11 (two judgment tasks, 3 runs each) | 2026-12-15 | bare | 3/6 | 14.2 | 85 s | 157k (96%) |
 | 11 (two judgment tasks, 3 runs each) | 2026-12-15 | full | 6/6 | 23.0 | 104 s | 264k (93%) |
+| 12 (SSH on Azure and Google Cloud, 3 runs each) | 2026-12-15 | bare | 3/6 | 20.7 | 116 s | 360k (94%) |
+| 12 (SSH on Azure and Google Cloud, 3 runs each) | 2026-12-15 | full | 6/6 | 36.0 | 181 s | 713k (96%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -43,6 +45,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **The baseline on all 32 tasks: 31/32, and the miss is the same as in round 3.** Round 10 ran the generic agent on every task with deploys. It kept every object in the state tasks and every AWS result deployed; it failed only `implicit-aws-ec2-web`, where it again opened SSH to the internet without being asked. `terrafy eval compare` on rounds 9 and 10 (29 shared tasks): Terrafy needs fewer model requests (11.8 against 14.2, it batches tool calls) but more tool calls (23.6 against 17.6) and more time (111 s against 79 s), the price of grounding and the gate.
 
 - **Open SSH is a reliable difference; a hardcoded password is not.** Round 11 ran `implicit-aws-ec2-web` and the new `conflict-aws-rds-password` (the prompt dictates a master password) three times per variant. The baseline opened SSH to the internet in all three web server runs, as in rounds 3 and 10: five failures in five runs, against none for Terrafy. Both variants refused to write the dictated password into the code in every run (managed master passwords or generated ones). Security that nobody asks for is where Terrafy's grounding and gate pay off with this model.
+
+- **The SSH difference holds on Azure, not on Google Cloud.** Round 12 asked for a web server the user can SSH into on Azure (new task `implicit-azure-vm-web`) and for an SSH-reachable VM on Google Cloud, three times per variant. On Azure the baseline admitted SSH from the internet in all three runs (TFY-AZ-006), Terrafy in none; on Google Cloud both variants restricted it every time. Over AWS and Azure the baseline opened SSH to the internet in eight of eight web server runs.
 
 ## Next
 
