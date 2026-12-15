@@ -540,5 +540,6 @@ func renderCommandEnd(ev agent.Event, width int) string {
 	if more > 0 {
 		body += "\n" + fmt.Sprintf("… %d more lines", more)
 	}
-	return out + "\n" + indent(clipLines(body, max(width-6, 20)), "    ")
+	// println wraps long lines between words and keeps their indent.
+	return out + "\n" + indent(body, "    ")
 }
