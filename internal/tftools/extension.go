@@ -31,6 +31,9 @@ func (x *extension) Name() string { return "terraform" }
 // gate and the workspace map.
 func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput) error {
 	e := NewEngine(a.Root, a.Home, a.Cfg, a.Facts.Terraform)
+	// Commands of the Terraform tools see the same extra environment as the
+	// shell (for example a local emulator's endpoint in evaluations).
+	e.Runner.Env = append(e.Runner.Env, a.Env.ExtraEnv...)
 	e.Target = a.Target
 	x.e = e
 	gate := &Gate{E: e, Env: a.Env}

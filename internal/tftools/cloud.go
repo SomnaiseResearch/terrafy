@@ -174,7 +174,7 @@ func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
-	cmd.Env = tools.CommandEnv(nil)
+	cmd.Env = tools.CommandEnv(env.ExtraEnv)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

@@ -205,7 +205,7 @@ func (t ImportDiscoverTool) Run(ctx context.Context, env *tools.Env, input json.
 		}
 		match = re
 	}
-	cliEnv := tools.CommandEnv(nil)
+	cliEnv := tools.CommandEnv(env.ExtraEnv)
 	var targets []ImportTarget
 	var skippedNote string
 	switch in.Cloud {

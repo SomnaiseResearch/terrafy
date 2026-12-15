@@ -42,6 +42,10 @@ type Options struct {
 	Target string
 	// Interactive is true for the TUI (enables the ask_user tool).
 	Interactive bool
+	// ExtraEnv is added to the environment of every command the agent's
+	// tools run (shell, Terraform, cloud CLIs), for example to point them at
+	// a local cloud emulator in evaluations.
+	ExtraEnv []string
 	// Bare runs a general coding agent without the Terraform engine,
 	// skills, quality gate and Terraform prompt (the evaluation baseline).
 	Bare bool
@@ -188,7 +192,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		Files:       tools.NewFileTracker(),
 		Checkpoints: tools.NewCheckpoints(),
 		Todos:       &tools.TodoList{},
-		ExtraEnv:    extraEnv,
+		ExtraEnv:    append(extraEnv, o.ExtraEnv...),
 		OutputLimit: cfg.Context.ToolOutputLimit,
 		Redact:      secrets.Redact,
 		// Terrafy's own work directories: saved plans and sandbox copies
