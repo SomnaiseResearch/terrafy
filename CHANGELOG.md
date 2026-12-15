@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens
+pull requests and sets up CI, serves its checks to other agents over MCP and searches the web without a key. A QA run
+of every command led to the fixes below.
+
 ### Added
 
 - Images in prompts: `@diagram.png` (PNG, JPEG, GIF or WebP up to 5 MB) shows the model the image, so an architecture
@@ -162,5 +168,6 @@ The first release.
   `import discover`, `schema`, `docs`, `sandbox`), a GitHub Action, a pre-commit hook and a Dockerfile.
 - `terrafy eval`, which compares Terrafy with a generic coding agent on 43 Terraform tasks.
 
-[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SomnaiseResearch/terrafy/releases/tag/v0.1.0
