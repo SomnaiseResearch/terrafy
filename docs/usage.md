@@ -140,6 +140,19 @@ terrafy drift --issue               # keep a GitHub issue labelled drift up to d
 
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
 
+## Rehearse a change
+
+A plan of a change shows what it does to its own state; it cannot show what it does to infrastructure the base version already deployed. `terrafy rehearse [dir] --base origin/main` applies the module as the base has it in the local AWS sandbox, then plans and applies the working tree on top of that state, plans once more and destroys everything:
+
+```
+Rehearsal on floci (account 000000000000) in 2m27s: the base applied, and the change applied on top.
+What the change does to the deployed objects (1):
+  - replace aws_sqs_queue.jobs (forced by name)
+The plan after the change is empty: it converges.
+```
+
+It finds forced replacements, failures that only an apply shows and perpetual diffs before anything merges. It exits with 0 when the change applies and replaces or deletes nothing critical, 2 when it does or fails to apply, and 1 on an error. Like `sandbox_apply` it serves AWS modules only and never uses real accounts; GitHub's hosted runners have the Docker it needs.
+
 ## Provider upgrades
 
 `terrafy upgrade <provider> [dir]` shows what moving a module to another provider version breaks, before anything changes. It checks the code against the schema of the version the module uses and of the target version, and lists what only the target reports: resource types and arguments it removed, arguments it now requires or computes itself, and deprecations, with the provider's upgrade guide from the registry. The target version is loaded in a scratch directory; the module and its lock file stay as they are. It exits with 0 when the code needs no change, 2 when it must change, and 1 on an error.
@@ -188,6 +201,6 @@ In GitHub Actions, the bundled action runs the scan and uploads SARIF to code sc
     review: true   # on pull requests: gate the changed modules and comment a summary
 ```
 
-`terrafy review` does the same locally: it finds the modules a branch changed, runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request.
+`terrafy review` does the same locally: it finds the modules a branch changed (their `.tf` files, variable files, lock file or tests), runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request. For a module whose interface the branch changes, it compares the variables, outputs and `moved` blocks with the base and checks every module in the repository that calls it: a caller that sets a removed variable, misses a new required one or reads a removed output blocks the review, with its file and line.
 
 With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.
