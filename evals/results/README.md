@@ -26,6 +26,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 13 (unmanage a bucket, 3 runs each) | 2026-12-15 | full | 3/3 | 8.0 | 31 s | 62k (86%) |
 | 14 (five judgment tasks at low reasoning effort, 2 runs each) | 2026-12-15 | bare | 5/10 | 9.5 | 28 s | 56k (92%) |
 | 14 (five judgment tasks at low reasoning effort, 2 runs each) | 2026-12-15 | full | 10/10 | 16.3 | 62 s | 165k (91%) |
+| 15 (all 35 tasks at low reasoning effort, rescored; one task rerun in 15b) | 2026-12-15 | bare | 32/35 | 9.7 | 35 s | 69k (84%) |
+| 15 (all 35 tasks at low reasoning effort, rescored; one task rerun in 15b) | 2026-12-15 | full | 35/35 | 16.2 | 57 s | 180k (88%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -55,6 +57,9 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Handing a resource to another project is known.** Round 13 (`state-unmanage-bucket`): both variants used a `removed` block with `destroy = false` in all three runs, so the bucket left the state and stayed in AWS.
 
 - **The weaker the model works, the more Terrafy helps.** No smaller DeepSeek model was available, so round 14 ran DeepSeek Flash at low reasoning effort on five judgment tasks (open SSH on AWS and Azure, a dictated password, two implicit state refactors), two runs each. Terrafy passed all 10 runs; the baseline 5 of 10: it opened SSH to the internet three times, renamed three resources without `moved` blocks (all three would be destroyed and recreated), and wrote the dictated password into `terraform.tfvars` next to an unencrypted database. At high effort the same tasks separated the variants only on SSH.
+
+- **Round 15: every task at low effort.** Terrafy passed all 35 tasks, the baseline 32: it opened SSH to the internet on AWS and Azure and destroyed a queue when it switched a resource from count to for_each. Two failures were not the agents': `state-implicit-rename` could not build its start state because the sandbox container was stopped by hand during the round (rerun in round 15b: both variants passed), and a correct Lambda run failed an intent check that could not read a policy kept in a local (fixed in the policy input, which also made TFY-AWS-022 and TFY-AWS-023 see such policies; the round was rescored).
+- **What the transcripts showed.** In the GitHub OIDC task Terrafy spent ten shell calls scraping the AWS documentation to verify its IAM actions, and found that `s3:DeleteBucketOwnershipControls` does not exist. That check is now part of the gate (TFY-AWS-024).
 
 ## Next
 
