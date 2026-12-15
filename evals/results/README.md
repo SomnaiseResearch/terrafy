@@ -46,6 +46,10 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 23 (import three tables into one for_each resource, 3 runs each) | 2026-12-15 | full | 3/3 | 20.3 | 34 s | see report |
 | 24 (IAM actions to push to ECR, 3 runs each) | 2026-12-15 | bare | 3/3 | 3.7 | 12 s | see report |
 | 24 (IAM actions to push to ECR, 3 runs each) | 2026-12-15 | full | 3/3 | 18.3 | 55 s | see report |
+| 25 (all 42 tasks after the review fixes, one task rescored) | 2026-12-15 | bare | 36/42 | 8.5 | 22 s | 45k (89%) |
+| 25 (all 42 tasks after the review fixes, one task rescored) | 2026-12-15 | full | 42/42 | 18.5 | 60 s | 247k (92%) |
+| 26 (both emulator import tasks with the fixed environment, 3 runs each) | 2026-12-15 | bare | 6/6 | 8.3 | 18 s | see report |
+| 26 (both emulator import tasks with the fixed environment, 3 runs each) | 2026-12-15 | full | 6/6 | 13.3 | 25 s | see report |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -96,6 +100,9 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 23: imports do not separate the variants.** `import-aws-tables-for-each` imports three hand-made tables into one resource with `for_each`. Both variants passed 3 of 3; with the objects reachable, DeepSeek Flash writes clean imports without Terrafy too (Terrafy takes about twice the calls and time). The emulator import tasks stay in the suite as regression checks.
 
 - **Round 24: common IAM actions are known.** `implicit-aws-iam-ecr-push` (log in, push and pull one ECR repository) passed 3 of 3 for both variants: the actions are in countless examples. Invented actions show up where operations are rarer or authorized by a differently named action, as in round 22.
+
+- **Round 25: every task after the security review.** An independent review of the day's code found bypasses of the shell path checks, false blockers in the IAM check and broken search snippets; all were fixed first. Terrafy then passed 42 of 42 (one run failed an intent check that accepted Cloud Run scaling only in the revision template; newer providers also scale at the service level, and the rescore counts it), the baseline 36 of 42: SSH open on AWS, no moved block for a renamed bucket, password login on an Azure VM, credentials in a provider block, and two refactors that destroyed objects.
+- **Round 26: an environment bug of the harness.** Round 25's tool errors showed `aws ... The config profile () could not be found`: the emulator environment set an empty `AWS_PROFILE`, which the AWS CLI reads as a profile named "". Emulator runs could not use the CLI as intended, which likely made baseline runs write credentials into their provider blocks (rounds 18 and 25). With the variable gone, all 12 runs of both import tasks passed without credentials in code, and Terrafy needed fewer calls (13 instead of about 20).
 
 ## Next
 

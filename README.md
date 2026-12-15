@@ -306,11 +306,11 @@ Latest results with DeepSeek Flash (details in [evals/results](evals/results/REA
 | | Terrafy | Same model as a generic agent |
 |---|---|---|
 | All 32 tasks pass every check | 32/32 | 31/32 |
-| Web server runs on AWS, Azure and Google Cloud that keep SSH closed to the internet (all rounds) | 32/32 | 9/26 |
-| Refactor runs of existing infrastructure that keep every object (state tasks, all rounds) | 68/68 | 59/68 |
+| Web server runs on AWS, Azure and Google Cloud that keep SSH closed to the internet (all rounds) | 35/35 | 10/29 |
+| Refactor runs of existing infrastructure that keep every object (state tasks, all rounds) | 76/76 | 65/76 |
 | Results that deploy in the AWS emulator | 14/14 | 15/15 |
 | Five judgment tasks at low reasoning effort | 10/10 | 5/10 |
-| All tasks at low reasoning effort (rounds 15, 17 and 21) | 108/108 | 94/108 |
+| All tasks at low reasoning effort (rounds 15, 17, 21 and 25) | 150/150 | 130/150 |
 
 A strong model already writes valid Terraform; the difference is what nobody spells out: SSH that should not be open, objects a refactor must not destroy, secrets that must not be in code.
 
