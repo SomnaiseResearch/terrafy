@@ -200,7 +200,7 @@ func (WebFetchTool) Run(ctx context.Context, env *Env, input json.RawMessage) *R
 	total := len(text)
 	if in.Offset > 0 {
 		if in.Offset >= total {
-			return Errorf("offset %d is past the end (%d characters)", in.Offset, total)
+			return &Result{Content: fmt.Sprintf("Nothing more: the page has %d characters, and offset %d is past its end.", total, in.Offset), Summary: "end of page"}
 		}
 		text = text[in.Offset:]
 	}
