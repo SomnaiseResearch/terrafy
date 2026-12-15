@@ -197,10 +197,15 @@ Use a read-only identity for this: the tool only reads, but your credentials are
 
 | Key | Default | Meaning |
 |---|---|---|
-| `search` | `auto` | `brave`, `tavily`, `exa`, `searxng`, `parallel`, `exa-free` or `duckduckgo`. `auto` tries the services with a key (`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`), then SearXNG, then the free services that need no key (Parallel and Exa through their MCP search), then DuckDuckGo; a service that fails or hits its limit hands over to the next. |
-| `searx_url` | none | Base URL of a SearXNG instance |
+| `search` | `auto` | Where `web_search` asks: `auto`, or one service (`brave`, `tavily`, `exa`, `searxng`, `parallel`, `exa-free`, `keenable`, `duckduckgo`). `auto` asks the services with a key first, then SearXNG, then the free services in turn, DuckDuckGo last; a service that fails or hits its limit hands over to the next. A chosen service that needs a key falls back to the free services when a search fails. |
+| `free` | `true` | Use the services that need no key: Parallel, Exa and Keenable through their MCP servers, asked in turn, DuckDuckGo last. `false` leaves only services with a key and SearXNG. |
+| `searx_url` | none | Base URL of a SearXNG instance with JSON output |
 
-Without any key, search works out of the box: Parallel offers its search to agents for free and Exa has a free rate limit without sign-in, both through MCP, the way Hermes Agent rotates through free tiers. The queries go to those services. DuckDuckGo needs no key either but limits automated queries: after heavy use it answers with a challenge page or not at all. Terrafy then reports the refusal instead of "no results" and pauses DuckDuckGo for ten minutes, so later searches fail at once instead of waiting for a timeout. For reliable search set one of the API keys or a SearXNG URL.
+Without any key, search works out of the box, the way Hermes Agent does it: Parallel, Exa and Keenable offer search to agents for free, and Terrafy asks them in turn, so that no single free tier carries all the load. One that refuses or limits a request hands over to the next and is asked last for three minutes. Answers are cached for 20 minutes, and identical searches that run at the same time (sub-agents often search alike) are sent once. The queries go to those services; they carry no identifier of the user.
+
+`web_fetch` reads pages directly. When a page refuses the direct request, fails or comes back almost empty (pages that JavaScript renders), the same free services read it instead, unless `free = false`. Addresses on the local or private network never go to them.
+
+Keys for Brave Search, Tavily and Exa raise the limits. Set them in `/settings` under Web (saved in `~/.terrafy/credentials.toml`, readable only by you) or as `BRAVE_API_KEY`, `TAVILY_API_KEY` and `EXA_API_KEY`; the environment wins.
 
 ## `[ui]`
 
