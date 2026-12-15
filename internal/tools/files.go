@@ -14,6 +14,7 @@ import (
 
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 )
 
@@ -47,7 +48,8 @@ type ReadTool struct{}
 func (ReadTool) Name() string { return "read" }
 func (ReadTool) Description() string {
 	return "Read a text file. Returns numbered lines (cat -n format). Use offset and limit for large files. " +
-		"Read a file before editing it. Terraform state files and credentials are blocked; use tf_state instead."
+		"Read a file before editing it. Terraform state files and credentials are blocked; use tf_state instead. " +
+		"An image (PNG, JPEG, GIF or WebP up to 5 MB, such as an architecture diagram) is shown to you after the tool results."
 }
 func (ReadTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
@@ -96,6 +98,17 @@ func (ReadTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Resul
 	data, err := os.ReadFile(abs)
 	if err != nil {
 		return Errorf("cannot read %s: %v", env.Rel(abs), err)
+	}
+	if img, ok := llm.ImagePart(data); ok {
+		if len(data) > llm.MaxImage {
+			return Errorf("%s is an image of %d bytes; images over 5 MB are not shown", env.Rel(abs), len(data))
+		}
+		env.Files.MarkRead(abs)
+		return &Result{
+			Content: fmt.Sprintf("%s is an image (%s, %d bytes); it follows the tool results for you to see.", env.Rel(abs), img.MediaType, len(data)),
+			Summary: "Read image " + env.Rel(abs),
+			Images:  []llm.Part{img},
+		}
 	}
 	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
 		return Errorf("%s is a binary file (%d bytes)", env.Rel(abs), len(data))

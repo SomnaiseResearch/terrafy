@@ -52,7 +52,7 @@ Terrafy explores the workspace and reads the schemas it needs. It writes the cod
 
 > Write the Terraform for @docs/architecture.png as one root module, with security groups that only allow the arrows in the diagram.
 
-Claude, GPT, Gemini and DeepSeek V4.1 Flash read images. When a model refuses one, Terrafy takes it out of the conversation and says so, and `/model` picks one that reads images. `@` works the same in `terrafy -p`.
+Claude, GPT, Gemini and DeepSeek V4.1 Flash read images. When a model refuses one, Terrafy takes it out of the conversation and says so, and `/model` picks one that reads images. `@` works the same in `terrafy -p`, and the agent opens images in the project by itself: "implement docs/architecture.png" needs no `@`.
 
 For one prompt, scripts or CI:
 

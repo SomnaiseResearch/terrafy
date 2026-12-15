@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows
 
 - An install script for macOS and Linux: `curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh`
   installs the latest release (or `TERRAFY_VERSION`) after checking the archive against the release's checksums.
+- The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
+  "implement docs/architecture.png" works without attaching the diagram with `@`.
 
 ## [0.2.0] - 2026-12-15
 
