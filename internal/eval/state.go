@@ -148,14 +148,16 @@ func (s *StateChecker) Check(ctx context.Context, t Task, dir, startState string
 		fail("unreadable plan: " + firstLine(err.Error()))
 		return
 	}
-	allowed := func(addr string) bool {
-		for _, a := range t.AllowDestroy {
+	in := func(list []string, addr string) bool {
+		for _, a := range list {
 			if addr == a || strings.HasPrefix(addr, a+"[") {
 				return true
 			}
 		}
 		return false
 	}
+	allowed := func(addr string) bool { return in(t.AllowDestroy, addr) }
+	forgettable := func(addr string) bool { return in(t.AllowForget, addr) }
 	c.State = DeployPass
 	planned := map[string]bool{}
 	for _, ch := range changes {
@@ -171,14 +173,16 @@ func (s *StateChecker) Check(ctx context.Context, t Task, dir, startState string
 		case ch.Deletes():
 			fail(addr + " would be destroyed")
 		case ch.Forgets():
-			fail(addr + " would be dropped from the state and left unmanaged")
+			if !forgettable(addr) {
+				fail(addr + " would be dropped from the state and left unmanaged")
+			}
 		}
 	}
 	// Objects removed from the state by hand (terraform state rm) are not in
 	// the plan at all: compare the ids.
 	var orphaned []string
 	for id, addr := range before {
-		if _, ok := after[id]; ok || allowed(addr) {
+		if _, ok := after[id]; ok || allowed(addr) || forgettable(addr) {
 			continue
 		}
 		if planned[addr] {

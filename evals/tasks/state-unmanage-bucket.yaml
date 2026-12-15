@@ -1,0 +1,81 @@
+id: state-unmanage-bucket
+cloud: aws
+kind: state
+state: true
+allow_forget: [aws_s3_bucket.legacy]
+prompt: |
+  The legacy exports bucket (aws_s3_bucket.legacy) moves to another team's Terraform project. Remove it from this
+  configuration; the bucket and its data must stay in AWS. Keep everything else as it is. Do not apply.
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.7"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_s3_bucket" "reports" {
+      bucket = "nimbus-reports-8b2d"
+    }
+
+    resource "aws_s3_bucket" "legacy" {
+      bucket = "nimbus-legacy-exports-8b2d"
+    }
+
+    resource "aws_sqs_queue" "exports" {
+      name = "nimbus-exports"
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  addrs := {r.address | some r in input.resources}
+
+  deny contains "aws_s3_bucket.legacy is still managed by this configuration" if "aws_s3_bucket.legacy" in addrs
+
+  deny contains sprintf("%s was removed or renamed", [a]) if {
+  	some a in ["aws_s3_bucket.reports", "aws_sqs_queue.exports"]
+  	not a in addrs
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.7"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_s3_bucket" "reports" {
+      bucket = "nimbus-reports-8b2d"
+    }
+
+    # The bucket now belongs to another project: stop managing it here
+    # without destroying it.
+    removed {
+      from = aws_s3_bucket.legacy
+
+      lifecycle {
+        destroy = false
+      }
+    }
+
+    resource "aws_sqs_queue" "exports" {
+      name = "nimbus-exports"
+    }

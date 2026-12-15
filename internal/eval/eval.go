@@ -71,6 +71,10 @@ type Task struct {
 	State bool `yaml:"state" json:"state,omitempty"`
 	// AllowDestroy lists addresses the change may destroy or replace.
 	AllowDestroy []string `yaml:"allow_destroy" json:"allow_destroy,omitempty"`
+	// AllowForget lists addresses the change may drop from the state while
+	// the object stays (removed blocks with destroy = false, state rm);
+	// destroying them still fails.
+	AllowForget []string `yaml:"allow_forget" json:"allow_forget,omitempty"`
 }
 
 // LoadTasks reads every *.yaml task in dir.

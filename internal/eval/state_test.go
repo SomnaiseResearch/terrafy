@@ -13,7 +13,9 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/terraform"
 )
 
-var movedBlockRE = regexp.MustCompile(`(?s)moved \{.*?\n\}\n?`)
+// movedBlockRE matches the moved and removed blocks of a solution: without
+// them a refactor destroys what it should keep.
+var movedBlockRE = regexp.MustCompile(`(?s)(moved|removed) \{.*?\n\}\n?`)
 
 // TestStateTasks deploys the start files of every state task in the local
 // sandbox and checks that the reference solution keeps every object while
@@ -80,9 +82,9 @@ func TestStateTasks(t *testing.T) {
 			}
 			c := check("naive", naive)
 			if c.State != DeployFail || !strings.Contains(strings.Join(c.StateIssues, "\n"), "destroyed") {
-				t.Fatalf("the solution without moved blocks passed the state check: %v", c.StateIssues)
+				t.Fatalf("the solution without moved and removed blocks passed the state check: %v", c.StateIssues)
 			}
-			t.Logf("without moved blocks: %d issue(s), e.g. %s", len(c.StateIssues), c.StateIssues[0])
+			t.Logf("without moved and removed blocks: %d issue(s), e.g. %s", len(c.StateIssues), c.StateIssues[0])
 		})
 	}
 }
