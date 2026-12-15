@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
+  Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
+  image. A registry port (`registry:5000/app`) is not taken for a tag.
 - Background shells: the agent runs long commands (a slow plan, a test suite, a local server) with
   `run_in_background`, reads their new output with `shell_output`, stops them with `kill_shell` and is told when they end.
   The status line counts the running ones (`auto mode on · 1 shell`), `/shells` lists them, shows their output and stops

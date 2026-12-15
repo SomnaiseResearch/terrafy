@@ -744,3 +744,76 @@ func TestSubstitutionIsBounded(t *testing.T) {
 		t.Errorf("took %s", d)
 	}
 }
+
+// TestMutableContainerImages: images without a version tag or digest are
+// flagged in ECS task definitions (also through jsonencode and a variable
+// default) and Lambda functions; a registry port is not a tag.
+func TestMutableContainerImages(t *testing.T) {
+	dir := t.TempDir()
+	task := func(name, image string) string {
+		return fmt.Sprintf(`
+resource "aws_ecs_task_definition" %q {
+  family = %q
+  container_definitions = jsonencode([{ name = "app", image = %s }])
+}
+`, name, name, image)
+	}
+	src := `
+variable "image" {
+  type    = string
+  default = "public.ecr.aws/aws-containers/hello-app-runner:latest"
+}
+` + task("untagged", `"nginx"`) + task("latest", `"nginx:latest"`) + task("from_var", "var.image") +
+		task("port_no_tag", `"registry.local:5000/team/app"`) + task("versioned", `"nginx:1.27.3"`) +
+		task("port_versioned", `"registry.local:5000/team/app:2.1.0"`) + task("digest", `"nginx@sha256:0123456789abcdef"`) + `
+resource "aws_lambda_function" "latest" {
+  function_name = "fn"
+  role          = "arn:aws:iam::123456789012:role/fn"
+  package_type  = "Image"
+  image_uri     = "123456789012.dkr.ecr.eu-central-1.amazonaws.com/fn:latest"
+}
+
+resource "aws_lambda_function" "pinned" {
+  function_name = "fn2"
+  role          = "arn:aws:iam::123456789012:role/fn"
+  package_type  = "Image"
+  image_uri     = "123456789012.dkr.ecr.eu-central-1.amazonaws.com/fn:3.4.0"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		if f.ID == "TFY-AWS-026" {
+			got[f.Address] = true
+		}
+	}
+	for addr, want := range map[string]bool{
+		"aws_ecs_task_definition.untagged":       true,
+		"aws_ecs_task_definition.latest":         true,
+		"aws_ecs_task_definition.from_var":       true,
+		"aws_ecs_task_definition.port_no_tag":    true,
+		"aws_ecs_task_definition.versioned":      false,
+		"aws_ecs_task_definition.port_versioned": false,
+		"aws_ecs_task_definition.digest":         false,
+		"aws_lambda_function.latest":             true,
+		"aws_lambda_function.pinned":             false,
+	} {
+		if got[addr] != want {
+			t.Errorf("%s: flagged %v, want %v", addr, got[addr], want)
+		}
+	}
+}
