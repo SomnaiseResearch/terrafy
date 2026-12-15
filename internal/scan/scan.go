@@ -475,6 +475,7 @@ func run(ctx context.Context, env Env, dir string, extraEnv []string, name strin
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, name, args...)
+	ownGroup(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
 	cmd.Env = append(cmd.Env, extraEnv...)
