@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Workflows the agent writes are checked right away (TFY-CI-001 to 007): actions not pinned to a commit, long-lived
+  cloud keys instead of OIDC, `terraform init` without `-lockfile=readonly`, applies on pull request triggers, a
+  `pull_request_target` checkout of the pull request's code, jobs without token permissions, and applies without a saved
+  plan. The agent sees each finding with its line and the fix.
 - TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
   DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
   snapshot, so a destroy also takes its automated backups.
