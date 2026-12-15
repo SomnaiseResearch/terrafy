@@ -84,7 +84,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq, xAI, Together and Fireworks.
   - Local models through Ollama, LM Studio or vLLM.
 - **Extensible.**
-  - 21 built-in Terraform skills and custom slash commands.
+  - 22 built-in Terraform skills and custom slash commands.
   - Hooks compatible with Claude Code.
   - MCP servers, for example the HashiCorp Terraform MCP server.
   - Your own Rego policies.
