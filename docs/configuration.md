@@ -231,7 +231,9 @@ url = "https://mcp.example.com/mcp"
 headers = { Authorization = "Bearer ${DOCS_TOKEN}" }
 ```
 
-The keys are `type` (`stdio` or `http`), `command`, `args`, `env`, `url`, `headers` and `disabled`. Tools appear to the model as `mcp__<server>__<tool>`. `terrafy mcp` tests the connections.
+The keys are `type` (`stdio` or `http`), `command`, `args`, `env`, `url`, `headers`, `disabled` and `timeout` (seconds for one tool call, 300 by default). Tools appear to the model as `mcp__<server>__<tool>`. `terrafy mcp` tests the connections.
+
+MCP tools ask before they run until a rule allows them (`allow = ["mcp__terraform__*"]`, or "allow for this session"): a server's own claim that a tool only reads is not proof. Plan mode refuses tools the server does not mark read-only. Descriptions and results reach the model with hidden characters made visible, as files and web pages do.
 
 ## Environment variables
 

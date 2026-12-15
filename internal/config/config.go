@@ -207,6 +207,8 @@ type MCPServer struct {
 	URL      string            `toml:"url" json:"url,omitempty"`
 	Headers  map[string]string `toml:"headers" json:"headers,omitempty"`
 	Disabled bool              `toml:"disabled" json:"disabled,omitempty"`
+	// Timeout limits one tool call, in seconds (default 300).
+	Timeout int `toml:"timeout" json:"timeout,omitempty"`
 }
 
 // Sandbox configures the local cloud emulator used for safe applies.

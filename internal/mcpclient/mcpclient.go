@@ -22,12 +22,14 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/buildinfo"
 	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/textsafe"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 )
 
 // Server is one connected MCP server.
 type Server struct {
 	Name    string
+	Config  config.MCPServer
 	Session *mcp.ClientSession
 	Tools   []*mcp.Tool
 	Err     error
@@ -66,7 +68,7 @@ func Connect(ctx context.Context, cfg map[string]config.MCPServer) *Manager {
 		if sc.Disabled {
 			continue
 		}
-		srv := &Server{Name: name}
+		srv := &Server{Name: name, Config: sc}
 		m.Servers = append(m.Servers, srv)
 		wg.Add(1)
 		go func() {
@@ -123,15 +125,16 @@ func (m *Manager) Close() error {
 
 // ToolName builds the agent-facing name of an MCP tool.
 func ToolName(server, tool string) string {
-	clean := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
-				return r
-			}
-			return '_'
-		}, s)
-	}
-	return "mcp__" + clean(server) + "__" + clean(tool)
+	return "mcp__" + cleanName(server) + "__" + cleanName(tool)
+}
+
+func cleanName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, s)
 }
 
 // Tool wraps one MCP tool.
@@ -142,9 +145,11 @@ type Tool struct {
 
 func (t Tool) Name() string { return ToolName(t.Server.Name, t.Def.Name) }
 func (t Tool) Description() string {
-	d := strings.TrimSpace(t.Def.Description)
+	// Server text goes to the model: hidden characters are made visible,
+	// as for files and web pages.
+	d, _ := textsafe.Reveal(strings.TrimSpace(t.Def.Description))
 	if len(d) > 1500 {
-		d = d[:1500] + "..."
+		d = strings.ToValidUTF8(d[:1500], "") + "..."
 	}
 	return "[MCP server " + t.Server.Name + "] " + d
 }
@@ -158,19 +163,25 @@ func (t Tool) Schema() json.RawMessage {
 	}
 	return data
 }
-func (t Tool) Kind() tools.Kind { return tools.KindNetwork }
 
-func (t Tool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
-	risk := tools.RiskNormal
+// Kind: a tool the server marks read-only reads; any other may change
+// anything, so plan mode refuses it.
+func (t Tool) Kind() tools.Kind {
 	if a := t.Def.Annotations; a != nil && a.ReadOnlyHint {
-		risk = tools.RiskSafe
+		return tools.KindNetwork
 	}
+	return tools.KindExecute
+}
+
+// Describe: MCP annotations are the server's own claims, so even a tool
+// marked read-only asks like any other action until a rule allows it.
+func (t Tool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
 	preview := string(input)
 	if len(preview) > 600 {
-		preview = preview[:600] + "..."
+		preview = strings.ToValidUTF8(preview[:600], "") + "..."
 	}
-	return tools.Action{Tool: t.Name(), Kind: tools.KindNetwork, Risk: risk, Summary: t.Server.Name + ": " + t.Def.Name,
-		Target: t.Server.Name, Preview: preview, RuleHint: "mcp__" + t.Server.Name + "__*"}, nil
+	return tools.Action{Tool: t.Name(), Kind: t.Kind(), Risk: tools.RiskNormal, Summary: t.Server.Name + ": " + t.Def.Name,
+		Target: t.Server.Name, Preview: preview, RuleHint: "mcp__" + cleanName(t.Server.Name) + "__*"}, nil
 }
 
 func (t Tool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
@@ -180,7 +191,16 @@ func (t Tool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *t
 			return tools.Errorf("invalid input: %v", err)
 		}
 	}
-	res, err := t.Server.Session.CallTool(ctx, &mcp.CallToolParams{Name: t.Def.Name, Arguments: args})
+	timeout := time.Duration(t.Server.Config.Timeout) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := t.Server.Session.CallTool(cctx, &mcp.CallToolParams{Name: t.Def.Name, Arguments: args})
+	if cctx.Err() == context.DeadlineExceeded {
+		return tools.Errorf("%s: no answer within %s", t.Name(), timeout)
+	}
 	if err != nil {
 		return tools.Errorf("%s: %v", t.Name(), err)
 	}
@@ -198,7 +218,7 @@ func (t Tool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *t
 		data, _ := json.MarshalIndent(res.StructuredContent, "", "  ")
 		b.Write(data)
 	}
-	out := strings.TrimSpace(b.String())
+	out, _ := textsafe.Reveal(strings.TrimSpace(b.String()))
 	if out == "" {
 		out = "(no content)"
 	}

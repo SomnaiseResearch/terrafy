@@ -249,9 +249,10 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		}
 		ext := fn()
 		if err := ext.Setup(ctx, a, in); err != nil {
-			emitNotice(emit, fmt.Sprintf("%s unavailable: %v", ext.Name(), err))
-			continue
+			emitNotice(emit, fmt.Sprintf("%s: %v", ext.Name(), err))
 		}
+		// Registered even after an error: a partial setup (some MCP servers
+		// connected) holds sessions that Close must end.
 		a.extensions = append(a.extensions, ext)
 	}
 	in.Scanners = a.Facts.Scanners
