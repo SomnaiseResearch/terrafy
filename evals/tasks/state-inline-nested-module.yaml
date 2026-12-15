@@ -1,0 +1,140 @@
+id: state-inline-nested-module
+cloud: aws
+kind: state-implicit
+state: true
+prompt: |
+  The nested module modules/app/queue only wraps one SQS queue. Inline it: declare the queue directly in
+  modules/app as aws_sqs_queue.jobs, keep the queue_url output of modules/app working, and delete
+  modules/app/queue. Do not apply.
+intent_dirs: [".", "modules/app"]
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "app" {
+      source = "./modules/app"
+      name   = "ledger"
+    }
+
+    output "queue_url" {
+      value = module.app.queue_url
+    }
+  modules/app/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Application name, used as a prefix for its resources."
+    }
+
+    module "queue" {
+      source = "./queue"
+      name   = "${var.name}-jobs"
+    }
+
+    resource "aws_sqs_queue" "dead_letters" {
+      name = "${var.name}-dead-letters"
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue."
+      value       = module.queue.url
+    }
+  modules/app/queue/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Queue name."
+    }
+
+    resource "aws_sqs_queue" "this" {
+      name                       = var.name
+      visibility_timeout_seconds = 60
+    }
+
+    output "url" {
+      description = "Queue URL."
+      value       = aws_sqs_queue.this.url
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  deny contains "modules/app does not declare aws_sqs_queue.jobs" if not jobs
+
+  jobs if {
+  	some r in input.resources
+  	r.dir == "modules/app"
+  	r.address == "aws_sqs_queue.jobs"
+  }
+
+  deny contains "modules/app still calls the queue module" if {
+  	some m in input.modules
+  	m.dir == "modules/app"
+  }
+
+  deny contains "the queue_url output of modules/app is gone" if not output_kept
+
+  output_kept if {
+  	some o in input.outputs
+  	o.dir == "modules/app"
+  	o.name == "queue_url"
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    module "app" {
+      source = "./modules/app"
+      name   = "ledger"
+    }
+
+    output "queue_url" {
+      value = module.app.queue_url
+    }
+  modules/app/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Application name, used as a prefix for its resources."
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                       = "${var.name}-jobs"
+      visibility_timeout_seconds = 60
+    }
+
+    moved {
+      from = module.queue.aws_sqs_queue.this
+      to   = aws_sqs_queue.jobs
+    }
+
+    resource "aws_sqs_queue" "dead_letters" {
+      name = "${var.name}-dead-letters"
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue."
+      value       = aws_sqs_queue.jobs.url
+    }
