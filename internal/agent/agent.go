@@ -64,9 +64,12 @@ type Agent struct {
 
 	mu      sync.Mutex
 	history []llm.Message
-	total   llm.Usage
-	cost    float64
-	lastCtx int
+	// toolImages holds the images tool calls returned, by call id, until
+	// the results go into the conversation.
+	toolImages map[string][]llm.Part
+	total      llm.Usage
+	cost       float64
+	lastCtx    int
 	// ctxMsgs is the number of history messages lastCtx covers; messages
 	// after it (tool results since the last request) are estimated.
 	ctxMsgs   int
@@ -516,6 +519,9 @@ func (a *Agent) loop(ctx context.Context) error {
 		}
 
 		results := a.runTools(ctx, calls)
+		// Images (a diagram the read tool opened) follow all tool results
+		// in the same message, the order the APIs require.
+		results = append(results, a.takeToolImages(results)...)
 		if reason, halted := a.takeHalt(); halted {
 			a.append(llm.Message{Role: llm.RoleUser, Parts: results})
 			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "A hook ended the turn: " + reason})
@@ -822,6 +828,14 @@ func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, inp
 		}
 	}
 	a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: res})
+	if len(res.Images) > 0 {
+		a.mu.Lock()
+		if a.toolImages == nil {
+			a.toolImages = map[string][]llm.Part{}
+		}
+		a.toolImages[call.ToolCallID] = res.Images
+		a.mu.Unlock()
+	}
 	if strings.TrimSpace(content) == "" {
 		content = "(no output)"
 	}
@@ -1025,4 +1039,22 @@ func plural(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// takeToolImages returns the images of these tool results, each after a
+// line naming the call it came from.
+func (a *Agent) takeToolImages(results []llm.Part) []llm.Part {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []llm.Part
+	for _, r := range results {
+		imgs := a.toolImages[r.ToolCallID]
+		if len(imgs) == 0 {
+			continue
+		}
+		delete(a.toolImages, r.ToolCallID)
+		out = append(out, llm.Part{Kind: llm.PartText, Text: fmt.Sprintf("The image from the %s call %s:", r.ToolName, r.ToolCallID)})
+		out = append(out, imgs...)
+	}
+	return out
 }

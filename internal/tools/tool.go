@@ -124,6 +124,9 @@ type Result struct {
 	Display any
 	// Changed lists files the call modified.
 	Changed []string
+	// Images go to the model after the tool results, for a model that
+	// reads images (the read tool on a diagram, for example).
+	Images []llm.Part
 }
 
 // Errorf builds an error result.

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 var png1x1 = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde,
@@ -24,7 +26,7 @@ func TestMentions(t *testing.T) {
 	write("main.tf", []byte("resource \"null_resource\" \"x\" {}\n"))
 	big := append(append([]byte{}, png1x1...), bytes.Repeat([]byte{0}, 300_000)...)
 	write("big.png", big)
-	write("huge.png", append(append([]byte{}, png1x1...), bytes.Repeat([]byte{0}, maxImage)...))
+	write("huge.png", append(append([]byte{}, png1x1...), bytes.Repeat([]byte{0}, llm.MaxImage)...))
 	write("tool.bin", []byte{0x7f, 'E', 'L', 'F', 0, 1})
 	write("terraform.tfstate", []byte("{}"))
 	text, attached, images := Mentions("see @main.tf, @big.png, @huge.png, @tool.bin and @terraform.tfstate", dir,
