@@ -7,6 +7,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/graph"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -38,7 +39,7 @@ func newReviewCmd() *cobra.Command {
 			"the pull request as a comment through the gh CLI. Exit code 2 when something blocks.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			files, mergeBase, top, err := changedTerraformFiles(ctx, base)
+			files, related, mergeBase, top, err := changedTerraformFiles(ctx, base)
 			if err != nil {
 				return err
 			}
@@ -67,6 +68,20 @@ func newReviewCmd() *cobra.Command {
 					continue
 				}
 				byDir[filepath.Dir(abs)] = append(byDir[filepath.Dir(abs)], abs)
+			}
+			// Variable files, lock files and tests change what a module
+			// does too: their module is checked as a whole.
+			for _, abs := range related {
+				dir := filepath.Dir(abs)
+				if strings.HasSuffix(abs, ".tftest.hcl") && filepath.Base(dir) == "tests" {
+					dir = filepath.Dir(dir)
+				}
+				if _, ok := byDir[dir]; ok {
+					continue
+				}
+				if m, err := terraform.ScanModule(dir); err == nil && len(m.Files) > 0 {
+					byDir[dir] = nil
+				}
 			}
 			dirs := make([]string, 0, len(byDir)+len(deleted))
 			for d := range byDir {
@@ -101,6 +116,12 @@ func newReviewCmd() *cobra.Command {
 						stages = append(stages, reviewStage{ev.GateStage, ev.GateStatus, ev.Text})
 					}
 				})
+				// The interface against the merge base, and the modules in
+				// the repository that call this one.
+				contract, broken := contractSection(ctx, e.Workspace(), top, mergeBase, dir)
+				if broken {
+					ok = false
+				}
 				if !ok {
 					blocking = true
 				}
@@ -130,6 +151,7 @@ func newReviewCmd() *cobra.Command {
 						notes = append(notes, strings.TrimPrefix(line, "note: "))
 					}
 				}
+				b.WriteString(contract)
 				if len(destroys) > 0 {
 					b.WriteString("**⚠️ Would destroy existing objects** (check that this is intended)\n\n")
 					for _, d := range destroys {
@@ -190,37 +212,41 @@ func newReviewCmd() *cobra.Command {
 // of base and the working tree as absolute paths, and returns the merge
 // base and the top level of the repository. git names the files relative
 // to the top level, whichever directory review runs in.
-func changedTerraformFiles(ctx context.Context, base string) (files []string, mergeBase, top string, err error) {
+func changedTerraformFiles(ctx context.Context, base string) (files, related []string, mergeBase, top string, err error) {
 	git := func(args ...string) (string, error) {
 		out, err := exec.CommandContext(ctx, "git", args...).Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return nil, "", "", errors.New("terrafy review needs git, which is not installed")
+		return nil, nil, "", "", errors.New("terrafy review needs git, which is not installed")
 	}
 	if top, err = git("rev-parse", "--show-toplevel"); err != nil {
-		return nil, "", "", errors.New("terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
+		return nil, nil, "", "", errors.New("terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
 	}
 	top = filepath.Clean(top)
 	if _, err := git("-C", top, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-		return nil, "", "", errors.New("the repository has no commits yet, so there is no branch to compare with --base")
+		return nil, nil, "", "", errors.New("the repository has no commits yet, so there is no branch to compare with --base")
 	}
 	if _, err := git("-C", top, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		return nil, "", "", unknownBase(ctx, top, base)
+		return nil, nil, "", "", unknownBase(ctx, top, base)
 	}
 	if mergeBase, err = git("-C", top, "merge-base", base, "HEAD"); err != nil {
-		return nil, "", "", fmt.Errorf("--base %s and HEAD have no commit in common", base)
+		return nil, nil, "", "", fmt.Errorf("--base %s and HEAD have no commit in common", base)
 	}
 	out, err := git("-C", top, "diff", "--name-only", mergeBase)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("git diff %s: %w", mergeBase, err)
+		return nil, nil, "", "", fmt.Errorf("git diff %s: %w", mergeBase, err)
 	}
 	for _, f := range strings.Split(out, "\n") {
-		if strings.HasSuffix(f, ".tf") {
-			files = append(files, filepath.Join(top, filepath.FromSlash(f)))
+		abs := filepath.Join(top, filepath.FromSlash(f))
+		switch {
+		case strings.HasSuffix(f, ".tf"):
+			files = append(files, abs)
+		case strings.HasSuffix(f, ".tfvars"), strings.HasSuffix(f, ".tfvars.json"), strings.HasSuffix(f, ".tftest.hcl"), path.Base(f) == ".terraform.lock.hcl":
+			related = append(related, abs)
 		}
 	}
-	return files, mergeBase, top, nil
+	return files, related, mergeBase, top, nil
 }
 
 // unknownBase explains a --base that names no commit: most often the
@@ -352,4 +378,75 @@ func aiReview(ctx context.Context, base, model, gateReport string) (string, erro
 		}
 	}
 	return "", nil
+}
+
+// contractSection compares the interface of a changed module (variables,
+// outputs, moved blocks) with the merge base, and checks the modules in the
+// repository that call it. broken is true when a caller would fail.
+func contractSection(ctx context.Context, ws *terraform.Workspace, top, mergeBase, dir string) (section string, broken bool) {
+	rel, err := filepath.Rel(top, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	prefix := ""
+	if rel != "." {
+		prefix = filepath.ToSlash(rel) + "/"
+	}
+	listing, err := exec.CommandContext(ctx, "git", "-C", top, "ls-tree", "--name-only", mergeBase, "--", prefix).Output()
+	if err != nil {
+		return "", false
+	}
+	tmp, err := os.MkdirTemp("", "terrafy-contract-")
+	if err != nil {
+		return "", false
+	}
+	defer os.RemoveAll(tmp)
+	n := 0
+	for _, p := range strings.Split(strings.TrimSpace(string(listing)), "\n") {
+		if !strings.HasSuffix(p, ".tf") {
+			continue
+		}
+		data, err := exec.CommandContext(ctx, "git", "-C", top, "show", mergeBase+":"+p).Output()
+		if err != nil || os.WriteFile(filepath.Join(tmp, filepath.Base(p)), data, 0o644) != nil {
+			continue
+		}
+		n++
+	}
+	if n == 0 {
+		return "", false // a new module has no earlier interface
+	}
+	before, err := terraform.ScanModule(tmp)
+	if err != nil {
+		return "", false
+	}
+	after, err := terraform.ScanModule(dir)
+	if err != nil {
+		return "", false
+	}
+	changes := terraform.CompareContract(before, after)
+	callers := ws.CallersOf(dir)
+	var problems []string
+	for _, c := range callers {
+		problems = append(problems, terraform.CallerProblems(c, before, after)...)
+	}
+	if len(changes) == 0 && len(problems) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("**Module interface**\n\n")
+	for _, p := range problems {
+		b.WriteString("- ❌ " + p + "\n")
+	}
+	breaking := false
+	for _, c := range changes {
+		icon := "⚠️"
+		if c.Breaking {
+			icon, breaking = "💥", true
+		}
+		b.WriteString("- " + icon + " " + c.Message + "\n")
+	}
+	if breaking && len(callers) == 0 {
+		b.WriteString("\nNo module in this repository calls it. If it is published, the breaking changes need a new major version.\n")
+	}
+	return b.String() + "\n", len(problems) > 0
 }
