@@ -80,7 +80,9 @@ func (t CloudTool) command(in cloudInput) ([]string, error) {
 		}
 		switch in.Op {
 		case "identity":
-			return []string{"aws", "sts", "get-caller-identity", "--output", "json"}, nil
+			// The same profile as inventory and describe, or the identity
+			// names another account than the one they read.
+			return append([]string{"aws", "sts", "get-caller-identity", "--output", "json"}, region...), nil
 		case "inventory":
 			if in.Type != "" {
 				return append([]string{"aws", "cloudcontrol", "list-resources", "--type-name", in.Type, "--output", "json"}, region...), nil

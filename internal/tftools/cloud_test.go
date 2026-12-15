@@ -17,7 +17,7 @@ func TestCloudCommands(t *testing.T) {
 		in   cloudInput
 		want string
 	}{
-		{cloudInput{Cloud: "aws", Op: "identity"}, "aws sts get-caller-identity --output json"},
+		{cloudInput{Cloud: "aws", Op: "identity"}, "aws sts get-caller-identity --output json --profile readonly"},
 		{cloudInput{Cloud: "aws", Op: "inventory", Type: "AWS::EC2::VPC", Region: "eu-central-1"}, "aws cloudcontrol list-resources --type-name AWS::EC2::VPC --output json --region eu-central-1 --profile readonly"},
 		{cloudInput{Cloud: "azure", Op: "inventory", Scope: "rg-app"}, "az resource list -o json --resource-group rg-app"},
 		{cloudInput{Cloud: "gcp", Op: "inventory"}, "gcloud asset search-all-resources --scope=projects/my-proj --format=json"},

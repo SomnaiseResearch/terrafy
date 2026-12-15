@@ -497,10 +497,14 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			for tool, e := range rep.Errors {
 				found = append(found, gateFinding{false, tool + " could not run: " + oneLine(e, 200)})
 			}
-			if blocking == 0 {
+			switch {
+			case blocking == 0 && len(rep.Ran) == 0:
+				// No scanner ran (all failed or timed out): nothing passed.
+				stage("scan", "skip", "no scanner could run")
+			case blocking == 0:
 				passed = append(passed, "security ("+strings.Join(rep.Ran, ", ")+")")
 				stage("scan", "pass", fmt.Sprintf("%d note(s)", len(shown)))
-			} else {
+			default:
 				stage("scan", "fail", fmt.Sprintf("%d blocking, e.g. %s", blocking, firstBlocking))
 			}
 		}
