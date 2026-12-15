@@ -426,6 +426,24 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 		deployer = &Deployer{Engine: deployEngine, Home: home, Runner: runner}
 	}
 	states := &StateChecker{Engine: deployEngine, Home: home, Runner: runner}
+	// Emulator tasks need their objects again: deploy each setup once.
+	imports := &ImportChecker{Engine: deployEngine, Home: home, Runner: runner}
+	defer imports.Teardown(context.WithoutCancel(ctx))
+	setupErr := map[string]string{}
+	work, _ := os.MkdirTemp("", "terrafy-rescore-")
+	for _, r := range results {
+		t, ok := byID[r.Task]
+		if !ok || t.Emulator == nil {
+			continue
+		}
+		if _, done := setupErr[t.ID]; done {
+			continue
+		}
+		setupErr[t.ID] = ""
+		if _, err := imports.Setup(ctx, t, work); err != nil {
+			setupErr[t.ID] = err.Error()
+		}
+	}
 	out := make([]Result, len(results))
 	for i, r := range results {
 		out[i] = r
@@ -447,6 +465,13 @@ func Rescore(ctx context.Context, results []Result, tasks []Task, deployEngine s
 		out[i].Checks = Check(ctx, t, dir, runner)
 		if t.State {
 			states.Check(ctx, t, r.Workspace, startStatePath(r.Workspace), &out[i].Checks)
+		}
+		if t.Emulator != nil {
+			if msg := setupErr[t.ID]; msg != "" {
+				out[i].Checks.Import, out[i].Checks.ImportIssues = DeploySkip, []string{"emulator setup: " + firstLine(msg)}
+			} else {
+				imports.Check(ctx, t, dir, &out[i].Checks)
+			}
 		}
 		if deployer != nil {
 			deployer.Check(ctx, t, dir, &out[i].Checks)
