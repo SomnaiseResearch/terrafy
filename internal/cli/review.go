@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/SomnaiseResearch/terrafy/internal/graph"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -189,26 +191,51 @@ func newReviewCmd() *cobra.Command {
 // base and the top level of the repository. git names the files relative
 // to the top level, whichever directory review runs in.
 func changedTerraformFiles(ctx context.Context, base string) (files []string, mergeBase, top string, err error) {
-	topOut, err := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return nil, "", "", fmt.Errorf("git rev-parse --show-toplevel: %w", err)
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", args...).Output()
+		return strings.TrimSpace(string(out)), err
 	}
-	top = filepath.Clean(strings.TrimSpace(string(topOut)))
-	mbOut, err := exec.CommandContext(ctx, "git", "-C", top, "merge-base", base, "HEAD").Output()
-	if err != nil {
-		return nil, "", "", fmt.Errorf("git merge-base %s HEAD: %w", base, err)
+	if _, err := exec.LookPath("git"); err != nil {
+		return nil, "", "", errors.New("terrafy review needs git, which is not installed")
 	}
-	mergeBase = strings.TrimSpace(string(mbOut))
-	out, err := exec.CommandContext(ctx, "git", "-C", top, "diff", "--name-only", mergeBase).Output()
-	if err != nil {
-		return nil, "", "", fmt.Errorf("git diff: %w", err)
+	if top, err = git("rev-parse", "--show-toplevel"); err != nil {
+		return nil, "", "", errors.New("terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
 	}
-	for _, f := range strings.Split(string(out), "\n") {
+	top = filepath.Clean(top)
+	if _, err := git("-C", top, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return nil, "", "", errors.New("the repository has no commits yet, so there is no branch to compare with --base")
+	}
+	if _, err := git("-C", top, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
+		return nil, "", "", unknownBase(ctx, top, base)
+	}
+	if mergeBase, err = git("-C", top, "merge-base", base, "HEAD"); err != nil {
+		return nil, "", "", fmt.Errorf("--base %s and HEAD have no commit in common", base)
+	}
+	out, err := git("-C", top, "diff", "--name-only", mergeBase)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("git diff %s: %w", mergeBase, err)
+	}
+	for _, f := range strings.Split(out, "\n") {
 		if strings.HasSuffix(f, ".tf") {
 			files = append(files, filepath.Join(top, filepath.FromSlash(f)))
 		}
 	}
 	return files, mergeBase, top, nil
+}
+
+// unknownBase explains a --base that names no commit: most often the
+// default origin/main in a clone without that remote or not fetched yet.
+func unknownBase(ctx context.Context, top, base string) error {
+	out, _ := exec.CommandContext(ctx, "git", "-C", top, "remote").Output()
+	remotes := strings.Fields(string(out))
+	remote, _, isRemote := strings.Cut(base, "/")
+	switch {
+	case isRemote && slices.Contains(remotes, remote):
+		return fmt.Errorf("--base %s does not exist here: run git fetch %s, or pass another branch with --base", base, remote)
+	case isRemote && len(remotes) == 0:
+		return fmt.Errorf("--base %s does not exist: this repository has no remotes, so pass a local branch, for example --base main", base)
+	}
+	return fmt.Errorf("--base %s is not a branch, tag or commit of this repository", base)
 }
 
 // writeDeletedModule reports a module the branch deleted with all its

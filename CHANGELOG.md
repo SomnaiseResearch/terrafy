@@ -112,6 +112,9 @@ All notable changes to this project are documented here. The format follows
 - `terrafy help <unknown>`, `terrafy completion <unknown>` and `terrafy config <unknown>` fail instead of printing
   help with exit code 0, and `version`, `doctor`, `sessions`, `mcp` and the `config` subcommands refuse arguments
   they used to ignore.
+- `terrafy review` says what is wrong when it cannot compare (no git repository, no commits, no remote for
+  `--base origin/main` or not fetched, an unknown `--base`, no common history) instead of
+  `git merge-base origin/main HEAD: exit status 128`.
 
 ## [0.1.0] - 2026-12-15
 

@@ -144,3 +144,25 @@ func TestReviewSuppressionNoteIsForPeople(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// TestReviewExplainsGitProblems: review says what is wrong with the
+// repository or --base instead of "git merge-base ...: exit status 128".
+func TestReviewExplainsGitProblems(t *testing.T) {
+	r := newReviewRepo(t)
+	expect := func(dir, want string, args ...string) {
+		t.Helper()
+		if _, err := review(t, dir, args...); err == nil || err.Error() != want {
+			t.Errorf("review %v in %s: got %v, want %q", args, dir, err, want)
+		}
+	}
+	expect(r.dir, "the repository has no commits yet, so there is no branch to compare with --base")
+	r.write("main.tf", "output \"name\" {\n  value = \"app\"\n}\n")
+	r.commit("base")
+	expect(r.dir, "--base origin/main does not exist: this repository has no remotes, so pass a local branch, for example --base main")
+	expect(r.dir, "--base nope is not a branch, tag or commit of this repository", "--base", "nope")
+	r.git("remote", "add", "origin", "https://example.com/r.git")
+	expect(r.dir, "--base origin/main does not exist here: run git fetch origin, or pass another branch with --base")
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	expect(outside, "terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
+}
