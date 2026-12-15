@@ -6,6 +6,7 @@
 terrafy eval --only aws,state --runs 3 --parallel 4          # task ids, clouds or kinds
 terrafy eval --variant full --deploy                          # also deploy AWS results in Floci
 terrafy eval rescore evals/results/round4 --deploy            # check saved runs again, no model calls
+terrafy eval compare evals/results/round4 evals/results/round9-full   # pass rates, tool calls and requests side by side
 ```
 
 The model key comes from the environment (`DEEPSEEK_API_KEY` for the default `deepseek/deepseek-flash`), never from files.
