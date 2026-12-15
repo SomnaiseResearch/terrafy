@@ -93,7 +93,7 @@ The keys are `context_window`, `max_output`, `input_price`, `output_price`, `cac
 | `allow` | none | Rules that run without asking |
 | `ask` | none | Rules that always ask, also in `auto` mode |
 | `deny` | none | Rules that are refused |
-| `protected_paths` | state files, cloud credentials, keys, `.env` | Glob patterns that are never read or written. Use `tf_state` for read-only state inspection. |
+| `protected_paths` | state files, cloud credentials, keys, `.env` | Glob patterns that are never read or written, by file tools and by shell commands that name such a file anywhere in their text (also inside script code). Use `tf_state` for read-only state inspection. |
 
 A rule is a tool name with an optional pattern: `bash(terraform plan*)`, `edit(modules/**)`, `tf_plan`, `web_fetch(registry.terraform.io*)`. For `bash`, a chained command (`cd x && terraform plan`) is allowed only when every part is read-only or covered by an allow rule, and a deny rule matches any part. Dangerous commands such as `terraform apply`, `state rm`, deleting cloud resources or `rm -rf` always ask; some are refused outright.
 

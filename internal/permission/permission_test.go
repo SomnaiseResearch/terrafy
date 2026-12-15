@@ -2,6 +2,8 @@ package permission
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/SomnaiseResearch/terra/internal/tools"
@@ -106,5 +108,35 @@ func TestOutsideAsksInEveryMode(t *testing.T) {
 	inside.Outside = nil
 	if v := e.Check(inside); v.Decision != Allow {
 		t.Errorf("auto mode inside the project: %v", v)
+	}
+}
+
+// Shell commands that name a protected file are refused like file tools,
+// also when the name sits inside script code.
+func TestBashProtectedFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"terraform.tfstate", "main.tf", ".gitignore"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, _ := New(Config{Mode: ModeAuto, Root: root, ProtectedPaths: []string{"**/*.tfstate"}})
+	env := &tools.Env{Root: root, WorkDir: root}
+	for cmd, want := range map[string]Decision{
+		"cat terraform.tfstate":                                                 Deny,
+		"jq '.resources' ./terraform.tfstate":                                   Deny,
+		`python3 -c "import json; print(json.load(open('terraform.tfstate')))"`: Deny,
+		`echo "*.tfstate" >> .gitignore`:                                        Allow,
+		"cat main.tf":                                                           Allow,
+		"terraform fmt -check":                                                  Allow,
+	} {
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		a, err := tools.BashTool{}.Describe(env, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := e.Check(a); v.Decision != want {
+			t.Errorf("%s: %v, want %v", cmd, v, want)
+		}
 	}
 }

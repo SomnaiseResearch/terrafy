@@ -96,6 +96,10 @@ func (t BashTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 		Reasons:   an.Reasons,
 		RuleHint:  "bash(" + commandPrefix(an) + "*)",
 	}
+	// Every existing file the command text names, also inside script code
+	// such as python -c "open('terraform.tfstate')", so protected paths
+	// (state, credentials, keys) are refused for commands as for file tools.
+	a.Paths = namedFiles(env, in.Command)
 	if out := outsidePaths(env, an); len(out) > 0 {
 		a.Outside = out
 		if a.Risk < RiskNormal {
@@ -359,4 +363,47 @@ func withinReal(env *Env, abs string) bool {
 		}
 	}
 	return false
+}
+
+// pathWordRE finds words that may name a file: they contain a dot or a
+// slash.
+var pathWordRE = regexp.MustCompile(`[A-Za-z0-9_.~/@+-]*[./][A-Za-z0-9_.~/@+-]*`)
+
+// namedFiles returns the existing files and directories that a command
+// line names anywhere in its text, as absolute paths.
+func namedFiles(env *Env, command string) []string {
+	if env == nil {
+		return nil
+	}
+	home, _ := os.UserHomeDir()
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range pathWordRE.FindAllString(command, 200) {
+		if len(w) > 300 || w == "." || w == ".." || strings.Contains(w, "://") {
+			continue
+		}
+		p := w
+		switch {
+		case p == "~" || strings.HasPrefix(p, "~/"):
+			if home == "" {
+				continue
+			}
+			p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+		case !filepath.IsAbs(p):
+			if env.WorkDir == "" {
+				continue
+			}
+			p = filepath.Join(env.WorkDir, p)
+		}
+		p = filepath.Clean(p)
+		if seen[p] {
+			continue
+		}
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }
