@@ -141,28 +141,31 @@ func (SchemaTool) Description() string {
 	return "Look up the exact schema of a resource, data source, ephemeral resource or provider: every argument with type, " +
 		"required or optional, nested blocks with cardinality, deprecations and descriptions. It uses the provider version the " +
 		"module locks (or the newest version matching its constraint). Call it before writing a resource you have not checked in " +
-		"this session; guessing argument names is the most common cause of broken Terraform."
+		"this session; guessing argument names is the most common cause of broken Terraform. Pass every type you need in types to " +
+		"look them up in one call."
 }
 func (SchemaTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "type":{"type":"string","description":"e.g. aws_s3_bucket, azurerm_storage_account, google_compute_instance; for kind=provider the provider name, e.g. aws"},
+"types":{"type":"array","items":{"type":"string"},"description":"Several types of the same kind in one call, e.g. [\"aws_s3_bucket\", \"aws_s3_bucket_versioning\"] (instead of type)"},
 "kind":{"type":"string","enum":["resource","data","ephemeral","provider"],"description":"default resource"},
 "dir":{"type":"string","description":"Module directory whose provider version to use (default: working directory)"},
 "provider":{"type":"string","description":"Provider source when it is not derivable, e.g. hashicorp/aws or integrations/github"},
 "version":{"type":"string","description":"Version constraint when the module does not pin one"},
 "computed":{"type":"boolean","description":"Also list read-only attributes (outputs of the resource)"}},
-"required":["type"],"additionalProperties":false}`)
+"additionalProperties":false}`)
 }
 func (SchemaTool) Kind() tools.Kind   { return tools.KindNetwork }
 func (SchemaTool) ParallelSafe() bool { return true }
 
 type schemaInput struct {
-	Type     string `json:"type"`
-	Kind     string `json:"kind"`
-	Dir      string `json:"dir"`
-	Provider string `json:"provider"`
-	Version  string `json:"version"`
-	Computed bool   `json:"computed"`
+	Type     string   `json:"type"`
+	Types    []string `json:"types"`
+	Kind     string   `json:"kind"`
+	Dir      string   `json:"dir"`
+	Provider string   `json:"provider"`
+	Version  string   `json:"version"`
+	Computed bool     `json:"computed"`
 }
 
 func (t SchemaTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
@@ -171,7 +174,11 @@ func (t SchemaTool) Describe(env *tools.Env, input json.RawMessage) (tools.Actio
 		return tools.Action{}, err
 	}
 	// Downloading providers into Terrafy's own cache is safe.
-	return tools.Action{Tool: "tf_schema", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Schema of " + in.Type, Target: "registry.terraform.io"}, nil
+	what := in.Type
+	if len(in.Types) > 0 {
+		what = strings.Join(in.Types, ", ")
+	}
+	return tools.Action{Tool: "tf_schema", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: "Schema of " + what, Target: "registry.terraform.io"}, nil
 }
 
 func (t SchemaTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
@@ -182,6 +189,34 @@ func (t SchemaTool) Run(ctx context.Context, env *tools.Env, input json.RawMessa
 	if t.E.Runner.Bin == nil {
 		return tools.Errorf("%v", ErrNoTerraform)
 	}
+	if len(in.Types) == 0 {
+		if in.Type == "" {
+			return tools.Errorf("give type or types")
+		}
+		return t.one(ctx, env, in)
+	}
+	// Several types: one result, each schema in turn; a missing type does
+	// not hide the others.
+	var parts, names []string
+	failed := 0
+	for _, typ := range in.Types {
+		one := in
+		one.Type, one.Types = typ, nil
+		r := t.one(ctx, env, one)
+		if r.IsError {
+			failed++
+		}
+		parts = append(parts, r.Content)
+		names = append(names, typ)
+	}
+	return &tools.Result{
+		Content: env.Limit(strings.Join(parts, "\n\n")),
+		IsError: failed == len(in.Types),
+		Summary: fmt.Sprintf("%d schemas: %s", len(in.Types), strings.Join(names, ", ")),
+	}
+}
+
+func (t SchemaTool) one(ctx context.Context, env *tools.Env, in schemaInput) *tools.Result {
 	kind := in.Kind
 	if kind == "" {
 		kind = "resource"
