@@ -6,8 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeRegistry serves one google provider version whose docs mix slugs
@@ -102,5 +105,33 @@ func TestErrorBlocksKeepExplanation(t *testing.T) {
 	}
 	if strings.Contains(es[0], "84:") {
 		t.Errorf("source line kept: %q", es[0])
+	}
+}
+
+// Without a version the newest stable release is used, and an expired
+// cache entry still answers when the registry cannot be reached.
+func TestRegistryStableAndOffline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"included": []any{
+			map[string]any{"id": "2", "type": "provider-versions", "attributes": map[string]string{"version": "9.0.0-beta1"}},
+			map[string]any{"id": "1", "type": "provider-versions", "attributes": map[string]string{"version": "8.12.0"}},
+		}})
+	}))
+	r := NewRegistry(t.TempDir(), "test")
+	r.BaseURL = srv.URL
+	pv, err := r.resolveVersion(context.Background(), "hashicorp", "google", "")
+	if err != nil || pv.Version != "8.12.0" {
+		t.Fatalf("default version %v %v", pv, err)
+	}
+	srv.Close()
+	// Expire the cached version list, then ask again with the registry gone.
+	entries, _ := os.ReadDir(filepath.Join(r.CacheDir, "registry"))
+	past := time.Now().Add(-48 * time.Hour)
+	for _, e := range entries {
+		_ = os.Chtimes(filepath.Join(r.CacheDir, "registry", e.Name()), past, past)
+	}
+	pv, err = r.resolveVersion(context.Background(), "hashicorp", "google", "")
+	if err != nil || pv.Version != "8.12.0" {
+		t.Fatalf("offline: %v %v", pv, err)
 	}
 }

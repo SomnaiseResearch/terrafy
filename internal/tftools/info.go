@@ -368,6 +368,15 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			}
 		}
 	}
+	if version == "" {
+		// No lock file yet: the module's constraint (~> 5.0) picks the
+		// newest matching version, as init would.
+		for _, req := range m.RequiredProviders {
+			if strings.EqualFold(terraform.FullAddress(req.Source), terraform.FullAddress(source)) && req.Version != "" {
+				version = req.Version
+			}
+		}
+	}
 	slug := in.Type
 	switch category {
 	case "overview":

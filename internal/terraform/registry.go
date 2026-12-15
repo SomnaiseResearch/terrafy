@@ -55,8 +55,14 @@ func (r *Registry) get(ctx context.Context, path string, ttl time.Duration, out 
 			}
 			continue
 		}
-		if err != nil {
-			return err
+		if err != nil || status >= 500 || status == http.StatusTooManyRequests {
+			// Offline or the registry is down: an expired copy beats none.
+			if data, rerr := os.ReadFile(cache); rerr == nil && json.Unmarshal(data, out) == nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if status == http.StatusNotFound {
 			return fmt.Errorf("not found in the registry: %s", path)
@@ -169,6 +175,13 @@ func (r *Registry) resolveVersion(ctx context.Context, ns, name, version string)
 	}
 	pv := versions[0]
 	if version == "" {
+		// The newest stable version: a prerelease of the next major version
+		// may lack documentation or describe arguments that are not out yet.
+		for _, v := range versions {
+			if !strings.Contains(v.Version, "-") {
+				return v, nil
+			}
+		}
 		return pv, nil
 	}
 	for _, v := range versions {
@@ -243,7 +256,7 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 	q.Set("filter[category]", category)
 	q.Set("filter[slug]", slug)
 	q.Set("filter[language]", "hcl")
-	if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 0, &list); err != nil {
+	if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 24*time.Hour, &list); err != nil {
 		return nil, err
 	}
 	// The Google provider documents *_iam_member, *_iam_binding and
@@ -252,7 +265,7 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 		for _, suffix := range []string{"_iam_member", "_iam_binding", "_iam_policy"} {
 			if strings.HasSuffix(slug, suffix) {
 				q.Set("filter[slug]", strings.TrimSuffix(slug, suffix)+"_iam")
-				if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 0, &list); err != nil {
+				if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 24*time.Hour, &list); err != nil {
 					return nil, err
 				}
 				break
@@ -263,7 +276,7 @@ func (r *Registry) Doc(ctx context.Context, source, version, category, slug stri
 	// (google_project_service next to storage_bucket).
 	if len(list.Data) == 0 && (category == "resources" || category == "data-sources" || category == "ephemeral-resources") && !strings.HasPrefix(slug, name+"_") {
 		q.Set("filter[slug]", name+"_"+slug)
-		if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 0, &list); err != nil {
+		if err := r.get(ctx, "/v2/provider-docs?"+q.Encode(), 24*time.Hour, &list); err != nil {
 			return nil, err
 		}
 	}
