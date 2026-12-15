@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   blocks are warnings, and a breaking change without callers in the repository asks for a new major version.
 - `terrafy review` also checks the modules whose variable files (`.tfvars`), lock file or tests a branch changes; a
   branch that only changed `prod.tfvars` used to report no Terraform change.
+- The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
+  argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
+  ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from
+  the exact provider schema, notes it after every write and in the gate, and names the Terraform version each needs.
 - The sandbox plans again after every apply. A configuration that converged plans no changes; whatever the second plan
   still changes is a perpetual diff that every later plan would show, and the agent gets each such resource with the
   changed attributes and the usual causes.
