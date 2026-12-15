@@ -42,19 +42,73 @@ func terragruntUnit(env *tools.Env, dir string) (string, bool) {
 // and hooks run on this machine during plan.
 var terragruntExecRE = regexp.MustCompile(`\brun_cmd\s*\(|\b(before|after|error)_hook\s*"`)
 
-// terragruntRuns lists the programs a unit's terragrunt.hcl runs.
+// terragruntRuns lists the programs Terragrunt runs for a unit: run_cmd
+// and hooks in its terragrunt.hcl and in the files it may include (*.hcl
+// in the parent directories, such as root.hcl, and in their _common style
+// directories), and external data sources and provisioners of a local
+// terraform source module.
 func terragruntRuns(unit string) []string {
-	data, err := os.ReadFile(filepath.Join(unit, "terragrunt.hcl"))
-	if err != nil {
-		return nil
-	}
 	var out []string
-	for i, line := range strings.Split(string(data), "\n") {
-		if terragruntExecRE.MatchString(line) {
-			out = append(out, fmt.Sprintf("terragrunt.hcl:%d: %s", i+1, strings.TrimSpace(line)))
+	scan := func(path string) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		name := filepath.Base(path)
+		if rel, err := filepath.Rel(unit, path); err == nil {
+			name = filepath.ToSlash(rel)
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if terragruntExecRE.MatchString(line) {
+				out = append(out, fmt.Sprintf("%s:%d: %s", name, i+1, strings.TrimSpace(line)))
+			}
+		}
+	}
+	scan(filepath.Join(unit, "terragrunt.hcl"))
+	dir := unit
+	for depth := 0; depth < 8; depth++ {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+		files, _ := filepath.Glob(filepath.Join(dir, "*.hcl"))
+		shared, _ := filepath.Glob(filepath.Join(dir, "_*", "*.hcl"))
+		for _, f := range append(files, shared...) {
+			if filepath.Base(f) != ".terraform.lock.hcl" {
+				scan(f)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			break // the repository root
+		}
+	}
+	if src := localSource(unit); src != "" {
+		for _, c := range terraform.ExecConstructs(src) {
+			out = append(out, fmt.Sprintf("source module %s:%d: %s %s", c.File, c.Line, c.Kind, c.Address))
 		}
 	}
 	return out
+}
+
+var tgSourceRE = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]+)"`)
+
+// localSource returns the directory of a unit's terraform source when it
+// is local (../../modules//vpc), else "".
+func localSource(unit string) string {
+	data, err := os.ReadFile(filepath.Join(unit, "terragrunt.hcl"))
+	if err != nil {
+		return ""
+	}
+	m := tgSourceRE.FindStringSubmatch(string(data))
+	if m == nil || !(strings.HasPrefix(m[1], ".") || strings.HasPrefix(m[1], "/")) {
+		return ""
+	}
+	src := strings.Replace(m[1], "//", "/", 1)
+	if !filepath.IsAbs(src) {
+		src = filepath.Join(unit, src)
+	}
+	return src
 }
 
 // runTerragrunt runs terragrunt non-interactively in a unit.
@@ -152,7 +206,7 @@ func terragruntRisk(a *tools.Action, unit string) {
 		return
 	}
 	a.Risk = tools.RiskDangerous
-	a.Reasons = append(a.Reasons, "terragrunt.hcl runs programs on this machine (run_cmd or hooks):")
+	a.Reasons = append(a.Reasons, "the unit's Terragrunt configuration runs programs on this machine (run_cmd, hooks, external data):")
 	if len(runs) > 6 {
 		runs = append(runs[:6], "and more")
 	}

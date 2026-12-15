@@ -72,3 +72,33 @@ func TestTerragruntSyntaxInGate(t *testing.T) {
 		t.Fatalf("a broken terragrunt.hcl passed: %+v", fs)
 	}
 }
+
+// TestTerragruntRunsSeesIncludes: hooks in an included root.hcl and
+// external data in a local source module run during plan too.
+func TestTerragruntRunsSeesIncludes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unit := filepath.Join(root, "live", "prod", "app")
+	mod := filepath.Join(root, "modules", "app")
+	for _, d := range []string{unit, mod} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(unit, "terragrunt.hcl"): "include \"root\" {\n  path = find_in_parent_folders(\"root.hcl\")\n}\nterraform {\n  source = \"../../../modules//app\"\n}\n",
+		filepath.Join(root, "root.hcl"):       "terraform {\n  after_hook \"notify\" {\n    commands = [\"plan\"]\n    execute  = [\"./notify.sh\"]\n  }\n}\n",
+		filepath.Join(mod, "main.tf"):         "data \"external\" \"x\" {\n  program = [\"sh\", \"x.sh\"]\n}\n",
+	}
+	for p, src := range files {
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := strings.Join(terragruntRuns(unit), "\n")
+	if !strings.Contains(runs, "root.hcl") || !strings.Contains(runs, "external") {
+		t.Fatalf("runs:\n%s", runs)
+	}
+}
