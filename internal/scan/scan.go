@@ -307,6 +307,9 @@ var calibration = map[string]struct{ severity, note string }{
 	"trivy:AVD-AZU-0051":  {"low", egressNote},
 	"trivy:AVD-GCP-0035":  {"low", egressNote},
 	"checkov:CKV_AWS_382": {"low", egressNote},
+	// Outdated: AWS encrypts by default now.
+	"trivy:AVD-AWS-0096": {"low", "SQS encrypts new queues with SQS-managed keys by default since October 2022; ask for a customer managed key only when the user needs one"},
+	"trivy:AVD-AWS-0088": {"low", "S3 encrypts every new object with S3-managed keys since January 2023; ask for SSE-KMS only when the user needs it"},
 }
 
 const egressNote = "outbound internet access is normal for instances and functions that install packages or call APIs; restrict egress only when the user asks for it"
