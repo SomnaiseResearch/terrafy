@@ -238,8 +238,10 @@ func Analyze(p *tfjson.Plan) *Analysis {
 		if rc.Change == nil {
 			continue
 		}
-		a.Drift = append(a.Drift, Change{Address: rc.Address, Type: rc.Type, Action: actionOf(rc.Change.Actions), Risk: "medium",
-			ChangedKeys: changedKeys(rc.Change.Before, rc.Change.After, nil)})
+		d := Change{Address: rc.Address, Type: rc.Type, Action: actionOf(rc.Change.Actions), Risk: "medium",
+			ChangedKeys: changedKeys(rc.Change.Before, rc.Change.After, nil)}
+		assessDrift(&d)
+		a.Drift = append(a.Drift, d)
 	}
 	a.Deferred = len(p.DeferredChanges)
 	a.MoveHints = moveHints(deletes, creates)
@@ -387,6 +389,8 @@ func assessRisk(c *Change, rc *tfjson.ResourceChange) {
 			c.Notes = append(c.Notes, "removed from configuration; if it was renamed, add a moved block, to stop managing it use a removed block")
 		case tfjson.ActionReasonDeleteBecauseCountIndex, tfjson.ActionReasonDeleteBecauseEachKey:
 			c.Notes = append(c.Notes, "count or for_each key changed; a moved block can keep the instance")
+		case tfjson.ActionReasonDeleteBecauseWrongRepetition:
+			c.Notes = append(c.Notes, "count switched to for_each (or back); a moved block per instance keeps it")
 		}
 	case "update":
 		if security {
@@ -402,6 +406,46 @@ func assessRisk(c *Change, rc *tfjson.ResourceChange) {
 	if exposesPublicly(rc) {
 		c.Risk = "high"
 		c.Notes = append(c.Notes, "opens access to the internet (0.0.0.0/0, public ACL or public flag)")
+	}
+}
+
+// assessDrift rates a change made outside Terraform: what the next apply
+// would undo or recreate.
+func assessDrift(c *Change) {
+	stateful := hasPrefixAny(c.Type, statefulTypes)
+	security := hasPrefixAny(c.Type, securityTypes)
+	switch c.Action {
+	case "delete":
+		c.Risk = "high"
+		c.Notes = append(c.Notes, "deleted outside Terraform: the next apply creates it again")
+		if stateful {
+			c.Risk = "critical"
+			c.Notes = append(c.Notes, "a data store: recreating it does not bring the data back")
+		}
+	case "update":
+		onlyTags := len(c.ChangedKeys) > 0
+		sensitive := false
+		for _, k := range c.ChangedKeys {
+			lk := strings.ToLower(k)
+			if lk != "tags" && lk != "tags_all" && !strings.HasPrefix(lk, "tags.") && !strings.HasPrefix(lk, "tags_all.") {
+				onlyTags = false
+			}
+			for _, w := range []string{"policy", "ingress", "egress", "cidr", "public", "acl", "encrypt", "kms", "role", "permission"} {
+				if strings.Contains(lk, w) {
+					sensitive = true
+				}
+			}
+		}
+		switch {
+		case security || sensitive:
+			c.Risk = "high"
+			c.Notes = append(c.Notes, "security settings changed outside Terraform: the next apply reverts them; find out who changed them and why first")
+		case onlyTags:
+			c.Risk = "low"
+			c.Notes = append(c.Notes, "only tags changed outside Terraform")
+		default:
+			c.Notes = append(c.Notes, "changed outside Terraform: the next apply reverts it unless the configuration adopts the change")
+		}
 	}
 }
 
@@ -470,9 +514,15 @@ func (a *Analysis) Summary() string {
 		}
 	}
 	if len(a.Drift) > 0 {
-		fmt.Fprintf(&b, "\nDrift: %d resources changed outside Terraform:\n", len(a.Drift))
-		for _, d := range a.Drift {
-			fmt.Fprintf(&b, "  %s %s  %s\n", d.Action, d.Address, strings.Join(limit(d.ChangedKeys, 6), ", "))
+		fmt.Fprintf(&b, "\nDrift: %d resources changed outside Terraform (highest risk first):\n", len(a.Drift))
+		drift := append([]Change(nil), a.Drift...)
+		rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
+		sort.SliceStable(drift, func(i, j int) bool { return rank[drift[i].Risk] < rank[drift[j].Risk] })
+		for _, d := range drift {
+			fmt.Fprintf(&b, "  [%s] %s %s  %s\n", d.Risk, d.Action, d.Address, strings.Join(limit(d.ChangedKeys, 6), ", "))
+			for _, n := range d.Notes {
+				b.WriteString("      " + n + "\n")
+			}
 		}
 	}
 	if len(a.OutputChanges) > 0 {
