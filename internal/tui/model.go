@@ -61,9 +61,11 @@ type model struct {
 	md     markdown
 	cancel context.CancelFunc
 
-	running    bool
-	streaming  strings.Builder
-	thinking   strings.Builder
+	running bool
+	// The model is copied on every update, so the stream buffers are
+	// pointers: a strings.Builder must not be copied after a write.
+	streaming  *strings.Builder
+	thinking   *strings.Builder
 	turnStart  time.Time
 	tools      map[string]*toolView
 	order      []string
@@ -136,7 +138,8 @@ func newModel(ctx context.Context, a *app.App, initial string) model {
 	ta.Focus()
 	sp := spinner.New(spinner.WithSpinner(terraformingSpinner()))
 	sp.Style = lipgloss.NewStyle()
-	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100}
+	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100,
+		streaming: &strings.Builder{}, thinking: &strings.Builder{}}
 }
 
 func (m model) Init() tea.Cmd {
