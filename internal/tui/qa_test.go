@@ -293,3 +293,45 @@ func TestModeIsForTheSession(t *testing.T) {
 		t.Fatalf("mode %q, printed %q, saved %q", m.app.Perms.Mode(), out, savedConfig(t, m))
 	}
 }
+
+// TestSettingsSearchSkipsLinksAndTakesWords: a search looks at names and
+// descriptions, not at the links in hints, and every word must match.
+func TestSettingsSearchSkipsLinksAndTakesWords(t *testing.T) {
+	st := &settingsState{items: []setting{
+		{section: "API keys", label: "Anthropic", hint: "paste the key, or none to remove it; console.anthropic.com/settings/keys"},
+		{section: "Cloud", label: "AWS region", hint: "the region plans and imports use"},
+	}}
+	for q, want := range map[string]string{"settings": "", "aws region": "AWS region", "region aws": "AWS region", "anthropic": "Anthropic"} {
+		st.filter = q
+		var got []string
+		for _, i := range st.rows() {
+			got = append(got, st.items[i].label)
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%q found %v, want %q", q, got, want)
+		}
+	}
+}
+
+// TestSettingsKeyCanBeRemoved: none removes a saved key (an empty field
+// keeps it), and esc on an edit leaves no old message behind.
+func TestSettingsKeyCanBeRemoved(t *testing.T) {
+	m := qaModel(t)
+	removed := false
+	key := setting{section: "API keys", label: "Anthropic", secret: true,
+		get: func(*model) string { return "-" },
+		set: func(_ *model, v string) (string, any, error) { removed = v == ""; return "", nil, nil }}
+	in := focusedField()
+	in.SetValue("None")
+	m.settings = &settingsState{items: []setting{key}, editing: true, input: in}
+	tm, _ := m.settingsKey(keyEnter)
+	m = tm.(model)
+	if !removed || !strings.Contains(ansi.Strip(m.settings.message), "Anthropic cleared") {
+		t.Fatalf("removed %v, message %q", removed, m.settings.message)
+	}
+	m.settings.editing = true
+	tm, _ = m.settingsKey(keyEsc)
+	if msg := tm.(model).settings.message; msg != "" {
+		t.Fatalf("esc kept the message %q", msg)
+	}
+}

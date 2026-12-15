@@ -63,6 +63,8 @@ All notable changes to this project are documented here. The format follows
 - At 60 columns the header no longer wraps into the logo and the status line keeps the model.
 - After esc interrupts a turn, queued messages wait in the input instead of being sent at once.
 - Conversation text wraps between words and keeps its indent.
+- The settings search matches every word and skips the links in hints ("settings" found the Anthropic key). A
+  cleared value says so and leaves no empty table in `config.toml`; `none` removes a saved API key.
 
 ## [0.1.0] - 2026-12-15
 

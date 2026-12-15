@@ -19,6 +19,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
+	"regexp"
 )
 
 // setting is one line of the settings panel. Choices cycle with enter and
@@ -73,7 +74,7 @@ func (st *settingsState) rows() []int {
 	for i, it := range st.items {
 		switch {
 		case q != "":
-			if strings.Contains(strings.ToLower(it.section+" "+it.label+" "+it.about+" "+it.hint), q) {
+			if matchesAll(it.searchText(), q) {
 				out = append(out, i)
 			}
 		case len(secs) > 0 && it.section == secs[min(st.tab, len(secs)-1)]:
@@ -137,7 +138,7 @@ func (m model) settingItems() []setting {
 			continue
 		}
 		id := c.id
-		items = append(items, setting{section: "API keys", label: c.name, secret: true, hint: "paste the key; " + c.keyURL,
+		items = append(items, setting{section: "API keys", label: c.name, secret: true, hint: "paste the key, or none to remove it; " + c.keyURL,
 			get: func(m *model) string {
 				if m.app.Cfg.StoredKeys[id] != "" {
 					return "saved"
@@ -308,7 +309,7 @@ func (m model) settingItems() []setting {
 	)
 	for _, w := range webKeyChoices {
 		id, name := w.id, w.name
-		items = append(items, setting{section: "Web", label: name + " key", secret: true, hint: "paste the key; " + w.url,
+		items = append(items, setting{section: "Web", label: name + " key", secret: true, hint: "paste the key, or none to remove it; " + w.url,
 			get: func(m *model) string {
 				if m.app.Cfg.StoredKeys[id] != "" {
 					return "saved"
@@ -462,6 +463,9 @@ func (m *model) applySetting(it setting, v string) string {
 		return t.Fg(t.Error).Render("✗ " + err.Error())
 	}
 	done := t.Fg(t.Success).Render("✓ ") + it.label + ": " + t.Bold.Render(it.get(m))
+	if strings.TrimSpace(v) == "" {
+		done = t.Fg(t.Success).Render("✓ ") + it.label + " cleared"
+	}
 	if key == "" {
 		return done
 	}
@@ -483,10 +487,15 @@ func (m model) settingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		it, _ := st.current()
 		switch msg.String() {
 		case "esc":
-			st.editing = false
+			st.editing, st.message = false, ""
 			return m, nil
 		case "enter":
 			st.editing = false
+			if it.secret && strings.EqualFold(strings.TrimSpace(st.input.Value()), "none") {
+				st.message = m.applySetting(it, "")
+				st.items = m.settingItems()
+				return m, nil
+			}
 			if it.secret && strings.TrimSpace(st.input.Value()) == "" {
 				// Enter on an empty field used to delete the saved key.
 				st.message = it.label + ": nothing entered, the key is unchanged"
@@ -752,4 +761,30 @@ func settingNote(it setting, v string) string {
 		}
 	}
 	return ""
+}
+
+// linkRE matches a link in a hint (console.anthropic.com/settings/keys).
+var linkRE = regexp.MustCompile(`(?i)^(https?://|[a-z0-9-]+(\.[a-z0-9-]+)+/)`)
+
+// searchText is what the settings search looks through: names and
+// descriptions without their links, so "settings" no longer finds the
+// Anthropic key through its console address.
+func (it setting) searchText() string {
+	var words []string
+	for _, w := range strings.Fields(it.section + " " + it.label + " " + it.about + " " + it.hint) {
+		if !linkRE.MatchString(w) {
+			words = append(words, w)
+		}
+	}
+	return strings.ToLower(strings.Join(words, " "))
+}
+
+// matchesAll reports whether every word of the query is in text.
+func matchesAll(text, query string) bool {
+	for _, w := range strings.Fields(query) {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
 }
