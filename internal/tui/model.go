@@ -172,7 +172,7 @@ func (m model) welcomeText() string {
 		b.WriteString("  " + t.Faint.Render(fmt.Sprintf("%-10s", label)) + value + "\n")
 	}
 	line("model", a.ModelKey+t.Faint.Render("  ·  effort "+a.Agent.Effort()))
-	line("project", displayPath(a.Root, m.width-14))
+	line("project", displayPath(a.Root, min(m.width-14, 48)))
 	line("toolchain", tf+t.Faint.Render("  ·  scanners: "+orNone(strings.Join(a.Facts.Scanners, ", "))))
 	if ws := workspaceLine(a.Root); ws != "" {
 		line("workspace", ws)
