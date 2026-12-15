@@ -412,7 +412,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				names = append(names, s.Name())
 			}
 			stage("scan", "running", strings.Join(names, ", "))
-			rep := scan.Run(ctx, dir, opts)
+			rep := g.E.Scan(ctx, dir, opts)
 			min := cfg.FailOn
 			if min == "" {
 				min = "high"

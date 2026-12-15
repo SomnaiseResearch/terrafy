@@ -608,7 +608,7 @@ func (t ScanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if len(only) == 0 && !in.Deep {
 		only = t.E.Cfg.Gate.Scanners
 	}
-	rep := scan.Run(ctx, dir, t.E.ScanOptions(only))
+	rep := t.E.Scan(ctx, dir, t.E.ScanOptions(only))
 	min := in.MinSeverity
 	if min == "" {
 		min = t.E.Cfg.Scanners.MinSeverity

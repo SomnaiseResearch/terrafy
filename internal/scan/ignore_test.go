@@ -62,3 +62,14 @@ func TestCalibrationLowersOpenEgress(t *testing.T) {
 		t.Errorf("an uncalibrated rule changed: %+v", other)
 	}
 }
+
+func TestReportCloneIsDeep(t *testing.T) {
+	r := &Report{Findings: []Finding{{Tool: "trivy", Also: []string{"a"}, Ratings: map[string]string{"trivy": "high"}}}, Counts: map[string]int{"high": 1}}
+	c := r.Clone()
+	c.Findings[0].Also[0] = "b"
+	c.Findings[0].Ratings["trivy"] = "low"
+	c.Counts["high"] = 2
+	if r.Findings[0].Also[0] != "a" || r.Findings[0].Ratings["trivy"] != "high" || r.Counts["high"] != 1 {
+		t.Fatalf("the clone shares data with the original: %+v", r)
+	}
+}

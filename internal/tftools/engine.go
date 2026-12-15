@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,42 @@ type Engine struct {
 	// schemaFailures remembers provider sets whose schemas could not be
 	// loaded, so writes do not wait on them again and again.
 	schemaFailures map[string]time.Time
+	// scans caches scan reports by module, scanner set and content.
+	scans map[string]*scan.Report
+}
+
+// Scan runs the scanners on dir, or returns the report of an earlier scan
+// with the same scanners when no file of the project changed since: the
+// agent often scans again after tf_check, and the gate after both.
+func (e *Engine) Scan(ctx context.Context, dir string, opts scan.Options) *scan.Report {
+	run, _ := scan.Select(opts)
+	names := make([]string, 0, len(run))
+	for _, s := range run {
+		names = append(names, s.Name())
+	}
+	sort.Strings(names)
+	hash, ok := projectHash(e.Root)
+	key := dir + "\x00" + strings.Join(names, ",") + "\x00" + e.Cfg.Policy.Profile + "\x00" + hash
+	if ok {
+		e.mu.Lock()
+		cached := e.scans[key]
+		e.mu.Unlock()
+		if cached != nil {
+			c := cached.Clone()
+			c.Cached = true
+			return c
+		}
+	}
+	rep := scan.Run(ctx, dir, opts)
+	if ok && len(rep.Errors) == 0 && ctx.Err() == nil {
+		e.mu.Lock()
+		if e.scans == nil || len(e.scans) > 64 {
+			e.scans = map[string]*scan.Report{}
+		}
+		e.scans[key] = rep.Clone()
+		e.mu.Unlock()
+	}
+	return rep
 }
 
 // RememberPlan stores the latest plan of a module for tf_apply.

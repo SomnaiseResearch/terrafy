@@ -106,6 +106,38 @@ type Report struct {
 	Duration time.Duration      `json:"duration"`
 	PerTool  map[string]int     `json:"per_tool"`
 	Elapsed  map[string]float64 `json:"elapsed_seconds"`
+	// Cached is set when the files did not change since an earlier scan
+	// with the same scanners, whose report this is.
+	Cached bool `json:"cached,omitempty"`
+}
+
+// Clone returns a deep copy of the report, so a cached report cannot be
+// changed through the copy handed out.
+func (r *Report) Clone() *Report {
+	c := *r
+	c.Findings = make([]Finding, len(r.Findings))
+	for i, f := range r.Findings {
+		f.Also = append([]string(nil), f.Also...)
+		if f.Ratings != nil {
+			ratings := make(map[string]string, len(f.Ratings))
+			for k, v := range f.Ratings {
+				ratings[k] = v
+			}
+			f.Ratings = ratings
+		}
+		c.Findings[i] = f
+	}
+	c.Ran = append([]string(nil), r.Ran...)
+	c.Missing = append([]string(nil), r.Missing...)
+	copyMap := func(m map[string]int) map[string]int {
+		out := make(map[string]int, len(m))
+		for k, v := range m {
+			out[k] = v
+		}
+		return out
+	}
+	c.Counts, c.PerTool = copyMap(r.Counts), copyMap(r.PerTool)
+	return &c
 }
 
 // Options select scanners.
@@ -383,6 +415,9 @@ func FormatReport(r *Report, max int) string {
 			fmt.Fprintf(&b, "\n%s failed: %s", t, e)
 		}
 		return b.String()
+	}
+	if r.Cached {
+		b.WriteString("No file changed since the last scan with these scanners; this is its report.\n")
 	}
 	fmt.Fprintf(&b, "Scanned with %s in %s: %d findings (%d critical, %d high, %d medium, %d low).\n",
 		strings.Join(r.Ran, ", "), r.Duration.Round(100*time.Millisecond), len(r.Findings),
