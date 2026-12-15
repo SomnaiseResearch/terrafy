@@ -292,7 +292,8 @@ func (DocsTool) Schema() json.RawMessage {
 "provider":{"type":"string","description":"Provider source, e.g. hashicorp/aws (derived from the type when omitted)"},
 "version":{"type":"string","description":"Exact provider version (default: locked version of the module, else latest)"},
 "dir":{"type":"string","description":"Module directory whose locked version to use"},
-"section":{"type":"string","enum":["all","example","arguments","attributes","import"],"description":"default all"}},
+"section":{"type":"string","enum":["all","example","arguments","attributes","import"],"description":"default all"},
+"match":{"type":"string","description":"Only the passages that mention this text (case-insensitive), such as an argument or block name, with the lines around them"}},
 "required":["type"],"additionalProperties":false}`)
 }
 func (DocsTool) Kind() tools.Kind   { return tools.KindNetwork }
@@ -313,6 +314,7 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		Version  string `json:"version"`
 		Dir      string `json:"dir"`
 		Section  string `json:"section"`
+		Match    string `json:"match"`
 	}
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
@@ -372,7 +374,20 @@ func (t DocsTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		}
 	}
 	header := fmt.Sprintf("%s %s (%s %s)\n%s\n\n", strings.TrimSuffix(category, "s"), in.Type, doc.Provider, doc.Version, doc.URL)
-	return &tools.Result{Content: env.Limit(header + content), Summary: fmt.Sprintf("docs %s (%s %s)", in.Type, doc.Provider, doc.Version)}
+	summary := fmt.Sprintf("docs %s (%s %s)", in.Type, doc.Provider, doc.Version)
+	if in.Match != "" {
+		found := terraform.DocMatches(content, in.Match, 3, 10)
+		if found == "" {
+			return &tools.Result{Content: header + fmt.Sprintf("Nothing on this page mentions %q.", in.Match), Summary: summary + ": no match"}
+		}
+		return &tools.Result{Content: env.Limit(header + found), Summary: summary + ": " + in.Match}
+	}
+	// A page longer than the output limit would be cut in the middle, where
+	// the argument reference usually is: give an outline to search instead.
+	if limit := env.OutputLimit; (limit <= 0 && len(content) > 30000) || (limit > 0 && len(content) > limit) {
+		return &tools.Result{Content: env.Limit(header + terraform.DocOutline(content, 6000)), Summary: summary + " (outline)"}
+	}
+	return &tools.Result{Content: env.Limit(header + content), Summary: summary}
 }
 
 // RegistryTool searches modules and shows module interfaces.

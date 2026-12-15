@@ -334,3 +334,76 @@ func (r *Registry) Module(ctx context.Context, namespace, name, provider, versio
 	}
 	return mi, nil
 }
+
+var (
+	docArgRE   = regexp.MustCompile("^\\s*\\*\\s+`([A-Za-z0-9_]+)`")
+	docBlockRE = regexp.MustCompile("^(?:<a [^>]*></a>)?\\s*(?:An?|The|Each)\\s+`([A-Za-z0-9_]+)`\\s+block")
+)
+
+// DocMatches returns the passages of a documentation page that mention
+// text (case-insensitive), each with before lines above and after lines
+// below it; overlapping passages are merged.
+func DocMatches(content, text string, before, after int) string {
+	lines := strings.Split(content, "\n")
+	needle := strings.ToLower(text)
+	type span struct{ from, to int }
+	var spans []span
+	for i, l := range lines {
+		if !strings.Contains(strings.ToLower(l), needle) {
+			continue
+		}
+		from, to := max(0, i-before), min(len(lines), i+after+1)
+		if n := len(spans); n > 0 && from <= spans[n-1].to {
+			spans[n-1].to = max(spans[n-1].to, to)
+			continue
+		}
+		spans = append(spans, span{from, to})
+	}
+	var parts []string
+	for _, sp := range spans {
+		parts = append(parts, strings.Join(lines[sp.from:sp.to], "\n"))
+	}
+	return strings.Join(parts, "\n\n[...]\n\n")
+}
+
+// DocOutline summarizes a long documentation page: its headings, the
+// example (up to exampleMax bytes), and the names of its arguments and
+// blocks, so the reader can ask for the parts it needs.
+func DocOutline(content string, exampleMax int) string {
+	var headings, args, blocks []string
+	seen := map[string]bool{}
+	section := ""
+	for _, l := range strings.Split(content, "\n") {
+		if strings.HasPrefix(l, "#") {
+			headings = append(headings, strings.TrimSpace(l))
+			section = strings.ToLower(strings.TrimSpace(strings.TrimLeft(l, "#")))
+			continue
+		}
+		if m := docBlockRE.FindStringSubmatch(l); m != nil && !seen["block "+m[1]] {
+			seen["block "+m[1]] = true
+			blocks = append(blocks, m[1])
+		}
+		if strings.Contains(section, "argument") {
+			if m := docArgRE.FindStringSubmatch(l); m != nil && !seen[m[1]] {
+				seen[m[1]] = true
+				args = append(args, m[1])
+			}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "This page is long (%d KB), so here is its outline. Ask again with match set to an argument or block name to read about it, or with section=example, arguments, attributes or import.\n\n", len(content)/1024)
+	b.WriteString("Sections: " + strings.Join(headings, " | ") + "\n\n")
+	if len(args) > 0 {
+		b.WriteString("Arguments: " + strings.Join(args, ", ") + "\n\n")
+	}
+	if len(blocks) > 0 {
+		b.WriteString("Blocks: " + strings.Join(blocks, ", ") + "\n\n")
+	}
+	if ex, ok := Sections(content)["example usage"]; ok {
+		if len(ex) > exampleMax {
+			ex = ex[:exampleMax] + "\n[... example continues]"
+		}
+		b.WriteString("Example usage:\n" + ex + "\n")
+	}
+	return b.String()
+}
