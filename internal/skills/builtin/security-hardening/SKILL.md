@@ -19,7 +19,7 @@ Studies of automated IaC repair found that many fixes which make the targeted ch
 - Deletion protection and backups on stateful resources.
 
 ## Secrets
-- Never literals in .tf or .tfvars. Use variables with `sensitive = true` and pass values from the environment (`TF_VAR_...`) or a secret manager data source.
+- Never literals in .tf or .tfvars. Use variables with `sensitive = true` and pass values from the environment (`TF_VAR_...`), or read them with an ephemeral secret manager resource (`ephemeral "aws_secretsmanager_secret_version"`). A secret manager data source writes the secret into state; the gate notes where the provider offers an ephemeral resource or a write-only argument instead.
 - Ephemeral resources and values (Terraform 1.10+) keep secrets out of state and plan files; write-only arguments (Terraform 1.11+, for example password arguments ending in `_wo` on some AWS resources) send a value without storing it. Check support with `tf_schema` (write-only attributes are marked W).
 - Generated passwords from `random_password` land in state: protect the state, or let the cloud manage the secret (for example managed master passwords on RDS).
 - TFY-GEN-001 and TFY-GEN-002 flag secrets and provider credentials written into code, also through variable defaults. They cannot be suppressed: when the user dictates a password, build what they asked for without the literal (a managed or generated secret, or a sensitive variable without a default) and tell them why and where the secret lives now.

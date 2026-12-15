@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ func qaModel(t *testing.T) model {
 	m := pasteModel()
 	m.app = a
 	m.screen = &screenState{}
+	m.streaming, m.thinking = &strings.Builder{}, &strings.Builder{}
 	return m
 }
 
@@ -333,5 +335,168 @@ func TestSettingsKeyCanBeRemoved(t *testing.T) {
 	tm, _ = m.settingsKey(keyEsc)
 	if msg := tm.(model).settings.message; msg != "" {
 		t.Fatalf("esc kept the message %q", msg)
+	}
+}
+
+// TestCommandErrorsShowTheReason: a command's error is shown whole; the
+// one-line summary cut "/validate nonexistent" off before the reason.
+func TestCommandErrorsShowTheReason(t *testing.T) {
+	msg := "stat /private/var/folders/xy/projects/terraform/modules/nonexistent: no such file or directory"
+	ev := agent.Event{Kind: agent.EvToolEnd, ToolName: "tf_validate", Result: &tools.Result{Content: msg, IsError: true}}
+	out := ansi.Strip(renderCommandEnd(ev, 60))
+	if !strings.Contains(out, msg) {
+		t.Fatalf("the error was cut: %q", out)
+	}
+}
+
+// TestSandboxChoiceEchoesOnce: the /sandbox list runs the choice without
+// echoing a second command line.
+func TestSandboxChoiceEchoesOnce(t *testing.T) {
+	m := qaModel(t)
+	m.app.Tools = tools.NewRegistry()
+	m, _ = runText(m, "/sandbox")
+	if m.picker == nil {
+		t.Fatal("/sandbox opened no list")
+	}
+	nm, _ := m.picker.apply(m, "status")
+	if out := printed(nm); strings.Contains(out, "› /sandbox") {
+		t.Fatalf("the choice echoed again: %q", out)
+	}
+}
+
+// TestSettingsLinesAreClipped: the header and the key line end in an
+// ellipsis at a narrow width instead of being cut by the terminal.
+func TestSettingsLinesAreClipped(t *testing.T) {
+	m := qaModel(t)
+	m.settings = &settingsState{items: m.settingItems()}
+	for _, line := range strings.Split(ansi.Strip(m.settingsView(50)), "\n") {
+		if w := ansi.StringWidth(line); w > 50 {
+			t.Fatalf("a settings line is %d wide: %q", w, line)
+		}
+	}
+}
+
+// TestUpgradePrompt: /upgrade needs a provider, takes an optional version
+// it checks, and starts with the tf_upgrade report.
+func TestUpgradePrompt(t *testing.T) {
+	if p, note := upgradePrompt(""); p != "" || !strings.Contains(note, "/upgrade <provider>") {
+		t.Fatalf("no provider: %q %q", p, note)
+	}
+	if p, _ := upgradePrompt("aws six"); p != "" {
+		t.Fatal("six was taken as a version")
+	}
+	p, note := upgradePrompt("aws 6")
+	if !strings.Contains(p, `tf_upgrade with provider "aws" and to "6"`) || !strings.Contains(p, "tf_init with upgrade") || !strings.Contains(note, "aws to 6") {
+		t.Fatalf("prompt %q, note %q", p, note)
+	}
+	if p, _ := upgradePrompt("hashicorp/google"); !strings.Contains(p, "to latest") {
+		t.Fatalf("no version: %q", p)
+	}
+}
+
+// pngBytes is a valid 1x1 PNG.
+var pngBytes = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde,
+	0, 0, 0, 12, 'I', 'D', 'A', 'T', 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0, 0, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0,
+	0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82}
+
+// TestImageMentionsAttachImages: @diagram.png attaches the image for the
+// model to see instead of skipping a binary file; a protected image stays
+// out.
+func TestImageMentionsAttachImages(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"diagram.png", "secret.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), pngBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, attached, images := attachMentions("build @diagram.png and @secret.png", dir, func(p string) bool { return strings.HasSuffix(p, "secret.png") })
+	if len(images) != 1 || images[0].MediaType != "image/png" || len(images[0].Data) != len(pngBytes) {
+		t.Fatalf("images %+v", images)
+	}
+	if strings.Join(attached, ",") != "diagram.png" || !strings.Contains(text, "[image diagram.png is attached]") {
+		t.Fatalf("attached %v, text %q", attached, text)
+	}
+}
+
+// TestQueuedMessagesKeepTheTypedText: a message typed during a turn waits
+// as typed; it waited with the attached file contents, which the screen
+// then echoed and esc put back into the input.
+func TestQueuedMessagesKeepTheTypedText(t *testing.T) {
+	m := qaModel(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte("resource \"null_resource\" \"x\" {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	perms, err := permission.New(permission.Config{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.app.Perms, m.app.WorkDir = perms, dir
+	m.running = true
+	tm, _ := m.submit("explain @main.tf")
+	if q := tm.(model).queue; len(q) != 1 || q[0] != "explain @main.tf" {
+		t.Fatalf("queue %q", q)
+	}
+}
+
+// TestRefusedImageIsDropped: when the model refuses an image, it leaves
+// the conversation, so the next request does not fail the same way.
+func TestRefusedImageIsDropped(t *testing.T) {
+	m := qaModel(t)
+	img := llm.Part{Kind: llm.PartImage, MediaType: "image/png", Data: pngBytes}
+	m.app.Agent.SetHistory([]llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{{Kind: llm.PartText, Text: "see"}, img}}})
+	tm, _ := m.Update(runDoneMsg{err: errors.New("400: image input is not supported by this model")})
+	if out := ansi.Strip(strings.Join(tm.(model).outbox, "\n")); !strings.Contains(out, "does not read images") {
+		t.Fatalf("printed %q", out)
+	}
+	for _, part := range m.app.Agent.History()[0].Parts {
+		if part.Kind == llm.PartImage {
+			t.Fatal("the image stayed")
+		}
+	}
+}
+
+// TestStatusLineCountsShells: running background shells show next to the
+// mode, and /shells lists them and stops one.
+func TestStatusLineCountsShells(t *testing.T) {
+	m := qaModel(t)
+	dir := t.TempDir()
+	perms, err := permission.New(permission.Config{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.app.Perms = perms
+	m.app.ModelKey = "deepseek/deepseek-flash"
+	m.app.Env = &tools.Env{Root: dir, WorkDir: dir, Files: tools.NewFileTracker(), Checkpoints: tools.NewCheckpoints(), OutputLimit: 1 << 20, Shells: tools.NewShells()}
+	sh, err := m.app.Env.Shells.Start(m.app.Env, "sleep 30", "wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.app.Env.Shells.StopAll()
+	if s := ansi.Strip(m.statusLine(120)); !strings.Contains(s, "1 shell") {
+		t.Fatalf("status line %q", s)
+	}
+	if _, out := runText(m, "/shells"); !strings.Contains(out, "shell-1") || !strings.Contains(out, "running for") {
+		t.Fatalf("/shells printed %q", out)
+	}
+	if _, out := runText(m, "/shells stop shell-1"); !strings.Contains(out, "stopped after") || sh.Running() {
+		t.Fatalf("/shells stop printed %q", out)
+	}
+	if s := ansi.Strip(m.statusLine(120)); strings.Contains(s, "shell") {
+		t.Fatalf("a stopped shell is still counted: %q", s)
+	}
+}
+
+// TestTestPrompt: /test asks for tests that create nothing and for the
+// mutation check, for the named module or the root.
+func TestTestPrompt(t *testing.T) {
+	p := testPrompt("modules/db")
+	for _, want := range []string{"the module in modules/db", "command = plan", "mock_provider", "tf_test_mutate", "expect_failures"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("no %q in %q", want, p)
+		}
+	}
+	if !strings.Contains(testPrompt(""), "the module in the project root") {
+		t.Error("no default module")
 	}
 }

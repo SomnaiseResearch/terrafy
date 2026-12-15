@@ -11,7 +11,7 @@ Confirm argument names with `tf_schema` for the provider version in use; several
 - Prefer passwords the cloud generates and stores:
   - RDS and Aurora: `manage_master_user_password = true` keeps the master password in Secrets Manager, and `master_user_secret_kms_key_id` picks the KMS key. It replaces `password`; do not set both.
   - Azure and Cloud SQL: an Entra ID or IAM administrator instead of a local one where the engine supports it.
-- Otherwise use a write-only argument (names end in `_wo`, Terraform 1.11 and later) fed by an ephemeral value or a secret manager data source, so the password never reaches the state.
+- Otherwise use a write-only argument (names end in `_wo`, Terraform 1.11 and later) fed by an ephemeral value (`ephemeral "random_password"` or `ephemeral "aws_secretsmanager_secret_version"`, Terraform 1.10 and later), so the password never reaches the state.
 
 ## Network
 - No public endpoint:

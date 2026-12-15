@@ -163,6 +163,11 @@ func (t SandboxTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
 	}
+	switch in.Op {
+	case "status", "start", "stop":
+	default:
+		return tools.Errorf("unknown operation %q: use status, start or stop", in.Op)
+	}
 	name := in.Engine
 	if name == "" {
 		name = t.E.Cfg.Sandbox.Engine
@@ -253,4 +258,39 @@ func (e *Engine) sandboxDeploy(ctx context.Context, root, dir, engineName string
 		}
 	}
 	return res, eng, prefix, nil
+}
+
+// Rehearse deploys the base version of root in the sandbox, applies the
+// project as it is on top, plans again and destroys everything (see
+// sandbox.Rehearse).
+func (e *Engine) Rehearse(ctx context.Context, root, dir, baseRoot, engineName string, progress func(string)) (*sandbox.RehearseResult, error) {
+	name := engineName
+	if name == "" {
+		name = e.Cfg.Sandbox.Engine
+	}
+	eng, err := sandbox.Resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	if progress == nil {
+		progress = func(string) {}
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return nil, fmt.Errorf("%s is outside the project", dir)
+	}
+	var res *sandbox.RehearseResult
+	err = sandbox.Exclusive(ctx, eng.Name, func() error {
+		inst, err := sandbox.Start(ctx, eng, func(s string) { progress(s + "\n") })
+		if err != nil {
+			return fmt.Errorf("could not start the %s sandbox: %v", eng.Name, err)
+		}
+		res = sandbox.Rehearse(ctx, e.Runner, inst, sandbox.RehearseOptions{
+			BaseRoot: baseRoot, BranchRoot: root, ModuleRel: rel,
+			WorkDir:  filepath.Join(e.Home, "sandbox", sanitize(root)),
+			Progress: progress,
+		})
+		return nil
+	})
+	return res, err
 }

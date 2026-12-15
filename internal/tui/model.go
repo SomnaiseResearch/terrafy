@@ -320,6 +320,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gate = nil
 		if msg.err != nil {
 			lines = append(lines, ui.Current().Fg(ui.Current().Error).Render("  ✗ "+msg.err.Error()))
+			if refusedImage(msg.err) {
+				if n := m.app.Agent.DropImages(); n > 0 {
+					lines = append(lines, ui.Current().Faint.Render("  The model does not read images, so they were taken out of the conversation; /model picks one that does."))
+				}
+			}
 		}
 		cmds = append(cmds, m.out(lines...))
 		if len(m.queue) > 0 {
@@ -673,16 +678,18 @@ func (m model) submit(text string) (tea.Model, tea.Cmd) {
 		m.bang[fmt.Sprintf("cmd-%d", m.cmdSeq)] = line
 		return m, tea.Batch(cmd, run)
 	}
-	if expanded, attached := attachMentions(text, m.app.WorkDir, m.app.Perms.IsProtected); len(attached) > 0 {
+	if expanded, attached, images := attachMentions(text, m.app.WorkDir, m.app.Perms.IsProtected); len(attached) > 0 {
 		echoText := text + t.Faint.Render("  (attached "+strings.Join(attached, ", ")+")")
 		bar := t.Fg(t.Primary).Render("▌ ")
 		echo := bar + t.Bold.Render(strings.ReplaceAll(echoText, "\n", "\n"+bar))
 		if m.running {
-			m.queue = append(m.queue, expanded)
+			// The typed text waits, not the expanded one: the files are
+			// read when it is sent, and esc gives back what was typed.
+			m.queue = append(m.queue, text)
 			cmd := m.out(echo + t.Faint.Render("  (queued)"))
 			return m, cmd
 		}
-		cmd := tea.Batch(m.out("\n"+echo), m.startRun(expanded))
+		cmd := tea.Batch(m.out("\n"+echo), m.startRun(expanded, images...))
 		return m, cmd
 	}
 	bar := t.Fg(t.Primary).Render("▌ ")
@@ -696,14 +703,14 @@ func (m model) submit(text string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *model) startRun(prompt string) tea.Cmd {
+func (m *model) startRun(prompt string, images ...llm.Part) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.cancel = cancel
 	m.running = true
 	m.turnStart = time.Now()
 	a := m.app
 	return tea.Batch(m.spin.Tick, func() tea.Msg {
-		err := a.Agent.Run(ctx, prompt)
+		err := a.Agent.Run(ctx, prompt, images...)
 		return runDoneMsg{err: err}
 	})
 }
@@ -1025,7 +1032,12 @@ func (m model) scrollBy(n int) {
 
 func (m model) statusLine(w int) string {
 	t := ui.Current()
-	left := modeLine(m.app.Perms.Mode())
+	// Background commands show next to the mode, as in Claude Code.
+	shells := ""
+	if n := m.shellCount(); n > 0 {
+		shells = t.Faint.Render(" · ") + t.Fg(t.Secondary).Render(plural(n, "shell"))
+	}
+	left := modeLine(m.app.Perms.Mode(), shells)
 	parts := []string{targetBadge(m.app.Target()), t.Faint.Render(m.app.ModelKey + " · " + m.app.Agent.Effort())}
 	if m.window > 0 && m.ctxTokens > 0 {
 		pct := m.ctxTokens * 100 / m.window
@@ -1051,7 +1063,7 @@ func (m model) statusLine(w int) string {
 	}
 	// A narrow terminal: the short mode name and as many parts as fit,
 	// model and target first.
-	left = modeShort(m.app.Perms.Mode())
+	left = modeShort(m.app.Perms.Mode()) + shells
 	for ; len(parts) > 0; parts = parts[:len(parts)-1] {
 		right = strings.Join(parts, sep)
 		if gap := w - lipgloss.Width(left) - lipgloss.Width(right); gap >= 1 {
@@ -1077,18 +1089,20 @@ func modeShort(mode permission.Mode) string {
 
 // modeLine shows the permission mode below the input, with the key that
 // changes it, as Claude Code does.
-func modeLine(mode permission.Mode) string {
+// modeLine is the permission mode with the key hints; extra (the count of
+// background shells) follows the mode itself.
+func modeLine(mode permission.Mode, extra string) string {
 	t := ui.Current()
 	hint := t.Faint.Render(" (shift+tab to cycle)")
 	switch mode {
 	case permission.ModeAuto:
-		return t.Fg(t.Warning).Render("⏵⏵ auto mode on") + hint
+		return t.Fg(t.Warning).Render("⏵⏵ auto mode on") + extra + hint
 	case permission.ModePlan:
-		return t.Fg(t.Secondary).Render("⏸ plan mode on") + hint
+		return t.Fg(t.Secondary).Render("⏸ plan mode on") + extra + hint
 	case permission.ModeAcceptEdits:
-		return t.Fg(t.Accent).Render("⏵⏵ accept edits on") + hint
+		return t.Fg(t.Accent).Render("⏵⏵ accept edits on") + extra + hint
 	}
-	return t.Faint.Render("normal mode · shift+tab to cycle · /help")
+	return t.Faint.Render("normal mode") + extra + t.Faint.Render(" · shift+tab to cycle · /help")
 }
 
 // println adds text to the conversation above the input, wrapped to the
@@ -1422,4 +1436,19 @@ func styleInput(ta *textarea.Model) {
 	st.Blurred.Placeholder = t.Faint
 	st.Cursor.Color = t.Primary
 	ta.SetStyles(st)
+}
+
+// refusedImage tells whether a provider error is about image input, which
+// a model without it refuses on every later request too.
+func refusedImage(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "image") || strings.Contains(s, "vision") || strings.Contains(s, "multimodal")
+}
+
+// shellCount is the number of background commands that still run.
+func (m model) shellCount() int {
+	if m.app == nil || m.app.Env == nil {
+		return 0
+	}
+	return m.app.Env.Shells.Running()
 }

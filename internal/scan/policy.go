@@ -39,7 +39,9 @@ func (Policy) Scan(ctx context.Context, _ string, dir string, env Env) ([]Findin
 	if err != nil {
 		return nil, err
 	}
-	fs, err := eng.Eval(ctx, in, profile)
+	// Suppressed findings too: Run applies terrafy:ignore comments after
+	// the merge, so the pack's rule id accepts the whole group.
+	fs, err := eng.EvalWithIgnored(ctx, in, profile)
 	if err != nil {
 		return nil, err
 	}

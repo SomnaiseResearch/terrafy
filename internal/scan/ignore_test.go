@@ -73,3 +73,15 @@ func TestReportCloneIsDeep(t *testing.T) {
 		t.Fatalf("the clone shares data with the original: %+v", r)
 	}
 }
+
+// TestUnsuppressibleGroupsStay: a secret in the code (TFY-GEN) cannot be
+// accepted through the id another scanner gave the same finding.
+func TestUnsuppressibleGroupsStay(t *testing.T) {
+	fs := []Finding{{Tool: "policy", RuleID: "TFY-GEN-001", Resource: "aws_db_instance.db", Severity: "critical",
+		Also: []string{"trivy:AVD-GEN-0001", "checkov:CKV_SECRET_6"}}}
+	for _, id := range []string{"CKV_SECRET_6", "AVD-GEN-0001", "TFY-GEN-001"} {
+		if out := ApplyIgnores(fs, map[string][]string{"aws_db_instance.db": {id}}); len(out) != 1 {
+			t.Errorf("a comment with %s accepted the secret", id)
+		}
+	}
+}

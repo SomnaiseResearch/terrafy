@@ -39,7 +39,7 @@ func TestAttachMentions(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(dir+"/main.tf", []byte("resource \"x\" \"y\" {}\n"), 0o644)
 	_ = os.WriteFile(dir+"/terraform.tfstate", []byte("{\"secret\": 1}"), 0o644)
-	out, att := attachMentions("explain @main.tf and @terraform.tfstate, and @missing.tf", dir, func(p string) bool {
+	out, att, _ := attachMentions("explain @main.tf and @terraform.tfstate, and @missing.tf", dir, func(p string) bool {
 		return strings.HasSuffix(p, ".tfstate")
 	})
 	if len(att) != 1 || att[0] != "main.tf" {

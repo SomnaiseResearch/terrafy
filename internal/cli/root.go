@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/app"
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
@@ -77,6 +78,12 @@ func newRoot() *cobra.Command {
 		SilenceErrors: true,
 		Version:       buildinfo.Get().String(),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := f.check(); err != nil {
+				return err
+			}
+			if name := mistypedCommand(cmd, args); name != "" {
+				return fmt.Errorf("unknown command %q; did you mean %s?", args[0], name)
+			}
 			f.printSet = cmd.Flags().Changed("print")
 			prompt := strings.Join(args, " ")
 			if f.goal != "" && !f.printSet {
@@ -111,7 +118,7 @@ func newRoot() *cobra.Command {
 	fl.StringVar(&f.outputFormat, "output-format", "text", "headless output: text, json or stream-json")
 	fl.StringVarP(&f.model, "model", "m", "", "model as provider/model, e.g. anthropic/claude-opus-5-5 or deepseek/deepseek-flash")
 	fl.StringVar(&f.effort, "effort", "", "reasoning effort: low, medium, high, xhigh or max")
-	fl.StringVar(&f.mode, "mode", "", "permission mode: default, accept-edits, plan or auto")
+	fl.StringVar(&f.mode, "mode", "", "permission mode: normal, accept-edits, plan or auto")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum model requests per prompt")
 	fl.BoolVar(&f.trust, "trust", false, "trust this project's configuration (hooks, MCP servers, allow rules)")
 	fl.BoolVarP(&f.cont, "continue", "c", false, "continue the most recent session in this project")
@@ -129,8 +136,105 @@ func newRoot() *cobra.Command {
 	for _, fn := range extraCommands {
 		cmd.AddCommand(fn())
 	}
+	strictHelpCommands(cmd)
 	cmd.SetContext(signalContext())
 	return cmd
+}
+
+// strictHelpCommands makes cobra's help and completion commands fail on a
+// topic or subcommand they do not know; they printed help with exit 0.
+func strictHelpCommands(root *cobra.Command) {
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	for _, c := range root.Commands() {
+		switch c.Name() {
+		case "help":
+			show := c.Run
+			c.Run = nil
+			c.RunE = func(c *cobra.Command, args []string) error {
+				if target, rest, err := c.Root().Find(args); err != nil || target == nil || len(rest) > 0 {
+					return fmt.Errorf("unknown help topic %q", strings.Join(args, " "))
+				}
+				show(c, args)
+				return nil
+			}
+		case "completion":
+			// Its Args (cobra.NoArgs) are checked only when it can run.
+			c.RunE = func(c *cobra.Command, args []string) error { return c.Help() }
+		}
+	}
+}
+
+// check rejects flag values the session would ignore, before the
+// interface, the trust question or the first-start setup appear.
+func (f *rootFlags) check() error {
+	var errs []error
+	if f.effort != "" {
+		errs = append(errs, oneOf("effort", f.effort, "low", "medium", "high", "xhigh", "max"))
+	}
+	if f.contextMode != "" {
+		errs = append(errs, oneOf("context", f.contextMode, agent.ContextSelf, agent.ContextAuto, agent.ContextOff))
+	}
+	if f.theme != "" {
+		errs = append(errs, oneOf("theme", f.theme, "auto", "dark", "light"))
+	}
+	return firstError(errs...)
+}
+
+// mistypedCommand returns the command that a single argument was most
+// likely meant to be: a word of up to five letters one step from a command
+// name, a longer word up to two steps. Steps are edits or swapped
+// neighbours, so "sacn" is one step from "scan". A prompt of several
+// words, or a word farther away ("edit" is two steps from "init"), stays a
+// prompt.
+func mistypedCommand(root *cobra.Command, args []string) string {
+	if len(args) != 1 || args[0] == "" || args[0] == "-" || strings.ContainsAny(args[0], " \t\n") {
+		return ""
+	}
+	word := strings.ToLower(args[0])
+	limit := 1
+	if len([]rune(word)) > 5 {
+		limit = 2
+	}
+	best, bestDist := "", limit+1
+	for _, c := range root.Commands() {
+		if !c.IsAvailableCommand() {
+			continue
+		}
+		for _, name := range append([]string{c.Name()}, c.Aliases...) {
+			if d := editDistance(word, strings.ToLower(name)); d < bestDist {
+				best, bestDist = c.Name(), d
+			}
+		}
+	}
+	return best
+}
+
+// editDistance counts the insertions, deletions, substitutions and swaps of
+// neighbouring letters that turn a into b (optimal string alignment).
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	d := make([][]int, len(ra)+1)
+	for i := range d {
+		d[i] = make([]int, len(rb)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
+		}
+	}
+	return d[len(ra)][len(rb)]
 }
 
 // extraCommands are registered by other files of this package.

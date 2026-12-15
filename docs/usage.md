@@ -2,7 +2,15 @@
 
 ## Install
 
-Terrafy is a single Go binary. With Go 1.26 or later:
+Terrafy is a single binary. On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh
+```
+
+The script picks the archive of the latest release for your system, checks it against the release's `checksums.txt` and installs `terrafy` to `/usr/local/bin` when that is writable, otherwise to `~/.local/bin`. `TERRAFY_VERSION=v0.2.0` installs a given release and `TERRAFY_INSTALL_DIR` another directory. Windows archives and all checksums are on the [releases page](https://github.com/SomnaiseResearch/terrafy/releases).
+
+With Go 1.26 or later:
 
 ```sh
 go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest
@@ -40,6 +48,12 @@ Then describe what you want:
 
 Terrafy explores the workspace and reads the schemas it needs. It writes the code, validates and scans it, and applies it to the local emulator. Then it reports what it verified.
 
+`@path` in a prompt attaches a file: text files up to 200 kB come inline, and images (PNG, JPEG, GIF or WebP up to 5 MB) go to the model as images. So an architecture diagram, a whiteboard photo or a console screenshot can be the starting point:
+
+> Write the Terraform for @docs/architecture.png as one root module, with security groups that only allow the arrows in the diagram.
+
+Claude, GPT, Gemini and DeepSeek V4.1 Flash read images. When a model refuses one, Terrafy takes it out of the conversation and says so, and `/model` picks one that reads images. `@` works the same in `terrafy -p`, and the agent opens images in the project by itself: "implement docs/architecture.png" needs no `@`.
+
 For one prompt, scripts or CI:
 
 ```sh
@@ -65,6 +79,9 @@ Inside the interface, type `/` for commands. The menu lists the commands that ma
 | `/checks` | Read the failing checks of the branch's pull request, with their logs, and fix them |
 | `/issue` | Work on a GitHub issue and offer a pull request that closes it |
 | `/ci` | Set up GitHub Actions: checks and plans on pull requests, gated applies with OIDC, actions pinned to commit SHAs |
+| `/shells` | The commands the agent runs in the background: `/shells` lists them, `/shells <id>` shows the output, `/shells stop <id>` stops one |
+| `/test` | Write `terraform test` files for a module that only plan against mock providers, then check with mutants (a CIDR opened, encryption turned off, a validation removed) that they catch real mistakes |
+| `/upgrade` | Upgrade a provider (`/upgrade aws 6`): the report of what breaks, then the constraint, the lock file and the fixes, checked by the gate |
 | `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
 | `/sandbox` | Show, start or stop the local emulator |
 | `/goal` | Keep working until an independent check confirms a goal |
@@ -90,7 +107,7 @@ The **permission mode** decides how often Terrafy asks:
 
 | Mode | Behavior |
 |---|---|
-| `default` | Asks before file edits and before commands that change things |
+| `normal` | Asks before file edits and before commands that change things (`default` works too) |
 | `accept-edits` | Edits files without asking; still asks for commands |
 | `plan` | Read only: it investigates and proposes, nothing is changed |
 | `auto` | Runs normal actions without asking; dangerous ones still ask |
@@ -135,6 +152,47 @@ terrafy drift --issue               # keep a GitHub issue labelled drift up to d
 
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
 
+## Explain a plan
+
+A plan lists what changes, not why. `terrafy explain plan.json --base origin/main` reads a plan (`terraform show -json tfplan`) and the branch's change, and groups the plan's changes by their cause: a resource block the branch changed, a variable or local value they use (also through other locals or a `.tfvars` file), the inputs of a module call, or a local module's source. What no part of the branch explains comes first: drift, a new provider default or an upstream module version.
+
+```
+## What causes the plan's 3 changes
+
+**Not explained by this change: 1** (drift, a new provider default or an upstream module version; check these first)
+- update `aws_iam_role.ci`
+
+**`var.size` changed: 1**
+- update `aws_instance.app[0]` (instance_type)
+```
+
+It exits with 2 when some changes are not explained, so a CI job can flag them; `--json` gives the causes as data.
+
+## Rehearse a change
+
+A plan of a change shows what it does to its own state; it cannot show what it does to infrastructure the base version already deployed. `terrafy rehearse [dir] --base origin/main` applies the module as the base has it in the local AWS sandbox, then plans and applies the working tree on top of that state, plans once more and destroys everything:
+
+```
+Rehearsal on floci (account 000000000000) in 2m27s: the base applied, and the change applied on top.
+What the change does to the deployed objects (1):
+  - replace aws_sqs_queue.jobs (forced by name)
+The plan after the change is empty: it converges.
+```
+
+It finds forced replacements, failures that only an apply shows and perpetual diffs before anything merges. It exits with 0 when the change applies and replaces or deletes nothing critical, 2 when it does or fails to apply, and 1 on an error. Like `sandbox_apply` it serves AWS modules only and never uses real accounts; GitHub's hosted runners have the Docker it needs.
+
+## Provider upgrades
+
+`terrafy upgrade <provider> [dir]` shows what moving a module to another provider version breaks, before anything changes. It checks the code against the schema of the version the module uses and of the target version, and lists what only the target reports: resource types and arguments it removed, arguments it now requires or computes itself, and deprecations, with the provider's upgrade guide from the registry. The target version is loaded in a scratch directory; the module and its lock file stay as they are. It exits with 0 when the code needs no change, 2 when it must change, and 1 on an error.
+
+```sh
+terrafy upgrade aws --to 6                 # the newest 6.x
+terrafy upgrade hashicorp/tls modules/pki  # the newest version
+terrafy upgrade google --to 6.2 --json     # the newest 6.2.x, as JSON
+```
+
+`--to` takes `latest` (the default), a major version (`6`), a minor version (`6.2`), an exact version (`6.2.1`) or a constraint (`"~> 6.0"`). Inside the interface, `/upgrade aws 6` has the agent do the whole upgrade with this list; the agent can also call the check as `tf_upgrade`, and so can other agents through `terrafy mcp serve`. A new major version can change behavior that no schema shows, such as defaults, so read the guide and review the plan.
+
 ## Use it without a model
 
 The Terraform tools also work as plain commands. They are useful in CI:
@@ -163,7 +221,7 @@ terrafy mcp                                   # connect to configured MCP server
 In GitHub Actions, the bundled action runs the scan and uploads SARIF to code scanning:
 
 ```yaml
-- uses: SomnaiseResearch/terrafy@v0.1.0
+- uses: SomnaiseResearch/terrafy@v0.3.0
   with:
     path: infra
     profile: cis
@@ -171,6 +229,6 @@ In GitHub Actions, the bundled action runs the scan and uploads SARIF to code sc
     review: true   # on pull requests: gate the changed modules and comment a summary
 ```
 
-`terrafy review` does the same locally: it finds the modules a branch changed, runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request.
+`terrafy review` does the same locally: it finds the modules a branch changed (their `.tf` files, variable files, lock file or tests), runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request. For a module whose interface the branch changes, it compares the variables, outputs and `moved` blocks with the base and checks every module in the repository that calls it: a caller that sets a removed variable, misses a new required one or reads a removed output blocks the review, with its file and line.
 
 With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.

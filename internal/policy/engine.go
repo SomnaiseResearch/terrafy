@@ -94,8 +94,22 @@ func New(ctx context.Context, extraDirs []string) (*Engine, error) {
 }
 
 // Eval runs the policies. profile "baseline" keeps only baseline rules,
-// "cis" (or "all") keeps every rule, "off" returns nothing.
+// "cis" (or "all") keeps every rule, "off" returns nothing. Findings that
+// a terrafy:ignore comment accepts are left out.
 func (e *Engine) Eval(ctx context.Context, in *Input, profile string) ([]Finding, error) {
+	return e.eval(ctx, in, profile, true)
+}
+
+// EvalWithIgnored is Eval without the terrafy:ignore comments. The scanner
+// uses it: scan.Run merges these findings with those of the other tools
+// before it applies the comments to whole groups (scan.ApplyIgnores), so a
+// comment with the pack's rule id also accepts what trivy or checkov
+// report about the same problem.
+func (e *Engine) EvalWithIgnored(ctx context.Context, in *Input, profile string) ([]Finding, error) {
+	return e.eval(ctx, in, profile, false)
+}
+
+func (e *Engine) eval(ctx context.Context, in *Input, profile string, applyIgnores bool) ([]Finding, error) {
 	if profile == "off" {
 		return nil, nil
 	}
@@ -128,7 +142,7 @@ func (e *Engine) Eval(ctx context.Context, in *Input, profile string) ([]Finding
 				if profile == "baseline" && f.Profile != "baseline" {
 					return
 				}
-				if ignored[f.Address][f.ID] && !Unsuppressible(f.ID) {
+				if applyIgnores && ignored[f.Address][f.ID] && !Unsuppressible(f.ID) {
 					return
 				}
 				key := f.ID + "|" + f.Address + "|" + f.Title

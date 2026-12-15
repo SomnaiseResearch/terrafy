@@ -12,6 +12,16 @@ import (
 // UserConfigPath is the user's own configuration file.
 func UserConfigPath(home string) string { return filepath.Join(home, "config.toml") }
 
+// UserConfigHint names the user's configuration file in hints: below ~
+// when it is in the home directory, else (TERRAFY_HOME) its real path.
+func UserConfigHint() string {
+	p := UserConfigPath(HomeDir())
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home+string(filepath.Separator)) {
+		return "~" + p[len(home):]
+	}
+	return p
+}
+
 // CredentialsPath holds the API keys entered in the interface. Only the
 // user can read it, and it is a protected path the agent cannot read.
 func CredentialsPath(home string) string { return filepath.Join(home, "credentials.toml") }

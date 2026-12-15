@@ -26,6 +26,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/upgrade"
 )
 
 type command struct {
@@ -49,6 +50,8 @@ var commands = []command{
 	{"checks", "", "read the failing checks of this branch's pull request and fix them"},
 	{"issue", "<number>", "work on a GitHub issue"},
 	{"ci", "", "set up CI on GitHub Actions: checks and plans on pull requests, gated applies with OIDC"},
+	{"upgrade", "<provider> [version]", "upgrade a provider: what breaks, then the changes, checked by the gate"},
+	{"test", "[dir]", "write terraform tests for a module and prove with mutants that they catch mistakes"},
 	{"context", "[self|auto|off]", "choose who manages the context window"},
 	{"plan", "[dir]", "run terraform plan with blast radius"},
 	{"validate", "[dir]", "run terraform validate"},
@@ -57,6 +60,7 @@ var commands = []command{
 	{"map", "[dir]", "show the Terraform workspace"},
 	{"graph", "[dir]", "resource dependency tree of a module"},
 	{"sandbox", "[status|start|stop]", "the local cloud emulator"},
+	{"shells", "[id | stop id]", "the commands running in the background: their output, or stop one"},
 	{"gate", "[on|off]", "turn the quality gate on or off"},
 	{"goal", "[text|clear]", "keep working until an independent check confirms the goal"},
 	{"compact", "[instructions]", "summarize the conversation now"},
@@ -285,6 +289,22 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+note)))
 		}
 		return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+note)), m.startRun(prompt))
+	case "shells":
+		return m, tea.Sequence(echo, m.shellsCommand(arg))
+	case "test":
+		if m.running {
+			return busy()
+		}
+		return m, tea.Sequence(echo, m.say(t.Faint.Render("  Writing tests that create nothing, then checking them with mutants.")), m.startRun(testPrompt(arg)))
+	case "upgrade":
+		if m.running {
+			return busy()
+		}
+		prompt, note := upgradePrompt(arg)
+		if prompt == "" {
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+note)))
+		}
+		return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+note)), m.startRun(prompt))
 	case "review":
 		if m.running {
 			return busy()
@@ -337,9 +357,14 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 					{value: "start", label: "start", desc: "start the emulator now instead of at the first sandbox apply"},
 					{value: "stop", label: "stop", desc: "stop it and free its memory"},
 				},
+				// The list was opened by /sandbox, which is on screen
+				// already: the choice runs without a second echo.
 				apply: func(m model, v string) (model, tea.Cmd) {
-					nm, cmd := m.runCommand("/sandbox " + v)
-					return nm.(model), cmd
+					if m.running {
+						return m, m.say(ui.Current().Faint.Render("  Terrafy is working. Wait or press esc first."))
+					}
+					cmd := m.runTool("sandbox", map[string]any{"op": v})
+					return m, cmd
 				}}
 			return m, echo
 		}
@@ -498,7 +523,7 @@ func orList(xs []string) string {
 var helpKeys = [][2]string{
 	{"enter", "send"},
 	{"shift+enter, ctrl+j", "new line"},
-	{"@path", "attach a file (the list filters as you type)"},
+	{"@path", "attach a file or an image, such as a diagram (the list filters as you type)"},
 	{"!command", "run a shell command; the agent sees its output next turn"},
 	{"esc", "interrupt the agent"},
 	{"shift+tab", "cycle the permission mode"},
@@ -547,4 +572,101 @@ func helpText(all []command) string {
 		b.WriteString(row(t.Fg(t.Secondary).Render(k[0]), lipgloss.Width(k[0]), k[1]))
 	}
 	return b.String()
+}
+
+// upgradePrompt turns /upgrade <provider> [version] into the agent's task:
+// the tf_upgrade report first, then the constraint, the lock file, the
+// fixes and the gate.
+func upgradePrompt(arg string) (prompt, note string) {
+	fields := strings.Fields(arg)
+	if len(fields) == 0 || len(fields) > 2 {
+		return "", "Use /upgrade <provider> [version], for example /upgrade aws 6."
+	}
+	provider, to := fields[0], "latest"
+	if len(fields) == 2 {
+		to = fields[1]
+	}
+	if _, err := upgrade.Constraint(to); err != nil {
+		return "", err.Error()
+	}
+	prompt = fmt.Sprintf("Upgrade the %s provider to %s. Work in this order:\n"+
+		"1. Find every module that uses the provider (tf_map) and run tf_upgrade with provider %q and to %q for each: "+
+		"it lists what the target version breaks (removed or newly required arguments, read-only arguments, removed resource types), "+
+		"the deprecations, and the provider's upgrade guide.\n"+
+		"2. Read that guide with tf_docs for changes the schema does not show, such as new defaults.\n"+
+		"3. Raise the version constraint in required_providers of those modules, then run tf_init with upgrade so the lock file moves.\n"+
+		"4. Fix every listed change, preferring the replacement the guide names, and replace deprecated arguments while you are there.\n"+
+		"5. Run tf_check on each changed module and fix what it reports.\n"+
+		"Finish with what changed per module, what the guide says to watch in the plan, and anything left for the user.",
+		provider, to, provider, to)
+	return prompt, fmt.Sprintf("Upgrading %s to %s: first the report of what breaks, then the changes.", provider, to)
+}
+
+// shellsCommand lists the background commands, shows the output of one
+// (/shells shell-1) or stops one (/shells stop shell-1).
+func (m *model) shellsCommand(arg string) tea.Cmd {
+	t := ui.Current()
+	var shells *tools.Shells
+	if m.app != nil && m.app.Env != nil {
+		shells = m.app.Env.Shells
+	}
+	if shells == nil || len(shells.List()) == 0 {
+		return m.say(t.Faint.Render("  No background shells. The agent starts one with bash and run_in_background."))
+	}
+	fields := strings.Fields(arg)
+	switch {
+	case len(fields) == 2 && fields[0] == "stop":
+		sh, ok := shells.Get(fields[1])
+		if !ok {
+			return m.say(t.Fg(t.Error).Render("  No shell " + fields[1] + "."))
+		}
+		sh.Stop()
+		sh.Wait(10 * time.Second)
+		return m.say("  " + sh.ID + " " + sh.Status() + ".")
+	case len(fields) == 1:
+		sh, ok := shells.Get(fields[0])
+		if !ok {
+			return m.say(t.Fg(t.Error).Render("  No shell " + fields[0] + "."))
+		}
+		out := strings.TrimSpace(sh.Tail(30))
+		if out == "" {
+			out = "(no output yet)"
+		}
+		lines := []string{"  " + t.Bold.Render(sh.ID) + t.Faint.Render("  "+sh.Status()+"  ·  "+sh.Command), indent(out, "    ")}
+		if sh.Running() {
+			lines = append(lines, t.Faint.Render("  Stop it with /shells stop "+sh.ID+"."))
+		}
+		return m.say(lines...)
+	case len(fields) > 0:
+		return m.say(t.Fg(t.Error).Render("  Use /shells, /shells <id> or /shells stop <id>."))
+	}
+	var b strings.Builder
+	b.WriteString(t.Title.Render("Background shells") + "\n")
+	for _, sh := range shells.List() {
+		mark := t.Faint.Render("○")
+		if sh.Running() {
+			mark = t.Fg(t.Secondary).Render("●")
+		}
+		cmd := sh.Command
+		if r := []rune(cmd); len(r) > 60 {
+			cmd = string(r[:59]) + "…"
+		}
+		fmt.Fprintf(&b, "  %s %s  %s  %s\n", mark, t.Bold.Render(sh.ID), t.Faint.Render(sh.Status()), cmd)
+	}
+	b.WriteString(t.Faint.Render("  /shells <id> shows the output, /shells stop <id> stops one."))
+	return m.say(b.String())
+}
+
+// testPrompt turns /test [dir] into the agent's task: tests that only plan
+// against mock providers, then mutants to show which mistakes they miss.
+func testPrompt(dir string) string {
+	target := "the module in the project root"
+	if d := strings.TrimSpace(dir); d != "" {
+		target = "the module in " + d
+	}
+	return "Write terraform tests for " + target + ". Put them in one .tftest.hcl file in its tests directory, with plan runs (command = plan) " +
+		"and a mock_provider for every provider, so nothing is created. Assert what the module promises: security settings (encryption, public access, " +
+		"deletion protection), network exposure, names and tags, and outputs; test each variable validation with expect_failures. " +
+		"Run them with tf_test until they pass. Then run tf_test_mutate and add assertions for the survivors that matter until the score stops improving. " +
+		"Finish with the mutation score and any survivor you left on purpose, with the reason."
 }
