@@ -97,3 +97,38 @@ func TestBashOutputMarksShownFilesRead(t *testing.T) {
 		t.Error("partial output marked main.tf read")
 	}
 }
+
+func TestScratchFilesInTmp(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("unix temp paths")
+	}
+	f, err := os.CreateTemp("/tmp", "terrafy-scratch-*.log")
+	if err != nil {
+		t.Skip("no /tmp")
+	}
+	f.Close()
+	defer os.Remove(f.Name())
+	sub, err := os.MkdirTemp("/tmp", "terrafy-scratch-dir-*")
+	if err != nil {
+		t.Skip("no /tmp")
+	}
+	defer os.RemoveAll(sub)
+	nested := filepath.Join(sub, "x.log")
+	_ = os.WriteFile(nested, []byte("x"), 0o644)
+	root := t.TempDir()
+	env := &Env{Root: root, WorkDir: root}
+	describe := func(cmd string) Action {
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		a, _ := BashTool{}.Describe(env, in)
+		return a
+	}
+	if a := describe("terraform init > " + f.Name() + " && tail -5 " + f.Name()); len(a.Outside) > 0 {
+		t.Errorf("a scratch log in /tmp is outside: %v", a.Outside)
+	}
+	if a := describe("grep -r acme /tmp"); len(a.Outside) == 0 {
+		t.Error("searching /tmp is not outside")
+	}
+	if a := describe("cat " + nested); len(a.Outside) == 0 {
+		t.Error("a file deeper in /tmp is not outside")
+	}
+}

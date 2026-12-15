@@ -84,9 +84,10 @@ func (e *Env) Resolve(p string) (abs string, inside bool) {
 }
 
 // Within reports whether an absolute path lies inside the project root or
-// one of the allowed directories.
+// one of the allowed directories, or is a scratch file directly in a
+// system temp directory (/tmp/plan.log).
 func (e *Env) Within(abs string) bool {
-	if under(e.Root, abs) {
+	if under(e.Root, abs) || scratchFile(abs) {
 		return true
 	}
 	for _, d := range e.Allowed {
@@ -300,4 +301,20 @@ func (c *Checkpoints) Original(abs string) (content string, existed, tracked boo
 		return "", false, true
 	}
 	return string(*data), true, true
+}
+
+// scratchTemp are the shared temp directories agents write scratch files
+// to.
+var scratchTemp = map[string]bool{"/tmp": true, "/private/tmp": true, "/var/tmp": true}
+
+// scratchFile reports whether abs is a file directly in a shared temp
+// directory: commands write logs and plans there. Listing or searching
+// those directories, or paths deeper inside them (other programs' and
+// projects' work), is still outside the project.
+func scratchFile(abs string) bool {
+	if !scratchTemp[filepath.Dir(abs)] {
+		return false
+	}
+	st, err := os.Stat(abs)
+	return err != nil || !st.IsDir() // a new file, or an existing one
 }
