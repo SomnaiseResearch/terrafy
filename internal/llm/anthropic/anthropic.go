@@ -69,12 +69,14 @@ func (p *Provider) Stream(ctx context.Context, req *llm.Request, onEvent func(ll
 			return resp, nil
 		}
 		lastErr = err
-		// A stream that already produced output cannot be replayed safely.
-		if emitted || !retryable(err) || ctx.Err() != nil || attempt == maxAttempts {
+		// A stream that already produced output is asked again only when
+		// the connection itself broke; the consumer discards what streamed.
+		restart := emitted && connectionDropped(err)
+		if (emitted && !restart) || !retryable(err) || ctx.Err() != nil || attempt == maxAttempts {
 			break
 		}
 		wait := time.Duration(attempt*attempt) * time.Second
-		onEvent(llm.Event{Kind: llm.EventRetry, Attempt: attempt, Wait: wait.String()})
+		onEvent(llm.Event{Kind: llm.EventRetry, Attempt: attempt, Wait: wait.String(), Restart: restart})
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -329,7 +331,19 @@ func retryable(err error) bool {
 	// Mid-stream errors such as overloaded_error arrive without a status.
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "overloaded") || strings.Contains(msg, "connection reset") ||
-		strings.Contains(msg, "unexpected eof") || strings.Contains(msg, "timeout")
+		strings.Contains(msg, "unexpected eof") || strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "broken pipe") || strings.Contains(msg, "read tcp")
+}
+
+// connectionDropped reports errors of a broken connection (not of the API).
+func connectionDropped(err error) bool {
+	var apiErr *sdk.Error
+	if errors.As(err, &apiErr) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection reset") || strings.Contains(msg, "unexpected eof") ||
+		strings.Contains(msg, "broken pipe") || strings.Contains(msg, "read tcp")
 }
 
 func (p *Provider) wrapError(err error) error {
