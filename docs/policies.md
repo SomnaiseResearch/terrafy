@@ -103,6 +103,7 @@ The rule IDs are stable. "Pinned version" is the CIS control the finding reports
 | TFY-GCP-011 | low | cis | `google_compute_subnetwork` | Subnet has no VPC flow logs<br>Subnet flow logs do not capture everything the benchmark asks for | GCP 3.0: 3.8 | GCP 5.0.1: 3.10 |
 | TFY-GCP-012 | high | baseline | `google_bigquery_dataset`<br>`google_bigquery_dataset_iam_binding`<br>`google_bigquery_dataset_iam_member` | BigQuery dataset is granted to allUsers or allAuthenticatedUsers | GCP 3.0: 7.1 | GCP 5.0.1: 7.1 |
 | TFY-GCP-013 | low | cis | `google_sql_database_instance` | Cloud SQL instance has a public IP address | GCP 3.0: 6.6 | GCP 5.0.1: 6.7 |
+| TFY-GCP-014 | critical | baseline | `google_project_iam_member`<br>`google_project_iam_binding`<br>`google_folder_iam_*`<br>`google_organization_iam_*`<br>`google_project_iam_policy` | Project, folder or organization role granted to allUsers or allAuthenticatedUsers | none | none |
 
 Sources and versions:
 

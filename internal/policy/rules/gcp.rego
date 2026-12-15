@@ -179,3 +179,28 @@ cis_flow_settings(lc) if {
 	object.get(lc, "flow_sampling", 0.5) == 1
 	object.get(lc, "metadata", "INCLUDE_ALL_METADATA") == "INCLUDE_ALL_METADATA"
 }
+
+# Project, folder and organization roles for allUsers or
+# allAuthenticatedUsers reach every resource below them.
+findings contains f if {
+	some t in [
+		"google_project_iam_member", "google_project_iam_binding",
+		"google_folder_iam_member", "google_folder_iam_binding",
+		"google_organization_iam_member", "google_organization_iam_binding",
+	]
+	some r in lib.resources(t)
+	grants_public(r)
+	f := lib.finding("TFY-GCP-014", r, "critical", "baseline", "Project, folder or organization role granted to allUsers or allAuthenticatedUsers", "Grant the role to specific principals; to make one service public, grant roles/run.invoker or a bucket role on that resource only.")
+}
+
+findings contains f if {
+	some r in lib.resources("google_project_iam_policy")
+	data_ref := object.get(r.refs, "policy_data", [])
+	some addr in data_ref
+	some d in lib.datas("google_iam_policy")
+	d.address == addr
+	some b in object.get(d.values, "binding", [])
+	some m in object.get(b, "members", [])
+	public_member(m)
+	f := lib.finding("TFY-GCP-014", r, "critical", "baseline", "Project, folder or organization role granted to allUsers or allAuthenticatedUsers", "Grant the role to specific principals.")
+}

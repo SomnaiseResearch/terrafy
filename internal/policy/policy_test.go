@@ -491,3 +491,48 @@ resource "aws_s3_bucket_policy" "cloudfront" {
 		}
 	}
 }
+
+func TestGCPPublicProjectRoles(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+resource "google_project_iam_member" "public" {
+  project = "p"
+  role    = "roles/viewer"
+  member  = "allUsers"
+}
+
+resource "google_project_iam_member" "team" {
+  project = "p"
+  role    = "roles/viewer"
+  member  = "group:team@example.com"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "invoker" {
+  name   = "svc"
+  role   = "roles/run.invoker"
+  member = "allUsers"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		got[f.ID+" "+f.Address] = true
+	}
+	if !got["TFY-GCP-014 google_project_iam_member.public"] || got["TFY-GCP-014 google_project_iam_member.team"] || got["TFY-GCP-014 google_cloud_run_v2_service_iam_member.invoker"] {
+		t.Fatalf("findings: %v", got)
+	}
+}
