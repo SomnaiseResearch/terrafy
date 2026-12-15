@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -48,5 +49,14 @@ func TestScanFixture(t *testing.T) {
 	}
 	if len(rep.Findings) == 0 {
 		t.Fatal("expected findings in the insecure fixture")
+	}
+}
+
+func TestTrivyHints(t *testing.T) {
+	if got := withHint("AVD-GCP-0030", "Disable project-wide SSH keys"); !strings.Contains(got, "unquoted true") || !strings.HasPrefix(got, "Disable project-wide SSH keys. ") {
+		t.Errorf("hint: %q", got)
+	}
+	if got := withHint("AVD-AWS-9999", "Do X"); got != "Do X" {
+		t.Errorf("no hint expected: %q", got)
 	}
 }

@@ -80,12 +80,32 @@ func (Trivy) Scan(ctx context.Context, bin, dir string, env Env) ([]Finding, err
 				EndLine:     m.CauseMetadata.EndLine,
 				Resource:    m.CauseMetadata.Resource,
 				Description: firstNonEmpty(m.Message, m.Description),
-				Resolution:  m.Resolution,
+				Resolution:  withHint(id, m.Resolution),
 				URL:         m.PrimaryURL,
 			})
 		}
 	}
 	return out, nil
+}
+
+// trivyHints make vague Trivy resolutions exact, for checks where agents
+// lost time guessing what passes. Each hint was verified against Trivy.
+var trivyHints = map[string]string{
+	// Trivy 0.67 passes only the unquoted literal; "TRUE" and "true" fail
+	// the check although Google Cloud reads them the same way.
+	"AVD-GCP-0030": `Set metadata = { block-project-ssh-keys = true } with an unquoted true: Trivy does not accept "TRUE" or "true" in quotes, although Google Cloud reads them the same way.`,
+	"AVD-AWS-0028": `Add metadata_options { http_tokens = "required" } to the instance or launch template.`,
+	"AVD-AWS-0131": `Add root_block_device { encrypted = true } (and encrypted = true on every ebs_block_device).`,
+}
+
+func withHint(id, resolution string) string {
+	if h, ok := trivyHints[id]; ok {
+		if resolution == "" {
+			return h
+		}
+		return resolution + ". " + h
+	}
+	return resolution
 }
 
 func firstNonEmpty(v ...string) string {
