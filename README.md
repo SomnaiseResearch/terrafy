@@ -172,6 +172,7 @@ terrafy check modules/network                 # schema, validate, lint, policies
 terrafy scan --format sarif > terrafy.sarif   # for GitHub code scanning
 terrafy scan --profile cis --fail-on medium   # stricter audit
 terrafy policy --profile cis                  # only the Rego policy pack
+terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
 terrafy plan --from plan.json                 # blast radius of an existing plan
 terrafy graph modules/network                 # dependency tree of a module
 terrafy init                                  # write AGENTS.md for this repository (uses a model)
