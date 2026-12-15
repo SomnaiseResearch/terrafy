@@ -259,6 +259,9 @@ func (t WebSearchTool) Describe(env *Env, input json.RawMessage) (Action, error)
 	return Action{Tool: "web_search", Kind: KindNetwork, Risk: RiskSafe, Summary: "Search the web for " + in.Query, Target: t.backend()}, nil
 }
 
+// ResolvedBackend names the search backend this configuration uses.
+func (t WebSearchTool) ResolvedBackend() string { return t.backend() }
+
 func (t WebSearchTool) backend() string {
 	if t.Backend != "" && t.Backend != "auto" {
 		return t.Backend

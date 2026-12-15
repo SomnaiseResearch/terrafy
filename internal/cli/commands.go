@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/SomnaiseResearch/terra/internal/cost"
+	"github.com/SomnaiseResearch/terra/internal/tools"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,6 +142,14 @@ func newDoctorCmd() *cobra.Command {
 				sc = append(sc, binaryCheck(ctx, name, "version"))
 			}
 			add("Security, lint and cost", sc)
+
+			// Web search: DuckDuckGo needs no key but limits automated use.
+			search := tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL}
+			if b := search.ResolvedBackend(); b == "duckduckgo" {
+				add("Web search", []check{{"web search", "duckduckgo", "no API key: DuckDuckGo limits automated queries; set BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY, or [web] searx_url, for reliable search", 0}})
+			} else {
+				add("Web search", []check{{"web search", b, "", 1}})
+			}
 
 			// Sandbox and cloud.
 			var oc []check
