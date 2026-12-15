@@ -127,7 +127,7 @@ func (m model) pickerView(w int) string {
 		if p.filter == "" {
 			hint = t.Faint.Render("type to filter")
 		}
-		b.WriteString("\n" + t.Fg(t.Primary).Render("❯ ") + p.filter + cursor + hint + "\n")
+		b.WriteString("\n" + t.Fg(t.Primary).Render("⌕ ") + p.filter + cursor + hint + "\n")
 	}
 	b.WriteString("\n")
 	items := p.visible()
@@ -205,7 +205,7 @@ func (m model) settingPicker(it setting) model {
 // settingChosen applies a value chosen in a list: the settings panel
 // shows the result, a command prints it into the conversation.
 func (m model) settingChosen(it setting, v string) (model, tea.Cmd) {
-	msg := m.applySetting(it, v)
+	msg := m.applySetting(it, v) + settingNote(it, v)
 	if m.settings != nil {
 		m.settings.message = msg
 		m.settings.items = m.settingItems()

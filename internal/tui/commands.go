@@ -15,6 +15,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"charm.land/lipgloss/v2"
+	"errors"
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	customcmd "github.com/SomnaiseResearch/terrafy/internal/commands"
@@ -22,6 +24,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/permission"
 	"github.com/SomnaiseResearch/terrafy/internal/session"
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
@@ -130,123 +133,33 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 	}
 	switch name {
 	case "help":
-		var b strings.Builder
-		b.WriteString(t.Title.Render("Commands") + "\n")
-		for _, c := range commands {
-			b.WriteString(fmt.Sprintf("  %s %s  %s\n", t.Fg(t.Primary).Render("/"+c.name), t.Faint.Render(c.args), c.desc))
-		}
-		if all := allCommands(m.app.Commands); len(all) > len(commands) {
-			b.WriteString("\n" + t.Title.Render("Custom commands") + "\n")
-			for _, c := range all[len(commands):] {
-				b.WriteString(fmt.Sprintf("  %s %s  %s\n", t.Fg(t.Primary).Render("/"+c.name), t.Faint.Render(c.args), c.desc))
-			}
-		}
-		b.WriteString("\n" + t.Title.Render("Keys") + "\n")
-		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"@path", "attach a file to the prompt"}, {"!command", "run a shell command; the agent sees its output next turn"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"wheel, pgup, pgdown", "scroll the conversation"}, {"@ and tab", "attach a file (the list filters as you type)"}, {"ctrl+o", "show the latest reasoning in full"}, {"option or shift + drag", "select text (the wheel scrolls Terrafy)"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
-			b.WriteString(fmt.Sprintf("  %-22s %s\n", t.Fg(t.Secondary).Render(k[0]), k[1]))
-		}
-		return m, tea.Sequence(echo, m.say(b.String()))
+		return m, tea.Sequence(echo, m.say(helpText(allCommands(m.app.Commands))))
 	case "exit", "quit":
 		return m, m.quit()
 	case "model":
-		if arg == "" {
-			if m.running {
-				return busy()
-			}
-			nm, cmd := m.commandPicker("Model")
-			return nm, tea.Sequence(echo, cmd)
-		}
 		if m.running {
 			return busy()
 		}
-		if err := m.app.SetModel(arg); err != nil {
-			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
-		}
-		return m, tea.Sequence(echo, m.say("  Model: "+t.Bold.Render(m.app.ModelKey)))
-	case "effort":
 		if arg == "" {
-			nm, cmd := m.commandPicker("Reasoning effort")
+			nm, cmd := m.commandPicker("Model")
 			return nm, tea.Sequence(echo, cmd)
 		}
-		switch arg {
-		case "low", "medium", "high", "xhigh", "max":
-			m.app.Agent.SetEffort(arg)
-			m.app.Cfg.Effort = arg
-			return m, tea.Sequence(echo, m.say("  Effort: "+t.Bold.Render(arg)))
-		}
-		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use low, medium, high, xhigh or max.")))
+		return m, tea.Sequence(echo, m.say("  "+m.setByCommand("Model", arg)))
 	case "settings", "config":
 		return m.openSettings(), echo
 	case "normal", "plan-mode", "auto", "accept-edits":
 		md, _ := permission.ParseMode(strings.TrimSuffix(name, "-mode"))
 		m.app.Perms.SetMode(md)
 		return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(md))+ui.Current().Faint.Render("  "+modeHelp(md))))
-	case "mode":
+	case "effort", "mode", "target", "context", "gate", "theme":
+		// A value after the command does what choosing it in the list
+		// does: checked against the same choices and saved the same way.
+		label := commandSetting[name]
 		if arg == "" {
-			nm, cmd := m.commandPicker("Mode")
+			nm, cmd := m.commandPicker(label)
 			return nm, tea.Sequence(echo, cmd)
 		}
-		md, err := permission.ParseMode(arg)
-		if err != nil {
-			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
-		}
-		m.app.Perms.SetMode(md)
-		return m, tea.Sequence(echo, m.say("  Permission mode: "+modeBadge(string(md))))
-	case "target":
-		if arg == "" {
-			nm, cmd := m.commandPicker("Deployment target")
-			return nm, tea.Sequence(echo, cmd)
-		}
-		if err := m.app.SetTarget(arg); err != nil {
-			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
-		}
-		msg := "  Deployment target: " + targetBadge(arg)
-		if arg == "cloud" {
-			msg += "\n" + t.Fg(t.Warning).Render("  Real applies are possible now. Every tf_apply shows the plan and needs you to type apply.")
-		}
-		return m, tea.Sequence(echo, m.say(msg))
-	case "context":
-		if arg == "" {
-			nm, cmd := m.commandPicker("Context management")
-			return nm, tea.Sequence(echo, cmd)
-		}
-		switch arg {
-		case agent.ContextSelf, agent.ContextAuto, agent.ContextOff:
-			m.app.Cfg.Context.Management = arg
-			m.app.Agent.SetContextMode(arg)
-			if arg == agent.ContextSelf {
-				m.app.Tools.Add(m.app.Agent.ContextTool())
-			} else {
-				m.app.Tools.Remove("context")
-			}
-			return m, tea.Sequence(echo, m.say("  Context management: "+t.Bold.Render(arg)))
-		}
-		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use self, auto or off.")))
-	case "gate":
-		if arg == "" {
-			nm, cmd := m.commandPicker("Gate")
-			return nm, tea.Sequence(echo, cmd)
-		}
-		switch arg {
-		case "on", "off":
-			m.app.Cfg.Gate.Enabled = arg == "on"
-			m.app.Agent.SetGate(m.app.GateFor())
-		}
-		state := "off"
-		if m.app.Cfg.Gate.Enabled {
-			state = "on"
-		}
-		return m, tea.Sequence(echo, m.say("  Quality gate: "+t.Bold.Render(state)))
-	case "theme":
-		if arg == "" {
-			nm, cmd := m.commandPicker("Theme")
-			return nm, tea.Sequence(echo, cmd)
-		}
-		if arg == "dark" || arg == "light" {
-			ui.SetTheme(arg)
-			m.md = markdown{}
-		}
-		return m, tea.Sequence(echo, m.say("  Theme set."))
+		return m, tea.Sequence(echo, m.say("  "+m.setByCommand(label, arg)))
 	case "cloud":
 		if arg == "" {
 			nm, cmd := m.commandPicker("Main cloud")
@@ -282,20 +195,35 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		if m.running {
 			return busy()
 		}
-		files, err := m.app.Env.Checkpoints.Undo()
+		restored, removed, err := m.app.Env.Checkpoints.UndoTurn()
 		if env := m.app.Agent.Env(); env != nil && err != nil {
-			files, err = env.Checkpoints.Undo()
+			restored, removed, err = env.Checkpoints.UndoTurn()
+		}
+		if errors.Is(err, tools.ErrNothingToUndo) {
+			return m, tea.Sequence(echo, m.say(t.Faint.Render("  Nothing to undo.")))
 		}
 		if err != nil {
-			return m, tea.Sequence(echo, m.say(t.Faint.Render("  "+err.Error())))
+			return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  "+err.Error())))
 		}
-		var rel []string
-		for _, f := range files {
-			rel = append(rel, m.app.Env.Rel(f))
+		rel := func(files []string) []string {
+			var out []string
+			for _, f := range files {
+				out = append(out, m.app.Env.Rel(f))
+			}
+			sort.Strings(out)
+			return out
 		}
-		sort.Strings(rel)
-		m.app.Agent.Remind("The user reverted your last changes with /undo: " + strings.Join(rel, ", ") + ". Re-read these files before editing them again.")
-		return m, tea.Sequence(echo, m.say("  Restored: "+strings.Join(rel, ", ")))
+		var lines, all []string
+		if r := rel(restored); len(r) > 0 {
+			lines = append(lines, "  Restored: "+strings.Join(r, ", "))
+			all = append(all, r...)
+		}
+		if r := rel(removed); len(r) > 0 {
+			lines = append(lines, "  Removed (created in that turn): "+strings.Join(r, ", "))
+			all = append(all, r...)
+		}
+		m.app.Agent.Remind("The user reverted your last changes with /undo: " + strings.Join(all, ", ") + ". Re-read these files before editing them again.")
+		return m, tea.Sequence(echo, m.say(strings.Join(lines, "\n")))
 	case "sessions":
 		list, err := session.List(m.app.Home, m.app.Root)
 		if err != nil || len(list) == 0 {
@@ -335,6 +263,9 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 	case "compact":
 		if m.running {
 			return busy()
+		}
+		if len(m.app.Agent.History()) < 2 {
+			return m, tea.Sequence(echo, m.say(t.Faint.Render("  Nothing to compact yet.")))
 		}
 		ctx, cancel := context.WithCancel(m.ctx)
 		m.cancel = cancel
@@ -527,4 +458,93 @@ func githubPrompt(name, arg string) (prompt, note string) {
 			"says Closes #%d.", n, n), fmt.Sprintf("Reading issue #%d…", n)
 	}
 	return "", "unknown command"
+}
+
+// commandSetting names the setting each value command changes.
+var commandSetting = map[string]string{
+	"effort":  "Reasoning effort",
+	"mode":    "Mode",
+	"target":  "Deployment target",
+	"context": "Context management",
+	"gate":    "Gate",
+	"theme":   "Theme",
+}
+
+// setByCommand applies a value typed after a command exactly as the
+// selection list applies a choice, so both paths check and save alike.
+func (m *model) setByCommand(label, v string) string {
+	t := ui.Current()
+	for _, it := range m.settingItems() {
+		if it.label != label {
+			continue
+		}
+		if len(it.choices) > 0 && !slices.Contains(it.choices, v) {
+			return t.Fg(t.Error).Render("✗ " + label + ": use " + orList(it.choices))
+		}
+		return m.applySetting(it, v) + settingNote(it, v)
+	}
+	return t.Fg(t.Error).Render("✗ no setting " + label)
+}
+
+// orList joins choices as "a, b or c".
+func orList(xs []string) string {
+	if len(xs) < 2 {
+		return strings.Join(xs, "")
+	}
+	return strings.Join(xs[:len(xs)-1], ", ") + " or " + xs[len(xs)-1]
+}
+
+// helpKeys are the keys /help lists.
+var helpKeys = [][2]string{
+	{"enter", "send"},
+	{"shift+enter, ctrl+j", "new line"},
+	{"@path", "attach a file (the list filters as you type)"},
+	{"!command", "run a shell command; the agent sees its output next turn"},
+	{"esc", "interrupt the agent"},
+	{"shift+tab", "cycle the permission mode"},
+	{"up, down", "prompt history"},
+	{"wheel, pgup, pgdown", "scroll the conversation"},
+	{"ctrl+o", "show the latest reasoning in full"},
+	{"option or shift + drag", "select text (the wheel scrolls Terrafy)"},
+	{"tab", "complete a command or a file"},
+	{"ctrl+c twice", "exit"},
+}
+
+// helpText lists the commands and keys in aligned columns; the padding is
+// measured on the plain text, since styled text carries escape codes.
+func helpText(all []command) string {
+	t := ui.Current()
+	width := 0
+	for _, c := range all {
+		w := lipgloss.Width("/" + c.name)
+		if c.args != "" {
+			w += 1 + lipgloss.Width(c.args)
+		}
+		width = max(width, w)
+	}
+	for _, k := range helpKeys {
+		width = max(width, lipgloss.Width(k[0]))
+	}
+	row := func(styled string, plain int, desc string) string {
+		return "  " + styled + strings.Repeat(" ", width-plain+2) + desc + "\n"
+	}
+	var b strings.Builder
+	b.WriteString(t.Title.Render("Commands") + "\n")
+	for i, c := range all {
+		if i == len(commands) {
+			b.WriteString("\n" + t.Title.Render("Custom commands") + "\n")
+		}
+		name := t.Fg(t.Primary).Render("/" + c.name)
+		plain := lipgloss.Width("/" + c.name)
+		if c.args != "" {
+			name += " " + t.Faint.Render(c.args)
+			plain += 1 + lipgloss.Width(c.args)
+		}
+		b.WriteString(row(name, plain, c.desc))
+	}
+	b.WriteString("\n" + t.Title.Render("Keys") + "\n")
+	for _, k := range helpKeys {
+		b.WriteString(row(t.Fg(t.Secondary).Render(k[0]), lipgloss.Width(k[0]), k[1]))
+	}
+	return b.String()
 }
