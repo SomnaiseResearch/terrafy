@@ -9,11 +9,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/config"
-	"github.com/SomnaiseResearch/terra/internal/llm"
-	"github.com/SomnaiseResearch/terra/internal/permission"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/permission"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 // setting is one line of the settings panel. Choices cycle with enter and

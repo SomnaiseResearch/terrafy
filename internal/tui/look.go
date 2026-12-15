@@ -13,8 +13,8 @@ import (
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 // toolLook is the visual identity of a tool: icon, color and the verb the

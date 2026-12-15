@@ -101,13 +101,13 @@ Terrafy is built around these findings. It is a complete coding agent with files
 Terrafy is a single Go binary. With Go 1.26 or later:
 
 ```sh
-go install github.com/SomnaiseResearch/terra/cmd/terrafy@latest
+go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest
 ```
 
 Or build from a clone:
 
 ```sh
-git clone https://github.com/SomnaiseResearch/terra
+git clone https://github.com/SomnaiseResearch/terrafy
 cd terra
 go build -o terrafy ./cmd/terrafy
 ```
@@ -212,7 +212,7 @@ terrafy mcp                                   # connect to configured MCP server
 In GitHub Actions, the bundled action runs the scan and uploads SARIF to code scanning:
 
 ```yaml
-- uses: SomnaiseResearch/terra@v0.1.0
+- uses: SomnaiseResearch/terrafy@v0.1.0
   with:
     path: infra
     profile: cis

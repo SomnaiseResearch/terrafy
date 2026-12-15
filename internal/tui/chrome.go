@@ -12,11 +12,11 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 // assistantBlock marks the start of an assistant message with the brand

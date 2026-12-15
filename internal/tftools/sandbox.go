@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // SandboxApplyTool proves a configuration deploys, against a local emulator.

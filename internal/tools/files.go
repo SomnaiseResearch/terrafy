@@ -14,7 +14,7 @@ import (
 
 	"github.com/aymanbagabas/go-udiff"
 
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 )
 
 // DiffDisplay is the UI payload of file changes.

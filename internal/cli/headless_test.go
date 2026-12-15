@@ -4,8 +4,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // TestUnfinishedRuns: a run without an error can still leave the task

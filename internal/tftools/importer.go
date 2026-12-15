@@ -5,7 +5,7 @@ import (
 
 	"encoding/json"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"os/exec"
 	"regexp"
 	"sort"

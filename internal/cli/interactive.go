@@ -3,8 +3,8 @@ package cli
 import (
 	"context"
 
-	"github.com/SomnaiseResearch/terra/internal/tui"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/tui"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 // runInteractive starts the terminal interface.

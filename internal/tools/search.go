@@ -17,7 +17,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 )
 
 // skipDirs are never descended into by search tools.

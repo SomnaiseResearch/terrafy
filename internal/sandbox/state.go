@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // Destroy destroys what an Apply with Keep left in its copy.

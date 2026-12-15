@@ -19,8 +19,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 //go:embed builtin

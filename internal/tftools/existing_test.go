@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // TestExistingUsesTheTurnWhenGitHasNothing: a module written in an earlier

@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // TestOpenAfterTornLine: the first record written after a crash must not

@@ -3,7 +3,7 @@ package tftools
 import (
 	"context"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	"os"
 	"path/filepath"
 	"regexp"

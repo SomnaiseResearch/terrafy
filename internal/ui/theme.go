@@ -10,8 +10,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/buildinfo"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
 )
 
 // Theme is a resolved set of colors and styles.

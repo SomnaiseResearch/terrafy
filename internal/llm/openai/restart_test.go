@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // A connection that drops after part of the answer streamed is asked again,

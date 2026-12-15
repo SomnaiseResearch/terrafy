@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // Context management modes.

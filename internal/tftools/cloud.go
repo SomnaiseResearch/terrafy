@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // CloudTool reads cloud context with the official CLIs. The model passes

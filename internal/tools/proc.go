@@ -3,7 +3,7 @@ package tools
 import (
 	"os/exec"
 
-	"github.com/SomnaiseResearch/terra/internal/proc"
+	"github.com/SomnaiseResearch/terrafy/internal/proc"
 )
 
 // setProcessGroup starts the command in its own process group and makes

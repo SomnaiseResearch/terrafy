@@ -3,7 +3,7 @@ package tftools
 import (
 	"context"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +12,9 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/app"
-	"github.com/SomnaiseResearch/terra/internal/scan"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/app"
+	"github.com/SomnaiseResearch/terrafy/internal/scan"
 )
 
 func hclStartPos() hcl.Pos { return hcl.Pos{Line: 1, Column: 1, Byte: 0} }

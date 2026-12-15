@@ -17,13 +17,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/app"
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/buildinfo"
-	"github.com/SomnaiseResearch/terra/internal/config"
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/app"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // Server is one connected MCP server.

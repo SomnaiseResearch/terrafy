@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // Call is a scripted tool call.

@@ -17,7 +17,7 @@ const (
 	// Org is the organization that publishes the project.
 	Org = "Somnaise Research"
 	// RepoURL is the canonical source repository.
-	RepoURL = "https://github.com/SomnaiseResearch/terra"
+	RepoURL = "https://github.com/SomnaiseResearch/terrafy"
 
 	// HomeDirName is the per-user state directory inside $HOME.
 	HomeDirName = ".terrafy"

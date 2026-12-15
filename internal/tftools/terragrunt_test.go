@@ -1,7 +1,7 @@
 package tftools
 
 import (
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	"os"
 	"path/filepath"
 	"strings"

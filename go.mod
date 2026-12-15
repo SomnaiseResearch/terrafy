@@ -1,4 +1,4 @@
-module github.com/SomnaiseResearch/terra
+module github.com/SomnaiseResearch/terrafy
 
 go 1.26.0
 

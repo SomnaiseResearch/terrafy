@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // Options configures the adapter.

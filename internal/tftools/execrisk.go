@@ -1,8 +1,8 @@
 package tftools
 
 import (
-	"github.com/SomnaiseResearch/terra/internal/terraform"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // execRisk raises an action to dangerous when the configuration runs local

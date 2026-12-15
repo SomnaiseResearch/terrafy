@@ -12,7 +12,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 )
 
 // Layer describes one configuration source that was considered.

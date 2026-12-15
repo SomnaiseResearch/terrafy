@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
 )
 
 // Use is one IAM action written in the configuration.

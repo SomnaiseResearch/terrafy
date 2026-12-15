@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 func TestImportBlocksNamesAndSkips(t *testing.T) {

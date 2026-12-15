@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 )
 
 const (

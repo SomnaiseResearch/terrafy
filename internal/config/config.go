@@ -3,7 +3,7 @@
 // variables and finally command-line flags.
 package config
 
-import "github.com/SomnaiseResearch/terra/internal/brand"
+import "github.com/SomnaiseResearch/terrafy/internal/brand"
 
 // Config is the merged configuration of one session.
 type Config struct {

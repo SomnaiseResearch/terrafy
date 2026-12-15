@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 const fakePlanJSON = `{"format_version":"1.2","resource_changes":[{"address":"aws_sqs_queue.jobs","mode":"managed","type":"aws_sqs_queue","name":"jobs","change":{"actions":["create"],"before":null,"after":{"name":"jobs"}}}]}`

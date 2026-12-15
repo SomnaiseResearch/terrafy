@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/cost"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/cost"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,14 +17,14 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/buildinfo"
-	"github.com/SomnaiseResearch/terra/internal/config"
-	"github.com/SomnaiseResearch/terra/internal/guard"
-	"github.com/SomnaiseResearch/terra/internal/llm/providers"
-	"github.com/SomnaiseResearch/terra/internal/session"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/guard"
+	"github.com/SomnaiseResearch/terrafy/internal/llm/providers"
+	"github.com/SomnaiseResearch/terrafy/internal/session"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 func newVersionCmd() *cobra.Command {

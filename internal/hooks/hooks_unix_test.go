@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
 )
 
 func runner(t *testing.T, event string, commands ...config.HookCommand) *Runner {

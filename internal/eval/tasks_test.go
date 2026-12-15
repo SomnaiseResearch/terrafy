@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // TestTaskIntentsHaveTeeth checks every task: its intent accepts the

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // TestSuppressionsComparedWithGit: outside a turn (terrafy review, check)

@@ -16,11 +16,11 @@ import (
 
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/scan"
-	"github.com/SomnaiseResearch/terra/internal/secrets"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/scan"
+	"github.com/SomnaiseResearch/terrafy/internal/secrets"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // PostWrite formats a written Terraform file and checks it: syntax, the

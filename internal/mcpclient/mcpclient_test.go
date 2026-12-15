@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/config"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 func TestToolName(t *testing.T) {

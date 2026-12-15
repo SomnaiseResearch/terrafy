@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 )
 
 // trustFile stores which project roots the user trusts.

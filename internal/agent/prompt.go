@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/llm"
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 )
 
 // PromptInput is everything the system prompt is built from. It is computed

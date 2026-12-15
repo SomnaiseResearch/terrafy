@@ -35,8 +35,8 @@ runs:
         os=$(uname -s | tr '[:upper:]' '[:lower:]')
         arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
         tag="$VERSION"
-        if [ "$tag" = "latest" ]; then tag=$(gh release view --repo SomnaiseResearch/terra --json tagName -q .tagName); fi
-        gh release download "$tag" --repo SomnaiseResearch/terra --pattern "terrafy_${tag#v}_${os}_${arch}.tar.gz" --dir "$RUNNER_TEMP"
+        if [ "$tag" = "latest" ]; then tag=$(gh release view --repo SomnaiseResearch/terrafy --json tagName -q .tagName); fi
+        gh release download "$tag" --repo SomnaiseResearch/terrafy --pattern "terrafy_${tag#v}_${os}_${arch}.tar.gz" --dir "$RUNNER_TEMP"
         tar -xzf "$RUNNER_TEMP"/terrafy_*.tar.gz -C "$RUNNER_TEMP" terrafy
         echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
     - name: Scan

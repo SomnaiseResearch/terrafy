@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // Deployer applies the results of AWS tasks in the local sandbox and

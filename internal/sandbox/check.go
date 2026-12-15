@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // helperProviders run without a cloud account; anything else but AWS

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // sse renders server-sent events the way the Messages API streams them.

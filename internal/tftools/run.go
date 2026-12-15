@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/cost"
+	"github.com/SomnaiseResearch/terrafy/internal/cost"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +13,9 @@ import (
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
-	"github.com/SomnaiseResearch/terra/internal/scan"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/scan"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 func progressFn(env *tools.Env) func(string) {

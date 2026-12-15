@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 func TestScopedToolKeepsWritesInScope(t *testing.T) {

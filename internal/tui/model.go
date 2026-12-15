@@ -14,14 +14,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/app"
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/llm"
-	"github.com/SomnaiseResearch/terra/internal/permission"
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
-	"github.com/SomnaiseResearch/terra/internal/tools"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/app"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/permission"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 type toolView struct {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/iamref"
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/iamref"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 // IAMActionsTool looks up AWS IAM actions in the service authorization

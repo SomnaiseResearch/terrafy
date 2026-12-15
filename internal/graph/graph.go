@@ -11,8 +11,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 // Node is one resource, data source or module call.

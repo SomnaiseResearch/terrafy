@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // existingFor describes what exists before the current change of dir: the

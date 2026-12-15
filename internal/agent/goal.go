@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // Goal is a condition the agent keeps working toward across turns. After

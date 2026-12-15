@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // deployOutcome is the cached result of the deploy stage for one module

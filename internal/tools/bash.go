@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/shellsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/shellsafe"
 )
 
 // BashTool runs shell commands.

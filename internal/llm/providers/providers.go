@@ -4,16 +4,16 @@ package providers
 import (
 	"errors"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"os"
 	"sort"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/config"
-	"github.com/SomnaiseResearch/terra/internal/llm"
-	"github.com/SomnaiseResearch/terra/internal/llm/anthropic"
-	"github.com/SomnaiseResearch/terra/internal/llm/mock"
-	"github.com/SomnaiseResearch/terra/internal/llm/openai"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm/anthropic"
+	"github.com/SomnaiseResearch/terrafy/internal/llm/mock"
+	"github.com/SomnaiseResearch/terrafy/internal/llm/openai"
 )
 
 // Resolved is a provider config after presets and user settings are merged.

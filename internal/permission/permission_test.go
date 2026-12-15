@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
 func bashAction(t *testing.T, line string) tools.Action {

@@ -5,7 +5,7 @@ package terraform
 import (
 	"os/exec"
 
-	"github.com/SomnaiseResearch/terra/internal/proc"
+	"github.com/SomnaiseResearch/terrafy/internal/proc"
 )
 
 // setPgid runs Terraform in its own process group; SIGINT lets it release

@@ -11,15 +11,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	customcmd "github.com/SomnaiseResearch/terra/internal/commands"
-	"github.com/SomnaiseResearch/terra/internal/graph"
-	"github.com/SomnaiseResearch/terra/internal/llm"
-	"github.com/SomnaiseResearch/terra/internal/permission"
-	"github.com/SomnaiseResearch/terra/internal/session"
-	"github.com/SomnaiseResearch/terra/internal/tftools"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	customcmd "github.com/SomnaiseResearch/terrafy/internal/commands"
+	"github.com/SomnaiseResearch/terrafy/internal/graph"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/permission"
+	"github.com/SomnaiseResearch/terrafy/internal/session"
+	"github.com/SomnaiseResearch/terrafy/internal/tftools"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 type command struct {

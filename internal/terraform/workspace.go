@@ -2,7 +2,7 @@ package terraform
 
 import (
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"io/fs"
 	"os"
 	"path/filepath"

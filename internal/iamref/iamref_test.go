@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
 )
 
 // fakeReference serves an index of 100 services (the index check wants a

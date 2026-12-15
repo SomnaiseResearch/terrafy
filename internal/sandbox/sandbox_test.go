@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 func TestEnvDropsRealCredentials(t *testing.T) {

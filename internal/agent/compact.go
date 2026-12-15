@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 const compactPrompt = `Summarize this conversation so that you can continue the work with only your summary. Write it for yourself, not for the user. Include:

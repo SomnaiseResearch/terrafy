@@ -4,8 +4,8 @@ package main
 import (
 	"os"
 
-	"github.com/SomnaiseResearch/terra/internal/cli"
-	"github.com/SomnaiseResearch/terra/internal/guard"
+	"github.com/SomnaiseResearch/terrafy/internal/cli"
+	"github.com/SomnaiseResearch/terrafy/internal/guard"
 )
 
 func main() {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // TestImportCheckerInSandbox deploys the setup of the import task in Floci,

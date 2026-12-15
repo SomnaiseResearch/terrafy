@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/config"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 func TestCloudCommands(t *testing.T) {

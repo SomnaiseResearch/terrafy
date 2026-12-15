@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/SomnaiseResearch/terra/internal/eval"
+	"github.com/SomnaiseResearch/terrafy/internal/eval"
 )
 
 func init() { extraCommands = append(extraCommands, newEvalCmd) }

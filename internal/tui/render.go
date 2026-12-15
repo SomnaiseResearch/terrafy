@@ -12,15 +12,15 @@ import (
 	"charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/agent"
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/permission"
-	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/scan"
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
-	"github.com/SomnaiseResearch/terra/internal/tftools"
-	"github.com/SomnaiseResearch/terra/internal/tools"
-	"github.com/SomnaiseResearch/terra/internal/ui"
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/permission"
+	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
+	"github.com/SomnaiseResearch/terrafy/internal/scan"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/tftools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 // markdown renders assistant text with brand colors.

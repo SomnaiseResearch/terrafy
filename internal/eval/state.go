@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/SomnaiseResearch/terra/internal/sandbox"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // StateChecker gives brownfield tasks real state. Before the runs it

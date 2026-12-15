@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/SomnaiseResearch/terra/internal/shellsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/shellsafe"
 )
 
 // ShellSandbox confines shell commands at the operating system level, so

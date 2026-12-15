@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/shellsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/shellsafe"
 )
 
 // TestGuardStopsScriptedApply builds terrafy, puts a fake terraform on the

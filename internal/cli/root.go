@@ -14,14 +14,14 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/SomnaiseResearch/terra/internal/app"
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/buildinfo"
+	"github.com/SomnaiseResearch/terrafy/internal/app"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
 
 	// Extensions register themselves with the app.
-	_ "github.com/SomnaiseResearch/terra/internal/mcpclient"
-	_ "github.com/SomnaiseResearch/terra/internal/skills"
-	_ "github.com/SomnaiseResearch/terra/internal/tftools"
+	_ "github.com/SomnaiseResearch/terrafy/internal/mcpclient"
+	_ "github.com/SomnaiseResearch/terrafy/internal/skills"
+	_ "github.com/SomnaiseResearch/terrafy/internal/tftools"
 )
 
 type rootFlags struct {

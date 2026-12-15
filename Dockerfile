@@ -6,7 +6,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/SomnaiseResearch/terra/internal/buildinfo.Version=${VERSION}" -o /out/terrafy ./cmd/terrafy
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/SomnaiseResearch/terrafy/internal/buildinfo.Version=${VERSION}" -o /out/terrafy ./cmd/terrafy
 
 FROM ghcr.io/opentofu/opentofu:minimal AS tofu
 FROM ghcr.io/terraform-linters/tflint:latest AS tflint

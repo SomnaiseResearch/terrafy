@@ -19,9 +19,9 @@ import (
 
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
-	"github.com/SomnaiseResearch/terra/internal/buildinfo"
-	"github.com/SomnaiseResearch/terra/internal/textsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 )
 
 // UserAgent identifies the agent on the web.

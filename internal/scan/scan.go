@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
 )
 
 // Severity levels, highest first.

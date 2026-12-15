@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/shellsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/shellsafe"
 )
 
 // Arg is the first argument that makes the binary act as a shim.

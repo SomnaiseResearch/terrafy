@@ -2,11 +2,11 @@ package scan
 
 import (
 	"context"
-	"github.com/SomnaiseResearch/terra/internal/iamref"
+	"github.com/SomnaiseResearch/terrafy/internal/iamref"
 	"path/filepath"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
 )
 
 // Policy runs the built-in Rego policy pack in process. It needs no

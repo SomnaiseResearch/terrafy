@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/iamref"
-	"github.com/SomnaiseResearch/terra/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/iamref"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
 )
 
 // iamActionFindings returns TFY-AWS-024 findings for IAM actions that do

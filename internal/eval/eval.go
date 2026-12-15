@@ -22,8 +22,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/SomnaiseResearch/terra/internal/policy"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 var testCountRE = regexp.MustCompile(`(\d+) passed, (\d+) failed`)

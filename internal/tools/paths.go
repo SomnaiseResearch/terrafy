@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SomnaiseResearch/terra/internal/shellsafe"
+	"github.com/SomnaiseResearch/terrafy/internal/shellsafe"
 )
 
 // commandRefs is what a shell command reaches on disk, as far as its text

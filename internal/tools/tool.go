@@ -9,7 +9,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/SomnaiseResearch/terra/internal/llm"
+	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
 // Kind classifies what a tool does, for permissions and scheduling.

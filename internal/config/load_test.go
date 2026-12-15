@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"github.com/SomnaiseResearch/terrafy/internal/brand"
 )
 
 func TestFilterUntrusted(t *testing.T) {

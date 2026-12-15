@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SomnaiseResearch/terra/internal/proc"
-	"github.com/SomnaiseResearch/terra/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/proc"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // ApplyOptions configure one sandbox apply.
