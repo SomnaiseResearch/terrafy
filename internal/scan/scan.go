@@ -246,6 +246,10 @@ func Run(ctx context.Context, dir string, o Options) *Report {
 	}
 	wg.Wait()
 	sort.Strings(rep.Ran)
+	// The scanners finish in any order, and Merge keeps the first finding
+	// of a group as its primary: without a fixed order the same problem was
+	// policy in one round and trivy in the next, which the gate called new.
+	sortForMerge(all)
 	rep.Findings = Merge(all)
 	if in, err := policy.FromConfig(dir); err == nil {
 		ignored := map[string][]string{}
@@ -349,6 +353,44 @@ func topicOf(f Finding) string {
 
 // Merge collapses findings of different tools that describe the same issue
 // on the same resource, keeping the highest severity.
+// sortForMerge puts findings in a fixed order before Merge, which keeps
+// the first finding of a group as its primary.
+func sortForMerge(all []Finding) {
+	sort.SliceStable(all, func(i, j int) bool {
+		if ri, rj := toolRank(all[i].Tool), toolRank(all[j].Tool); ri != rj {
+			return ri < rj
+		}
+		if all[i].Tool != all[j].Tool {
+			return all[i].Tool < all[j].Tool
+		}
+		if all[i].File != all[j].File {
+			return all[i].File < all[j].File
+		}
+		if all[i].Line != all[j].Line {
+			return all[i].Line < all[j].Line
+		}
+		return all[i].RuleID < all[j].RuleID
+	})
+}
+
+// toolRank orders scanners for Merge: Terrafy's own pack first (its fix
+// texts and suppressions), then the others.
+func toolRank(tool string) int {
+	switch tool {
+	case "policy":
+		return 0
+	case "trivy":
+		return 1
+	case "checkov":
+		return 2
+	case "kics":
+		return 3
+	case "tflint":
+		return 4
+	}
+	return 5
+}
+
 func Merge(in []Finding) []Finding {
 	type key struct{ file, resource, topic string }
 	var out []Finding

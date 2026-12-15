@@ -60,3 +60,18 @@ func TestTrivyHints(t *testing.T) {
 		t.Errorf("no hint expected: %q", got)
 	}
 }
+
+// TestMergeOrderIsFixed: the same problem found by two scanners keeps the
+// same primary finding whatever order the scanners finished in.
+func TestMergeOrderIsFixed(t *testing.T) {
+	a := Finding{Tool: "trivy", RuleID: "AVD-AWS-0086", File: "main.tf", Line: 3, Resource: "aws_s3_bucket.b", Topic: "s3-public-access", Severity: "high"}
+	b := Finding{Tool: "policy", RuleID: "TFY-AWS-007", File: "main.tf", Line: 3, Resource: "aws_s3_bucket.b", Topic: "s3-public-access", Severity: "medium"}
+	for _, in := range [][]Finding{{a, b}, {b, a}} {
+		all := append([]Finding(nil), in...)
+		sortForMerge(all)
+		got := Merge(all)
+		if len(got) != 1 || got[0].Tool != "policy" || got[0].Severity != "high" {
+			t.Fatalf("merge of %s then %s: %+v", in[0].Tool, in[1].Tool, got)
+		}
+	}
+}
