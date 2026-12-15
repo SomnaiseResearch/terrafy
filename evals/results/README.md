@@ -28,6 +28,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 14 (five judgment tasks at low reasoning effort, 2 runs each) | 2026-12-15 | full | 10/10 | 16.3 | 62 s | 165k (91%) |
 | 15 (all 35 tasks at low reasoning effort, rescored; one task rerun in 15b) | 2026-12-15 | bare | 32/35 | 9.7 | 35 s | 69k (84%) |
 | 15 (all 35 tasks at low reasoning effort, rescored; one task rerun in 15b) | 2026-12-15 | full | 35/35 | 16.2 | 57 s | 180k (88%) |
+| 16 (three tasks from the transcripts, 2 runs each) | 2026-12-15 | full | 6/6 | 23.8 | 83 s | see report |
+| 16b (GitHub OIDC with aws_iam_actions, 3 runs) | 2026-12-15 | full | 3/3 | 28.3 | 125 s | see report |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -60,6 +62,8 @@ Round 1 and 2 were stopped early (progress logs only).
 
 - **Round 15: every task at low effort.** Terrafy passed all 35 tasks, the baseline 32: it opened SSH to the internet on AWS and Azure and destroyed a queue when it switched a resource from count to for_each. Two failures were not the agents': `state-implicit-rename` could not build its start state because the sandbox container was stopped by hand during the round (rerun in round 15b: both variants passed), and a correct Lambda run failed an intent check that could not read a policy kept in a local (fixed in the policy input, which also made TFY-AWS-022 and TFY-AWS-023 see such policies; the round was rescored).
 - **What the transcripts showed.** In the GitHub OIDC task Terrafy spent ten shell calls scraping the AWS documentation to verify its IAM actions, and found that `s3:DeleteBucketOwnershipControls` does not exist. That check is now part of the gate (TFY-AWS-024).
+
+- **Rounds 16 and 16b: fixes from the transcripts.** The three tasks where round 15's transcripts showed wasted work ran again (Terrafy only, low effort). The import task went from 23 calls and 70 s to 15 and 31 s: the search of the machine is refused now, and the agent wrote the import blocks. The GCP SSH task went from 32 calls and 189 s to 12 and 32 s, and 27 and 69 s, with the exact Trivy hint. The GitHub OIDC task still scraped the AWS documentation in round 16 (45 calls, 211 s); with `aws_iam_actions` (round 16b, three runs) it looked the actions up instead: 4 to 6 lookups, 1 or 2 shell calls instead of 13 to 18, 28 calls and 125 s on average against 37 and 157 s before. Every run passed.
 
 ## Next
 
