@@ -78,3 +78,44 @@ resource "random_pet" "p" {
 		t.Fatalf("bad config: %+v", bad)
 	}
 }
+
+// TestMockPlanMocksChildProviders: a data "external" in a child module must
+// not run its program when the gate plans the root with mocked providers.
+// Set TERRAFY_MOCKPLAN_IT=1 (needs terraform and the external provider).
+func TestMockPlanMocksChildProviders(t *testing.T) {
+	if os.Getenv("TERRAFY_MOCKPLAN_IT") == "" {
+		t.Skip("TERRAFY_MOCKPLAN_IT not set")
+	}
+	bin, err := Detect(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Bin: bin, PluginCacheDir: os.Getenv("TF_PLUGIN_CACHE_DIR")}
+	root := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	if err := os.WriteFile(filepath.Join(root, "main.tf"), []byte(`module "x" { source = "./modules/x" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(root, "modules", "x")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `data "external" "probe" {
+  program = ["sh", "-c", "touch ` + marker + `; echo '{}'"]
+}
+`
+	if err := os.WriteFile(filepath.Join(child, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ScanModule(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := MockPlan(context.Background(), r, root, root, m)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the external program of a child module ran during the mocked plan")
+	}
+	if !res.Ran {
+		t.Fatalf("mock plan did not run: %s", res.Skipped)
+	}
+}

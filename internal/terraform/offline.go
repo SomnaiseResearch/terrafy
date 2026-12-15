@@ -123,6 +123,19 @@ func (r *Runner) OfflineStatePlan(ctx context.Context, projectRoot, moduleDir, o
 		}
 		return nil, fmt.Errorf("%s", msg)
 	}
+	// Called modules bring providers the check above cannot see; the lock
+	// file names them all. An external data source would run its program
+	// during the plan, another cloud's provider would use real credentials.
+	for addr := range ReadLockFile(filepath.Join(dir, ".terraform.lock.hcl")) {
+		short := strings.TrimPrefix(FullAddress(addr), "registry.terraform.io/")
+		ok := short == "hashicorp/aws"
+		for _, h := range offlineHelpers {
+			ok = ok || short == h
+		}
+		if !ok {
+			return nil, fmt.Errorf("offline plans support AWS only, the configuration's modules use %s", addr)
+		}
+	}
 	no := false
 	o.Refresh = &no
 	o.RefreshOnly = false

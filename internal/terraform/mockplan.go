@@ -52,19 +52,55 @@ func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *
 		rel = "."
 	}
 	dir := filepath.Join(work, rel)
-	test, err := mockTest(m)
-	if err != nil {
-		return MockPlanResult{Skipped: err.Error()}
-	}
-	if err := os.WriteFile(filepath.Join(dir, mockTestFile), []byte(test), 0o644); err != nil {
-		return MockPlanResult{Skipped: err.Error()}
-	}
 	if out, err := r.InitScratch(ctx, dir, nil); err != nil || out.ExitCode != 0 {
 		msg := "init failed"
 		if out != nil {
 			msg += ": " + firstErrorLine(out.Combined())
 		}
 		return MockPlanResult{Skipped: msg}
+	}
+	// Every provider of the configuration is mocked, those of child,
+	// registry and git modules too, which only the lock file names after
+	// init: an unmocked external provider would run its program at plan
+	// time, and a cloud provider would call the API with real credentials.
+	// A mock_provider only replaces a provider the root module declares
+	// (Terraform 1.13): one that only a called module requires would run
+	// for real. Declare those in the copy's root.
+	locked := ReadLockFile(filepath.Join(dir, ".terraform.lock.hcl"))
+	declared := map[string]string{}
+	for name, req := range m.RequiredProviders {
+		declared[FullAddress(req.Source)] = name
+	}
+	var extra []string
+	var decl strings.Builder
+	addrs := make([]string, 0, len(locked))
+	for addr := range locked {
+		addrs = append(addrs, FullAddress(addr))
+	}
+	sort.Strings(addrs)
+	for _, addr := range addrs {
+		if _, ok := declared[addr]; ok {
+			continue
+		}
+		local := addr[strings.LastIndex(addr, "/")+1:]
+		if req, taken := m.RequiredProviders[local]; taken && FullAddress(req.Source) != addr {
+			return MockPlanResult{Skipped: "a called module needs " + addr + ", whose name the root module uses for another provider"}
+		}
+		fmt.Fprintf(&decl, "    %s = { source = %q }\n", local, addr)
+		extra = append(extra, addr)
+	}
+	if decl.Len() > 0 {
+		text := "# Written by Terrafy so the mocked plan also mocks the providers of called modules.\nterraform {\n  required_providers {\n" + decl.String() + "  }\n}\n"
+		if err := os.WriteFile(filepath.Join(dir, "zz_terrafy_mock_providers.tf"), []byte(text), 0o644); err != nil {
+			return MockPlanResult{Skipped: err.Error()}
+		}
+	}
+	test, err := mockTest(m, extra...)
+	if err != nil {
+		return MockPlanResult{Skipped: err.Error()}
+	}
+	if err := os.WriteFile(filepath.Join(dir, mockTestFile), []byte(test), 0o644); err != nil {
+		return MockPlanResult{Skipped: err.Error()}
 	}
 	out, err := r.Run(ctx, dir, []string{"test", "-no-color", "-filter=" + mockTestFile}, RunOptions{})
 	if err != nil && out == nil {
@@ -90,12 +126,14 @@ func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *
 	return res
 }
 
-// mockTest renders the generated test file.
-func mockTest(m *Module) (string, error) {
+// mockTest renders the generated test file; extra lists more provider
+// addresses to mock (those of called modules).
+func mockTest(m *Module, extra ...string) (string, error) {
 	var b strings.Builder
 	b.WriteString("# Written by Terrafy for an offline plan with mocked providers.\n")
 	providers := map[string]bool{}
-	for _, src := range moduleProviders(m) {
+	for _, src := range append(moduleProviders(m), extra...) {
+		src = FullAddress(src)
 		local := src[strings.LastIndex(src, "/")+1:]
 		for name, req := range m.RequiredProviders {
 			if FullAddress(req.Source) == src {
