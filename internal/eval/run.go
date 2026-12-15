@@ -38,6 +38,17 @@ type Options struct {
 	// States checks State tasks; Run sets it and builds their start states.
 	States *StateChecker
 	starts map[string]*startState
+	// Imports checks emulator tasks; Run sets it and deploys their setups.
+	Imports *ImportChecker
+	setups  map[string]*emulatorSetup
+}
+
+// emulatorSetup is the deployed setup of one emulator task: the
+// environment that points a run at the emulator.
+type emulatorSetup struct {
+	done chan struct{}
+	env  []string
+	err  string
 }
 
 // startState is the start state of one State task, built in the
@@ -85,14 +96,33 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 	// Start states deploy one after another in the background (they share
 	// the emulator); runs of other tasks start right away.
 	o.starts = map[string]*startState{}
-	var stateTasks []Task
+	o.Imports = &ImportChecker{Engine: o.DeployEngine, Home: home, Runner: runner}
+	o.setups = map[string]*emulatorSetup{}
+	var stateTasks, emulatorTasks []Task
 	for _, t := range o.Tasks {
 		if t.State {
 			o.starts[t.ID] = &startState{done: make(chan struct{})}
 			stateTasks = append(stateTasks, t)
 		}
+		if t.Emulator != nil {
+			o.setups[t.ID] = &emulatorSetup{done: make(chan struct{})}
+			emulatorTasks = append(emulatorTasks, t)
+		}
 	}
+	defer o.Imports.Teardown(context.WithoutCancel(ctx))
 	go func() {
+		for _, t := range emulatorTasks {
+			s := o.setups[t.ID]
+			if o.Progress != nil {
+				o.Progress("deploying the existing objects of " + t.ID + " in the sandbox")
+			}
+			env, err := o.Imports.Setup(ctx, t, o.WorkDir)
+			if err != nil {
+				s.err = "emulator setup: " + err.Error()
+			}
+			s.env = env
+			close(s.done)
+		}
 		for _, t := range stateTasks {
 			s := o.starts[t.ID]
 			if o.Progress != nil {
@@ -116,7 +146,7 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 	for run := 1; run <= o.Runs; run++ {
 		for _, t := range o.Tasks {
 			for _, v := range o.Variants {
-				if t.State {
+				if t.State || t.Emulator != nil {
 					stateJobs = append(stateJobs, job{t, v, run})
 				} else {
 					jobs = append(jobs, job{t, v, run})
@@ -173,6 +203,9 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 				extra := ""
 				if r.Checks.State != "" {
 					extra += " state=" + r.Checks.State
+				}
+				if r.Checks.Import != "" {
+					extra += " import=" + r.Checks.Import
 				}
 				if r.Checks.Deploy != "" {
 					extra += " deploy=" + r.Checks.Deploy
@@ -242,6 +275,26 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		}
 	}
 
+	var extraEnv []string
+	if t.Emulator != nil {
+		setup, ok := o.setups[t.ID]
+		if !ok {
+			res.AgentError = "emulator setup: none"
+			return res
+		}
+		select {
+		case <-setup.done:
+		case <-ctx.Done():
+			res.AgentError = ctx.Err().Error()
+			return res
+		}
+		if setup.err != "" {
+			res.AgentError = setup.err
+			return res
+		}
+		extraEnv = setup.env
+	}
+
 	var mu sync.Mutex
 	emit := func(ev agent.Event) {
 		mu.Lock()
@@ -276,6 +329,7 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		Trust:    true,
 		MaxTurns: o.MaxTurns,
 		Bare:     variant == "bare",
+		ExtraEnv: extraEnv,
 	}, emit)
 	if err != nil {
 		res.AgentError = err.Error()
@@ -305,6 +359,9 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		res.Checks = Check(ctx, t, checkDir, runner)
 		if t.State && o.States != nil {
 			o.States.Check(ctx, t, ws, startStatePath(ws), &res.Checks)
+		}
+		if t.Emulator != nil && o.Imports != nil {
+			o.Imports.Check(ctx, t, checkDir, &res.Checks)
 		}
 	} else {
 		res.Checks = Check(ctx, t, ws, runner)

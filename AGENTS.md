@@ -26,7 +26,7 @@ TERRAFY_EVAL_VALIDATE=1 go test ./internal/eval/ -run TestTaskIntentsHaveTeeth  
 ./terrafy policy --profile cis internal/policy/testdata/insecure
 ```
 
-Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SANDBOX_IT` (AWS emulator in Docker), `TERRAFY_EVAL_STATE` (state tasks: start states deployed in Floci), `TERRAFY_OFFLINE_PLAN_TEST` (offline plans against a recorded state). Model runs: `terrafy eval` (costs money; uses `DEEPSEEK_API_KEY` or another provider key from the environment, never from files); `eval rescore <dir> [--deploy]` checks saved runs again without model calls.
+Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SANDBOX_IT` (AWS emulator in Docker), `TERRAFY_EVAL_STATE` (state tasks: start states deployed in Floci; with `TERRAFY_SANDBOX_IT` also the import check of emulator tasks), `TERRAFY_OFFLINE_PLAN_TEST` (offline plans against a recorded state). Model runs: `terrafy eval` (costs money; uses `DEEPSEEK_API_KEY` or another provider key from the environment, never from files); `eval rescore <dir> [--deploy]` checks saved runs again without model calls.
 
 ## Conventions
 

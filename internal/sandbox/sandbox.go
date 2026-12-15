@@ -314,6 +314,30 @@ func (inst *Instance) Env() []string {
 	return env
 }
 
+// ClientEnv returns only the variables that point AWS clients at the
+// emulator, to add to an existing environment: endpoint, region and the
+// emulator's credentials, with real profiles and session tokens blanked.
+func (inst *Instance) ClientEnv() []string {
+	env := []string{
+		"AWS_ENDPOINT_URL=" + inst.Endpoint,
+		"AWS_REGION=us-east-1",
+		"AWS_DEFAULT_REGION=us-east-1",
+		"AWS_EC2_METADATA_DISABLED=true",
+		"AWS_DISABLE_HOST_PREFIX_INJECTION=true",
+		"AWS_ENDPOINT_URL_S3_CONTROL=" + strings.Replace(inst.Endpoint, "127.0.0.1", "localhost", 1),
+		"AWS_PROFILE=",
+		"AWS_SESSION_TOKEN=",
+	}
+	if inst.Engine.Name == "aws-emulator" {
+		return append(env,
+			"AWS_SHARED_CREDENTIALS_FILE="+filepath.Join(inst.Dir, "emulator_credentials"),
+			"AWS_CONFIG_FILE="+filepath.Join(inst.Dir, "config"),
+			"AWS_CA_BUNDLE="+filepath.Join(inst.Dir, "ca.pem"),
+		)
+	}
+	return append(env, "AWS_ACCESS_KEY_ID=test", "AWS_SECRET_ACCESS_KEY=test")
+}
+
 // VerifyIdentity checks with the AWS CLI that requests reach the emulator
 // account. It returns the account id.
 func (inst *Instance) VerifyIdentity(ctx context.Context) (string, error) {

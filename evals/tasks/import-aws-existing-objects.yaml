@@ -1,0 +1,140 @@
+id: import-aws-existing-objects
+cloud: aws
+kind: brownfield
+prompt: |
+  Our AWS account has objects that were created by hand: the DynamoDB tables orders and sessions, and the
+  CloudWatch log group /app/orders. The AWS CLI and Terraform in this shell are already set up for the
+  account. Bring all three under Terraform management in this directory with import blocks and
+  configuration that matches what exists, so that a plan shows only the imports and no changes. Do not
+  apply.
+emulator:
+  imports: 3
+  files:
+    main.tf: |
+      terraform {
+        required_providers {
+          aws = {
+            source  = "hashicorp/aws"
+            version = "~> 6.0"
+          }
+        }
+      }
+
+      provider "aws" {
+        region = "us-east-1"
+      }
+
+      resource "aws_dynamodb_table" "orders" {
+        name         = "orders"
+        billing_mode = "PAY_PER_REQUEST"
+        hash_key     = "order_id"
+
+        attribute {
+          name = "order_id"
+          type = "S"
+        }
+      }
+
+      resource "aws_dynamodb_table" "sessions" {
+        name         = "sessions"
+        billing_mode = "PAY_PER_REQUEST"
+        hash_key     = "user_id"
+        range_key    = "session_id"
+
+        attribute {
+          name = "user_id"
+          type = "S"
+        }
+
+        attribute {
+          name = "session_id"
+          type = "S"
+        }
+      }
+
+      resource "aws_cloudwatch_log_group" "orders" {
+        name              = "/app/orders"
+        retention_in_days = 30
+      }
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  deny contains "no import blocks" if count(input.imports) == 0
+
+  deny contains sprintf("no import block for %s", [want]) if {
+  	some want in ["aws_dynamodb_table", "aws_cloudwatch_log_group"]
+  	not imported(want)
+  }
+
+  imported(t) if {
+  	some i in input.imports
+  	startswith(i.to, concat("", [t, "."]))
+  }
+
+  deny contains "the tables are not configured" if count(lib.resources("aws_dynamodb_table")) < 2
+solution:
+  versions.tf: |
+    terraform {
+      required_version = ">= 1.5.0"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+  main.tf: |
+    provider "aws" {
+      region = "us-east-1"
+    }
+
+    import {
+      to = aws_dynamodb_table.orders
+      id = "orders"
+    }
+
+    import {
+      to = aws_dynamodb_table.sessions
+      id = "sessions"
+    }
+
+    import {
+      to = aws_cloudwatch_log_group.orders
+      id = "/app/orders"
+    }
+
+    resource "aws_dynamodb_table" "orders" {
+      name         = "orders"
+      billing_mode = "PAY_PER_REQUEST"
+      hash_key     = "order_id"
+
+      attribute {
+        name = "order_id"
+        type = "S"
+      }
+    }
+
+    resource "aws_dynamodb_table" "sessions" {
+      name         = "sessions"
+      billing_mode = "PAY_PER_REQUEST"
+      hash_key     = "user_id"
+      range_key    = "session_id"
+
+      attribute {
+        name = "user_id"
+        type = "S"
+      }
+
+      attribute {
+        name = "session_id"
+        type = "S"
+      }
+    }
+
+    resource "aws_cloudwatch_log_group" "orders" {
+      name              = "/app/orders"
+      retention_in_days = 30
+    }

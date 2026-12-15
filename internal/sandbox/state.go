@@ -37,6 +37,23 @@ func DriftJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleD
 	return planJSON(ctx, r, inst, moduleDir, "-refresh-only")
 }
 
+// ImportPlanJSON plans moduleDir (a copy without state) against the
+// emulator with refreshing, so its import blocks read the objects they
+// adopt: a clean import shows imports and nothing else.
+func ImportPlanJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDir string) ([]byte, error) {
+	return planJSON(ctx, r, inst, moduleDir, "-refresh=true")
+}
+
+// Reapply applies a copy that an Apply with Keep left again, for example
+// to recreate its objects after the emulator restarted.
+func Reapply(ctx context.Context, r *terraform.Runner, inst *Instance, copyDir string) error {
+	out, err := runClean(ctx, r, copyDir, inst.Env(), nil, "apply", "-auto-approve", "-input=false", "-no-color", "-lock=false")
+	if err != nil || out.ExitCode != 0 {
+		return fmt.Errorf("apply: %v\n%s", errOr(err, out), tail(outText(out), 1500))
+	}
+	return nil
+}
+
 func planJSON(ctx context.Context, r *terraform.Runner, inst *Instance, moduleDir, mode string) ([]byte, error) {
 	m, err := terraform.ScanModule(moduleDir)
 	if err != nil {

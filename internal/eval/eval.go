@@ -75,6 +75,9 @@ type Task struct {
 	// the object stays (removed blocks with destroy = false, state rm);
 	// destroying them still fails.
 	AllowForget []string `yaml:"allow_forget" json:"allow_forget,omitempty"`
+	// Emulator makes the task work against unmanaged objects in the local
+	// AWS emulator (see EmulatorSetup and ImportChecker).
+	Emulator *EmulatorSetup `yaml:"emulator" json:"emulator,omitempty"`
 }
 
 // LoadTasks reads every *.yaml task in dir.
@@ -141,8 +144,12 @@ type Checks struct {
 	// fail, skip or gap; empty when it did not run.
 	// State is the check against the start state of a State task: pass,
 	// fail or skip, with the objects the change would destroy or drop.
-	State           string   `json:"state,omitempty"`
-	StateIssues     []string `json:"state_issues,omitempty"`
+	State       string   `json:"state,omitempty"`
+	StateIssues []string `json:"state_issues,omitempty"`
+	// Import is the check of an emulator task: the result planned against
+	// the existing objects imports them and changes nothing.
+	Import          string   `json:"import,omitempty"`
+	ImportIssues    []string `json:"import_issues,omitempty"`
 	Deploy          string   `json:"deploy,omitempty"`
 	DeployNote      string   `json:"deploy_note,omitempty"`
 	DeployErrors    []string `json:"deploy_errors,omitempty"`
@@ -509,23 +516,24 @@ type Result struct {
 
 // Summary aggregates results per variant.
 type Summary struct {
-	Variant  string
-	Runs     int
-	Syntax   int
-	Validate int
-	Intent   int
-	Secure   int
-	Pass     int
-	Deployed int // deployments that ran and passed
-	Deploys  int // deployments that ran conclusively (pass or fail)
-	StateOK  int // state checks that passed
-	States   int // state checks that ran (pass or fail)
-	Cost     float64
-	Seconds  float64
-	Tools    float64
-	Input    int
-	Cached   int
-	Output   int
+	Variant           string
+	Runs              int
+	Syntax            int
+	Validate          int
+	Intent            int
+	Secure            int
+	Pass              int
+	Deployed          int // deployments that ran and passed
+	Deploys           int // deployments that ran conclusively (pass or fail)
+	StateOK           int // state checks that passed
+	States            int // state checks that ran (pass or fail)
+	Cost              float64
+	Seconds           float64
+	Tools             float64
+	Input             int
+	Cached            int
+	Output            int
+	ImportOK, Imports int
 }
 
 // Summarize groups results by variant.
@@ -569,6 +577,13 @@ func Summarize(results []Result) []Summary {
 		case DeployFail:
 			s.States++
 		}
+		switch r.Checks.Import {
+		case DeployPass:
+			s.ImportOK++
+			s.Imports++
+		case DeployFail:
+			s.Imports++
+		}
 		s.Cost += r.Cost
 		s.Seconds += r.Seconds
 		s.Tools += float64(r.ToolCalls)
@@ -587,7 +602,7 @@ func Summarize(results []Result) []Summary {
 func Markdown(results []Result, model string, started time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Terrafy evaluation\n\nModel: `%s`. Started %s. One run per task and variant unless noted.\n\n", model, started.Format("2006-01-02 15:04"))
-	deployed, stated := false, false
+	deployed, stated, imported := false, false, false
 	for _, r := range results {
 		if r.Checks.Deploy != "" {
 			deployed = true
@@ -595,11 +610,18 @@ func Markdown(results []Result, model string, started time.Time) string {
 		if r.Checks.State != "" {
 			stated = true
 		}
+		if r.Checks.Import != "" {
+			imported = true
+		}
 	}
 	header := "| Variant | Runs | Syntax | Validate | Intent | Secure |"
 	cols := 12
 	if stated {
 		header += " Keeps existing objects |"
+		cols++
+	}
+	if imported {
+		header += " Imports cleanly |"
 		cols++
 	}
 	header += " All checks |"
@@ -629,6 +651,9 @@ func Markdown(results []Result, model string, started time.Time) string {
 			pct(s.Syntax, s.Runs), pct(s.Validate, s.Runs), pct(s.Intent, s.Runs), pct(s.Secure, s.Runs))
 		if stated {
 			row += " " + pct(s.StateOK, s.States) + " |"
+		}
+		if imported {
+			row += " " + pct(s.ImportOK, s.Imports) + " |"
 		}
 		row += " " + pct(s.Pass, s.Runs) + " |"
 		if deployed {
@@ -669,6 +694,9 @@ func Markdown(results []Result, model string, started time.Time) string {
 		}
 		if r.Checks.Suppressions > 0 {
 			notes = append(notes, fmt.Sprintf("%d suppression(s)", r.Checks.Suppressions))
+		}
+		if len(r.Checks.ImportIssues) > 0 {
+			notes = append(notes, "import: "+strings.Join(trimList(r.Checks.ImportIssues, 3), "; "))
 		}
 		if len(r.Checks.StateIssues) > 0 {
 			notes = append(notes, "state: "+strings.Join(trimList(r.Checks.StateIssues, 3), "; "))
@@ -795,6 +823,8 @@ func firstReason(c Checks) string {
 		return "validate: " + strings.Join(trimList(c.ValidateErrors, 1), "")
 	case len(c.StateIssues) > 0:
 		return "state: " + c.StateIssues[0]
+	case c.Import == DeployFail && len(c.ImportIssues) > 0:
+		return "import: " + c.ImportIssues[0]
 	case !c.Intent:
 		return "intent: " + strings.Join(trimList(c.IntentFailures, 1), "")
 	case !c.Secure:
