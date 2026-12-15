@@ -425,36 +425,37 @@ func (o ApplyOptions) varArgs() []string {
 // converged plans no changes (exit code 0); exit code 2 means something
 // changes on every run.
 func (res *Result) secondPlan(ctx context.Context, r *terraform.Runner, dir string, env []string, o ApplyOptions) {
-	planFile := filepath.Join(dir, "terrafy-second.tfplan")
-	args := append([]string{"plan", "-detailed-exitcode", "-input=false", "-no-color", "-out=" + planFile}, o.varArgs()...)
+	res.SecondPlanChecked, res.SecondPlan, res.SecondPlanError = planChanges(ctx, r, dir, env, "terrafy-second.tfplan", o.varArgs())
+}
+
+// planChanges plans dir and returns the changes the plan makes (no-op and
+// read left out); checked is false when the plan could not run.
+func planChanges(ctx context.Context, r *terraform.Runner, dir string, env []string, name string, varArgs []string) (checked bool, changes []terraform.Change, errText string) {
+	planFile := filepath.Join(dir, name)
+	args := append([]string{"plan", "-detailed-exitcode", "-input=false", "-no-color", "-out=" + planFile}, varArgs...)
 	out, err := runClean(ctx, r, dir, env, nil, args...)
 	switch {
 	case err != nil:
-		res.SecondPlanError = err.Error()
-		return
+		return false, nil, err.Error()
 	case out.ExitCode == 0:
-		res.SecondPlanChecked = true
-		return
+		return true, nil, ""
 	case out.ExitCode != 2:
-		res.SecondPlanError = firstNonEmpty(strings.TrimSpace(out.Stderr), "terraform plan failed")
-		return
+		return false, nil, firstNonEmpty(tail(strings.TrimSpace(out.Stderr), 2000), "terraform plan failed")
 	}
 	show, err := runClean(ctx, r, dir, env, nil, "show", "-json", "-no-color", planFile)
 	if err != nil || show.ExitCode != 0 {
-		res.SecondPlanError = "the second plan has changes, but terraform show could not read them"
-		return
+		return false, nil, "the plan has changes, but terraform show could not read them"
 	}
 	var plan tfjson.Plan
 	if err := json.Unmarshal([]byte(show.Stdout), &plan); err != nil {
-		res.SecondPlanError = "the second plan has changes, but its JSON could not be read: " + err.Error()
-		return
+		return false, nil, "the plan has changes, but its JSON could not be read: " + err.Error()
 	}
-	res.SecondPlanChecked = true
 	for _, c := range terraform.Analyze(&plan).Changes {
 		if c.Action != "no-op" && c.Action != "read" {
-			res.SecondPlan = append(res.SecondPlan, c)
+			changes = append(changes, c)
 		}
 	}
+	return true, changes, ""
 }
 
 func firstNonEmpty(xs ...string) string {
