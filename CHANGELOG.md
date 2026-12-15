@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
   are never offered; `--sandbox` and `--cloud` add the emulator and read-only cloud lookups.
+- `terrafy policy --fail-on <severity>` exits with code 2 when a finding has at least that severity, as `scan` does.
 
 ### Changed
 

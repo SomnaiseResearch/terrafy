@@ -270,7 +270,7 @@ func toSARIF(rep *scan.Report, relDir string) map[string]any {
 }
 
 func newPolicyCmd() *cobra.Command {
-	var profile string
+	var profile, failOn string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "policy [dir]",
@@ -281,6 +281,11 @@ func newPolicyCmd() *cobra.Command {
 			// and report no violations.
 			if err := oneOf("profile", profile, "baseline", "cis"); err != nil {
 				return err
+			}
+			if failOn != "" {
+				if err := oneOf("fail-on", failOn, severities...); err != nil {
+					return err
+				}
 			}
 			dir := "."
 			if len(args) > 0 {
@@ -307,24 +312,32 @@ func newPolicyCmd() *cobra.Command {
 			if asJSON {
 				data, _ := json.MarshalIndent(fs, "", "  ")
 				fmt.Fprintln(out, string(data))
-				return nil
+			} else {
+				t := ui.Current()
+				n := len(in.Resources)
+				lipgloss.Fprintln(out, t.Title.Render("Policy")+t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d %s", profile, n, plural(n, "resource", "resources"))))
+				for _, f := range fs {
+					sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
+					lipgloss.Fprintln(out, "  "+sev+" "+f.ID+"  "+f.Title)
+					lipgloss.Fprintln(out, t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
+				}
+				if len(fs) == 0 {
+					lipgloss.Fprintln(out, t.Fg(t.Success).Render("  ✓ no policy violations"))
+				}
 			}
-			t := ui.Current()
-			n := len(in.Resources)
-			lipgloss.Fprintln(out, t.Title.Render("Policy")+t.Faint.Render(fmt.Sprintf("  profile %s  ·  %d %s", profile, n, plural(n, "resource", "resources"))))
-			for _, f := range fs {
-				sev := t.Fg(t.Severity(f.Severity)).Bold(true).Render(fmt.Sprintf("%-8s", strings.ToUpper(f.Severity)))
-				lipgloss.Fprintln(out, "  "+sev+" "+f.ID+"  "+f.Title)
-				lipgloss.Fprintln(out, t.Faint.Render(fmt.Sprintf("           %s:%d  %s", f.File, f.Line, f.Address)))
-			}
-			if len(fs) == 0 {
-				lipgloss.Fprintln(out, t.Fg(t.Success).Render("  ✓ no policy violations"))
+			if failOn != "" {
+				for _, f := range fs {
+					if scan.AtLeast(f.Severity, failOn) {
+						return exitError{code: 2}
+					}
+				}
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&profile, "profile", "cis", "baseline or cis")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().StringVar(&failOn, "fail-on", "", "exit with code 2 when a finding has at least this severity")
 	return cmd
 }
 

@@ -239,3 +239,23 @@ func TestCheckHelpNamesExitCodes(t *testing.T) {
 		t.Errorf("check --help:\n%s", out)
 	}
 }
+
+// TestPolicyFailOn: policy --fail-on exits with 2 like scan --fail-on when
+// a finding reaches the severity.
+func TestPolicyFailOn(t *testing.T) {
+	dir := t.TempDir()
+	db := "resource \"aws_db_instance\" \"db\" {\n  identifier          = \"db\"\n  storage_encrypted   = true\n  publicly_accessible = true\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(db), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var ee exitError
+	if _, err := runCmd(t, newPolicyCmd(), dir, "--profile", "baseline", "--fail-on", "high"); !errors.As(err, &ee) || ee.code != 2 {
+		t.Errorf("--fail-on high with a high finding: got %v, want exit 2", err)
+	}
+	if _, err := runCmd(t, newPolicyCmd(), dir, "--profile", "baseline", "--fail-on", "critical", "--json"); err != nil {
+		t.Errorf("--fail-on critical without critical findings: %v", err)
+	}
+	if _, err := runCmd(t, newPolicyCmd(), dir, "--fail-on", "urgent"); err == nil || err.Error() != `invalid --fail-on "urgent": use critical, high, medium, low or info` {
+		t.Errorf("--fail-on urgent: %v", err)
+	}
+}
