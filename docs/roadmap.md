@@ -25,10 +25,10 @@ The full history is in `evals/results/README.md`. In short:
 
 **Build:** Read the speculative plan of a remote run (HCP API or the HashiCorp Terraform MCP server) into the same plan analysis, and post `terrafy review` next to the runner's plan.
 
-### 3. An import task in the evaluation
-**Bottleneck:** Import discovery is tested end to end, but no evaluation task measures whether the agent then cleans the generated configuration until the plan shows only imports.
+### 3. More emulator tasks
+**Bottleneck:** One import task runs against real objects; drift and partial imports do not yet.
 
-**Build:** A task whose start state holds objects made outside Terraform in the emulator; it passes when the plan shows only imports and no changes.
+**Build:** Emulator tasks for drift (an object changed by hand after the setup, to adopt or revert) and for imports into existing modules with `for_each`, checked the same way: the plan against the emulator shows exactly the expected changes.
 
 ### 4. Releases
 **Bottleneck:** There is no release yet, so the GitHub Action and binary downloads wait.
@@ -44,6 +44,8 @@ The full history is in `evals/results/README.md`. In short:
 - Terragrunt: units are planned and validated with terragrunt (run_cmd and hooks need approval), the gate checks changed terragrunt.hcl files, and the workspace map lists the units. Modules that run in HCP Terraform are marked in the workspace map.
 - Model routing for goals: `goal_model` lets a second model judge goals from a transcript.
 - Drift: rated by what the next apply would undo, checked end to end in the sandbox (a queue changed outside Terraform).
+- Emulator tasks in the evaluation: objects that exist but are not managed by Terraform, and a check that plans each result against them (round 18: every run of both variants imported cleanly; one baseline run wrote credentials into its provider block).
+- Transcript-driven fixes: IAM actions checked against the AWS service reference (TFY-AWS-024, `aws_iam_actions`), protected files refused in shell commands, reaching outside the project asks in every mode, files printed in full count as read, DuckDuckGo refusals reported, `tf_docs` finds prefixed and data source pages, real for_each type errors block.
 - Import at scale for all three clouds: `import_discover` and `terrafy import discover` list existing objects (AWS by type, an Azure resource group, a Google Cloud project through Cloud Asset Inventory) and write import blocks; checked end to end in the sandbox for AWS, where Terraform then generated the configuration.
 
 - Gate: offline plan with mocked providers for every cloud; optional deploy stage in the AWS sandbox with content caching; blocking only on each tool's own rating; structure stage; fast scanners; one suppression covering every scanner; TFLint with the cloud rulesets; configuration errors during init blocking.
