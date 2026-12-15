@@ -52,6 +52,7 @@ func (e *Engine) PostWrite(ctx context.Context, abs string) string {
 		if err == nil {
 			loaded := e.SchemasFor(ctx, m)
 			issues := terraform.CheckFile(abs, src, m, loaded)
+			issues = append(issues, terraform.SecretsInState(abs, src, m, loaded)...)
 			if len(issues) > 0 {
 				var lines []string
 				for _, i := range issues {
@@ -268,6 +269,11 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					n++
 					found = append(found, gateFinding{true, fmt.Sprintf("schema: %s:%d: %s", filepath.Base(f), i.Line, i.Message)})
 				}
+			}
+			// Secrets the state would hold although the provider offers a
+			// write-only argument or an ephemeral resource: a note.
+			for _, i := range terraform.SecretsInState(f, src, m, loaded) {
+				found = append(found, gateFinding{false, fmt.Sprintf("secret in state: %s:%d %s: %s", filepath.Base(f), i.Line, i.Address, i.Message)})
 			}
 		}
 		schemaErrors = n
