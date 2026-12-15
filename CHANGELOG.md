@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A state check before every plan: when the local `terraform.tfstate` is older than its backup, comes from another
+  history (lineage), or is older than a serial Terrafy saw before, `tf_plan` and `terrafy plan` say so first, and the
+  approval of a real apply lists it. A plan against an older copy of the state destroys or recreates what was deployed
+  since; only the lineage and serial are read.
 - The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
   argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
   ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from

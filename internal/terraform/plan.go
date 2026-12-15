@@ -34,6 +34,9 @@ type PlanResult struct {
 	Plan     *tfjson.Plan
 	Analysis *Analysis
 	Output   string
+	// StateWarnings say the local state looked like an older copy or one
+	// from another history when the plan was made.
+	StateWarnings []string
 }
 
 // Plan runs terraform plan, saves the plan and reads it back as JSON.

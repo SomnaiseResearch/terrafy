@@ -421,7 +421,15 @@ func newPlanCmd() *cobra.Command {
 						return fmt.Errorf("init: %w", ierr)
 					}
 				}
+				// An older state put back, or one from another history,
+				// turns a plan into a destroy: say so before anything else.
+				for _, w := range e.StateWarnings(abs) {
+					fmt.Fprintln(os.Stderr, "STATE WARNING: "+w)
+				}
 				res, err := e.Runner.Plan(cmd.Context(), abs, filepath.Join(e.Home, "plans", "cli"), opts)
+				if err == nil {
+					e.RecordState(abs)
+				}
 				if err != nil && tftools.IsCredentialError(err.Error()) {
 					// No credentials: compare with a local state file offline.
 					if _, ok := terraform.LocalState(abs); ok {
