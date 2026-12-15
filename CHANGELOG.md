@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy review` checks a changed module's interface: it compares variables, outputs and `moved` blocks with the base,
+  and checks every module in the repository that calls it. A caller that sets a removed variable, misses a new required
+  one or reads a removed output blocks the review with its file and line; changed types and defaults and removed `moved`
+  blocks are warnings, and a breaking change without callers in the repository asks for a new major version.
+- `terrafy review` also checks the modules whose variable files (`.tfvars`), lock file or tests a branch changes; a
+  branch that only changed `prod.tfvars` used to report no Terraform change.
 - TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
   DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
   snapshot, so a destroy also takes its automated backups.
