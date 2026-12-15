@@ -25,6 +25,11 @@ All notable changes to this project are documented here. The format follows
 - A Web section in `/settings`: the search service, the free services on or off, a SearXNG URL, and keys for Brave
   Search, Tavily and Exa saved like the model keys.
 
+- GitHub through the `gh` CLI: the `github` tool reads the branch and its pull request, checks with the logs of failed
+  runs, pull requests and issues; opens pull requests with exactly the named files on a new branch (signed off when the
+  repository has a DCO file); comments; and resolves action references to commit SHAs for pinned workflows. Pushing,
+  pull requests and comments ask in every mode; it never force pushes or pushes to the default branch. New commands:
+  `/pr`, `/review`, `/checks`, `/issue` and `/ci`.
 - `terrafy mcp serve`: Terrafy's checks for Claude Code, Cursor, Codex or any MCP client over standard input and
   output: the provider schema of the locked version, registry documentation, validate, the quality gate, offline
   plans with a blast radius, the policy pack and IAM action names. Real applies, state changes and `terraform test`
