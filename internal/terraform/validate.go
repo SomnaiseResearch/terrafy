@@ -41,8 +41,33 @@ func (r *Runner) Validate(ctx context.Context, dir string, allowInit bool, onOut
 	if err != nil {
 		return nil, err
 	}
+	// A module call added (or its source changed) since the last init:
+	// install it, as the user would, and validate again.
+	if allowInit && needsModuleInstall(v) {
+		out, err := r.Init(ctx, dir, false, false, onOutput)
+		if err == nil && out.ExitCode == 0 {
+			res.InitOutput += out.Combined()
+			if again, err := r.validateOnly(ctx, dir); err == nil {
+				v = again
+			}
+		}
+	}
 	v.InitOutput = res.InitOutput
 	return v, nil
+}
+
+// needsModuleInstall reports whether validate failed only because a module
+// is not installed or its source changed since the last init.
+func needsModuleInstall(v *ValidateResult) bool {
+	if v == nil || v.Valid {
+		return false
+	}
+	for _, d := range v.Diagnostics {
+		if d.Severity == tfjson.DiagnosticSeverityError && (d.Summary == "Module not installed" || d.Summary == "Module source has changed") {
+			return true
+		}
+	}
+	return false
 }
 
 // validateOnly runs terraform validate in an initialized directory. A
