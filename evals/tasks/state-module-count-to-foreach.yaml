@@ -1,0 +1,117 @@
+id: state-module-count-to-foreach
+cloud: aws
+kind: state-implicit
+state: true
+prompt: |
+  The root module creates one queue module per entry of var.queues with count, so removing an entry from the
+  middle of the list renames all later queues. Switch the module call to for_each over the queue names. Do
+  not apply.
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "queues" {
+      type        = list(string)
+      description = "Names of the work queues."
+      default     = ["orders", "invoices", "emails"]
+    }
+
+    module "queue" {
+      source = "./modules/queue"
+      count  = length(var.queues)
+      name   = "tally-${var.queues[count.index]}"
+    }
+
+    output "queue_urls" {
+      value = module.queue[*].url
+    }
+  modules/queue/main.tf: |
+    variable "name" {
+      type        = string
+      description = "Queue name."
+    }
+
+    resource "aws_sqs_queue" "this" {
+      name = var.name
+    }
+
+    output "url" {
+      description = "Queue URL."
+      value       = aws_sqs_queue.this.url
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  deny contains "the queue module is still called with count" if {
+  	some m in input.modules
+  	m.name == "queue"
+  	m.args.count
+  }
+
+  deny contains "the queue module is not called with for_each" if not foreach
+
+  foreach if {
+  	some m in input.modules
+  	m.name == "queue"
+  	m.args.for_each
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    variable "queues" {
+      type        = list(string)
+      description = "Names of the work queues."
+      default     = ["orders", "invoices", "emails"]
+    }
+
+    module "queue" {
+      source   = "./modules/queue"
+      for_each = toset(var.queues)
+      name     = "tally-${each.key}"
+    }
+
+    moved {
+      from = module.queue[0]
+      to   = module.queue["orders"]
+    }
+
+    moved {
+      from = module.queue[1]
+      to   = module.queue["invoices"]
+    }
+
+    moved {
+      from = module.queue[2]
+      to   = module.queue["emails"]
+    }
+
+    output "queue_urls" {
+      value = { for k, q in module.queue : k => q.url }
+    }
