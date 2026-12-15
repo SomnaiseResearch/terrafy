@@ -232,3 +232,10 @@ func TestPlanJSONKeysAreLowercase(t *testing.T) {
 		t.Errorf("keys %v, want the 13 above", got)
 	}
 }
+
+// TestCheckHelpNamesExitCodes: check --help says what its exit codes mean.
+func TestCheckHelpNamesExitCodes(t *testing.T) {
+	if out, _ := runCmd(t, newCheckCmd(), "--help"); !strings.Contains(out, "Exit code 0: the gate passed; 2: something must be fixed; 1: an error.") {
+		t.Errorf("check --help:\n%s", out)
+	}
+}

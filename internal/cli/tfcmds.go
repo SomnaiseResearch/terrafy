@@ -332,7 +332,10 @@ func newCheckCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check [dir]",
 		Short: "Run the full quality gate on a module (schema, validate, lint, policies, scanners)",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Runs the quality gate on a module, as the agent does before it answers: provider schema, terraform validate,\n" +
+			"an offline plan with mocked providers, objects the change would destroy, structure, the policy pack and the\n" +
+			"installed scanners.\n\nExit code 0: the gate passed; 2: something must be fixed; 1: an error.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
 			if len(args) > 0 {
