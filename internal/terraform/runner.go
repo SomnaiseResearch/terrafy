@@ -177,6 +177,45 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 // platform's checksum.
 const ScratchCacheEnv = "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=1"
 
+var scratchCacheKey, _, _ = strings.Cut(ScratchCacheEnv, "=")
+
+// cacheHolds reports whether the plugin cache already has some version of
+// every provider the module in dir uses. Only then is writing the lock file
+// first worth it: providers lock downloads each package to hash it, so for
+// a provider that is not cached yet init would download it a second time,
+// and there is no cache entry to protect.
+func (r *Runner) cacheHolds(dir string) bool {
+	m, err := ScanModule(dir)
+	if err != nil {
+		return false
+	}
+	sources := map[string]bool{}
+	for _, req := range m.RequiredProviders {
+		if req.Source != "" {
+			sources[req.Source] = true
+		}
+	}
+	for _, b := range append(append([]Block{}, m.Resources...), m.DataSources...) {
+		if _, src := m.ProviderFor(b.Type, b.Provider); src != "" {
+			sources[src] = true
+		}
+	}
+	if len(sources) == 0 {
+		return false
+	}
+	for src := range sources {
+		parts := strings.Split(src, "/")
+		if len(parts) == 2 {
+			parts = append([]string{"registry.terraform.io"}, parts...)
+		}
+		entries, err := os.ReadDir(filepath.Join(append([]string{r.PluginCacheDir}, parts...)...))
+		if err != nil || len(entries) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // InitScratch initializes a throwaway directory (schema loading, mocked
 // plans, copies) without a backend, linking providers from the cache.
 func (r *Runner) InitScratch(ctx context.Context, dir string, onOutput func(string)) (*Output, error) {
@@ -192,8 +231,8 @@ func (r *Runner) InitScratch(ctx context.Context, dir string, onOutput func(stri
 // without touching the cache); init then links the cached package. If
 // that fails (no registry access, mirrors), init runs as before.
 func (r *Runner) Init(ctx context.Context, dir string, backend, upgrade bool, onOutput func(string)) (*Output, error) {
-	if r.PluginCacheDir != "" && !upgrade {
-		if _, err := os.Stat(filepath.Join(dir, ".terraform.lock.hcl")); errors.Is(err, fs.ErrNotExist) {
+	if r.PluginCacheDir != "" && !upgrade && os.Getenv(scratchCacheKey) == "" {
+		if _, err := os.Stat(filepath.Join(dir, ".terraform.lock.hcl")); errors.Is(err, fs.ErrNotExist) && r.cacheHolds(dir) {
 			_, _ = r.Run(ctx, dir, []string{"providers", "lock"}, RunOptions{OnOutput: onOutput})
 		}
 	}
