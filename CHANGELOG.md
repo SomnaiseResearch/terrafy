@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The install script says that Terrafy needs terraform or tofu only when neither is on the PATH. Before, it said
+  so after every install, which read like a warning when Terraform was there.
+
 ## [0.4.0] - 2026-12-15
 
 Terrafy now works in pull requests and issues: with the agent action, a comment with `@terrafy` by someone with write
