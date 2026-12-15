@@ -514,7 +514,7 @@ func orList(xs []string) string {
 var helpKeys = [][2]string{
 	{"enter", "send"},
 	{"shift+enter, ctrl+j", "new line"},
-	{"@path", "attach a file (the list filters as you type)"},
+	{"@path", "attach a file or an image, such as a diagram (the list filters as you type)"},
 	{"!command", "run a shell command; the agent sees its output next turn"},
 	{"esc", "interrupt the agent"},
 	{"shift+tab", "cycle the permission mode"},
