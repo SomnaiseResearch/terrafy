@@ -89,6 +89,31 @@ func newEvalCmd() *cobra.Command {
 	cmd.Flags().Lookup("deploy").NoOptDefVal = "floci"
 	cmd.AddCommand(newRescoreCmd())
 	cmd.AddCommand(&cobra.Command{
+		Use:   "report <round dir>",
+		Short: "Write report.md of a round again from its results (no checks, no model calls)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rs, name, err := eval.LoadRound(args[0])
+			if err != nil {
+				return err
+			}
+			model := ""
+			if len(rs) > 0 {
+				model = rs[0].Model
+			}
+			md := eval.Markdown(rs, model, time.Now())
+			out := "report.md"
+			if name != "results.jsonl" {
+				out = "report." + strings.TrimSuffix(strings.TrimPrefix(name, "results."), ".jsonl") + ".md"
+			}
+			if err := os.WriteFile(filepath.Join(args[0], out), []byte(md), 0o644); err != nil {
+				return err
+			}
+			fmt.Print(md)
+			return nil
+		},
+	})
+	cmd.AddCommand(&cobra.Command{
 		Use:   "compare <round dir> <round dir>",
 		Short: "Compare two evaluation rounds: pass rates, and tool calls, requests and time on shared tasks",
 		Args:  cobra.ExactArgs(2),

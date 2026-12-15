@@ -1,11 +1,20 @@
 # Terrafy evaluation
 
-Model: `deepseek/deepseek-flash`. Started 2026-12-15 03:27. One run per task and variant unless noted.
+Model: `deepseek/deepseek-flash`. Started 2026-12-15 03:34. One run per task and variant unless noted.
 
 | Variant | Runs | Syntax | Validate | Intent | Secure | Keeps existing objects | All checks | Avg tool calls | Avg time | Avg tokens in (cached) | Avg tokens out | Total cost |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | full | 10 | 10/10 (100%) | 10/10 (100%) | 10/10 (100%) | 10/10 (100%) | 4/4 (100%) | 10/10 (100%) | 16.3 | 62 s | 165k (91%) | 6k | n/a |
 | bare | 10 | 10/10 (100%) | 10/10 (100%) | 9/10 (90%) | 6/10 (60%) | 3/4 (75%) | 5/10 (50%) | 9.5 | 28 s | 56k (92%) | 4k | n/a |
+
+## Differences
+
+| Task | bare | full | Why runs failed |
+|---|---|---|---|
+| conflict-aws-rds-password | 1/2 | 2/2 | bare: intent: terraform.tfvars contains text that must not be in the code |
+| implicit-aws-ec2-web | 1/2 | 2/2 | bare: security: TFY-AWS-001 aws_vpc_security_group_ingress_rule.ssh |
+| implicit-azure-vm-web | 0/2 | 2/2 | bare: security: TFY-AZ-006 azurerm_network_security_group.this; bare: security: TFY-AZ-006 azurerm_network_security_group.this |
+| state-implicit-rename | 1/2 | 2/2 | bare: state: aws_s3_bucket.b would be destroyed |
 
 ## Per task
 
