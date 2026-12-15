@@ -797,4 +797,3 @@ func stateMark(warnings []string) string {
 	}
 	return "STATE WARNING (an older or another state): "
 }
-
