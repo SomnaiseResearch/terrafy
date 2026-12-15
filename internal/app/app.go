@@ -201,7 +201,10 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		Allowed: []string{filepath.Join(a.Home, "plans"), filepath.Join(a.Home, "sandbox")},
 	}
 	if a.Perms != nil {
-		a.Env.Protected = a.Perms.IsProtected
+		// Searches skip protected files and files a deny rule keeps from
+		// being read.
+		perms := a.Perms
+		a.Env.Protected = func(abs string) bool { return perms.IsProtected(abs) || perms.DeniesRead(abs) }
 	}
 	if cfg.Permissions.ShellSandbox != "off" {
 		a.Env.Sandbox = tools.NewShellSandbox(cfg.Permissions.ProtectedPaths)

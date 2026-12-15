@@ -355,6 +355,19 @@ func (e *Engine) IsProtected(abs string) bool {
 	return false
 }
 
+// DeniesRead reports whether a deny rule for reading covers a file
+// (deny = ["read(secrets/**)"]): searches skip it like a protected file.
+func (e *Engine) DeniesRead(abs string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for _, r := range e.deny {
+		if r.Pattern != "" && r.Tool != "*" && r.coversTool("read") && r.pathMatches(abs, e.root) {
+			return true
+		}
+	}
+	return false
+}
+
 // Check decides on an action.
 func (e *Engine) Check(a tools.Action) Verdict {
 	e.mu.RLock()

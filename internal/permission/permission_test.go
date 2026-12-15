@@ -292,3 +292,10 @@ func TestAllowNeedsEveryPath(t *testing.T) {
 		}
 	}
 }
+
+func TestDeniesRead(t *testing.T) {
+	e, _ := New(Config{Root: "/p", Deny: []string{"read(secrets/**)", "bash(curl*)"}})
+	if !e.DeniesRead("/p/secrets/db.txt") || e.DeniesRead("/p/main.tf") {
+		t.Fatal("read deny rules are not applied to paths")
+	}
+}
