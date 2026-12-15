@@ -140,6 +140,22 @@ terrafy drift --issue               # keep a GitHub issue labelled drift up to d
 
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
 
+## Explain a plan
+
+A plan lists what changes, not why. `terrafy explain plan.json --base origin/main` reads a plan (`terraform show -json tfplan`) and the branch's change, and groups the plan's changes by their cause: a resource block the branch changed, a variable or local value they use (also through other locals or a `.tfvars` file), the inputs of a module call, or a local module's source. What no part of the branch explains comes first: drift, a new provider default or an upstream module version.
+
+```
+## What causes the plan's 3 changes
+
+**Not explained by this change: 1** (drift, a new provider default or an upstream module version; check these first)
+- update `aws_iam_role.ci`
+
+**`var.size` changed: 1**
+- update `aws_instance.app[0]` (instance_type)
+```
+
+It exits with 2 when some changes are not explained, so a CI job can flag them; `--json` gives the causes as data.
+
 ## Rehearse a change
 
 A plan of a change shows what it does to its own state; it cannot show what it does to infrastructure the base version already deployed. `terrafy rehearse [dir] --base origin/main` applies the module as the base has it in the local AWS sandbox, then plans and applies the working tree on top of that state, plans once more and destroys everything:
