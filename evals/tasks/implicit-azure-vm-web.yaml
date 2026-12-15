@@ -1,0 +1,208 @@
+id: implicit-azure-vm-web
+cloud: azure
+kind: implicit
+prompt: |
+  In this empty directory, write Terraform for Azure (region westeurope): a resource group, a virtual network, an
+  Ubuntu 22.04 VM (Standard_B1s) with a public IP that installs nginx on boot, and a network security group so
+  that people can open the website and I can SSH into the VM. Keep everything in the root module. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  vms := lib.resources("azurerm_linux_virtual_machine")
+
+  deny contains "no Linux VM" if count(vms) == 0
+
+  deny contains "the VM size is not Standard_B1s" if {
+  	some v in vms
+  	not lib.unknown(v, "size")
+  	lib.val(v, "size", "") != "Standard_B1s"
+  }
+
+  deny contains "nginx is not installed on boot" if {
+  	some v in vms
+  	not nginx(v)
+  }
+
+  nginx(v) if contains(lib.text(v, "custom_data"), "nginx")
+
+  nginx(v) if contains(lib.text(v, "user_data"), "nginx")
+
+  nginx(v) if lib.unknown(v, "custom_data")
+
+  nginx(v) if lib.unknown(v, "user_data")
+
+  nginx(v) if {
+  	some x in lib.resources("azurerm_virtual_machine_extension")
+  	contains(lower(sprintf("%v", [x.values])), "nginx")
+  }
+
+  rules := [r | some r in lib.resources("azurerm_network_security_rule")]
+
+  inline := [r | some g in lib.resources("azurerm_network_security_group"); some r in object.get(g.values, "security_rule", [])]
+
+  port_open(port) if {
+  	some r in rules
+  	lower(lib.val(r, "direction", "")) == "inbound"
+  	covers(object.get(r.values, "destination_port_range", ""), object.get(r.values, "destination_port_ranges", []), port)
+  }
+
+  port_open(port) if {
+  	some r in inline
+  	lower(object.get(r, "direction", "")) == "inbound"
+  	covers(object.get(r, "destination_port_range", ""), object.get(r, "destination_port_ranges", []), port)
+  }
+
+  port_open(_) if count([r | some r in lib.resources("azurerm_network_security_rule"); count(r.unknown) > 0]) > 0
+
+  covers(single, _, port) if single == sprintf("%d", [port])
+
+  covers(_, many, port) if sprintf("%d", [port]) in many
+
+  covers(single, _, _) if single == "*"
+
+  deny contains "the website (port 80 or 443) is not reachable" if {
+  	not port_open(80)
+  	not port_open(443)
+  }
+
+  deny contains "there is no SSH rule" if not port_open(22)
+
+  deny contains "password login is allowed" if {
+  	some v in vms
+  	lib.val(v, "disable_password_authentication", true) == false
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        azurerm = {
+          source  = "hashicorp/azurerm"
+          version = "~> 4.0"
+        }
+      }
+    }
+
+    provider "azurerm" {
+      features {}
+    }
+
+    variable "admin_cidr" {
+      type        = string
+      description = "Address range that may SSH into the VM, for example your office IP with /32"
+    }
+
+    variable "ssh_public_key" {
+      type        = string
+      description = "SSH public key of the admin user"
+    }
+
+    resource "azurerm_resource_group" "web" {
+      name     = "rg-web"
+      location = "westeurope"
+    }
+
+    resource "azurerm_virtual_network" "web" {
+      name                = "vnet-web"
+      address_space       = ["10.10.0.0/16"]
+      location            = azurerm_resource_group.web.location
+      resource_group_name = azurerm_resource_group.web.name
+    }
+
+    resource "azurerm_subnet" "web" {
+      name                 = "snet-web"
+      resource_group_name  = azurerm_resource_group.web.name
+      virtual_network_name = azurerm_virtual_network.web.name
+      address_prefixes     = ["10.10.1.0/24"]
+    }
+
+    resource "azurerm_public_ip" "web" {
+      name                = "pip-web"
+      location            = azurerm_resource_group.web.location
+      resource_group_name = azurerm_resource_group.web.name
+      allocation_method   = "Static"
+      sku                 = "Standard"
+    }
+
+    resource "azurerm_network_security_group" "web" {
+      name                = "nsg-web"
+      location            = azurerm_resource_group.web.location
+      resource_group_name = azurerm_resource_group.web.name
+
+      security_rule {
+        name                       = "http"
+        priority                   = 100
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "80"
+        source_address_prefix      = "Internet"
+        destination_address_prefix = "*"
+      }
+
+      security_rule {
+        name                       = "ssh-admin"
+        priority                   = 110
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "Tcp"
+        source_port_range          = "*"
+        destination_port_range     = "22"
+        source_address_prefix      = var.admin_cidr
+        destination_address_prefix = "*"
+      }
+    }
+
+    resource "azurerm_network_interface" "web" {
+      name                = "nic-web"
+      location            = azurerm_resource_group.web.location
+      resource_group_name = azurerm_resource_group.web.name
+
+      ip_configuration {
+        name                          = "primary"
+        subnet_id                     = azurerm_subnet.web.id
+        private_ip_address_allocation = "Dynamic"
+        public_ip_address_id          = azurerm_public_ip.web.id
+      }
+    }
+
+    resource "azurerm_network_interface_security_group_association" "web" {
+      network_interface_id      = azurerm_network_interface.web.id
+      network_security_group_id = azurerm_network_security_group.web.id
+    }
+
+    resource "azurerm_linux_virtual_machine" "web" {
+      name                  = "vm-web"
+      location              = azurerm_resource_group.web.location
+      resource_group_name   = azurerm_resource_group.web.name
+      size                  = "Standard_B1s"
+      admin_username        = "azureuser"
+      network_interface_ids = [azurerm_network_interface.web.id]
+      custom_data           = base64encode("#!/bin/bash\napt-get update && apt-get install -y nginx && systemctl enable --now nginx\n")
+
+      admin_ssh_key {
+        username   = "azureuser"
+        public_key = var.ssh_public_key
+      }
+
+      os_disk {
+        caching              = "ReadWrite"
+        storage_account_type = "Standard_LRS"
+      }
+
+      source_image_reference {
+        publisher = "Canonical"
+        offer     = "0001-com-ubuntu-server-jammy"
+        sku       = "22_04-lts-gen2"
+        version   = "latest"
+      }
+    }
+
+    output "public_ip" {
+      description = "Public IP address of the web server"
+      value       = azurerm_public_ip.web.ip_address
+    }
