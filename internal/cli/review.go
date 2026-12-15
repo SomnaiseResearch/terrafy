@@ -185,16 +185,42 @@ func changedTerraformFiles(ctx context.Context, base string) ([]string, string, 
 	return files, mb, nil
 }
 
+// reviewMarker identifies Terrafy's review comment, so a new push updates
+// it instead of adding another comment.
+const reviewMarker = "<!-- terrafy-review -->"
+
 func postComment(ctx context.Context, pr, body string) error {
 	tmp, err := os.CreateTemp("", "terrafy-review-*.md")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.WriteString(body); err != nil {
+	if _, err := tmp.WriteString(reviewMarker + "\n" + body); err != nil {
 		return err
 	}
 	tmp.Close()
+	gh := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "gh", args...).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	if pr == "" {
+		if n, err := gh("pr", "view", "--json", "number", "-q", ".number"); err == nil {
+			pr = n
+		}
+	}
+	// Update the earlier review comment when there is one we may edit.
+	if repo, err := gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil && pr != "" {
+		ids, err := gh("api", "--paginate", "repos/"+repo+"/issues/"+pr+"/comments",
+			"-q", `.[] | select(.body | startswith("`+reviewMarker+`")) | .id`)
+		if err == nil && ids != "" {
+			lines := strings.Split(ids, "\n")
+			id := lines[len(lines)-1]
+			if _, err := gh("api", "-X", "PATCH", "repos/"+repo+"/issues/comments/"+id, "-F", "body=@"+tmp.Name()); err == nil {
+				fmt.Fprintln(os.Stderr, "Updated the review comment on pull request "+pr+".")
+				return nil
+			}
+		}
+	}
 	args := []string{"pr", "comment"}
 	if pr != "" {
 		args = append(args, pr)
