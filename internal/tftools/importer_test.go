@@ -116,3 +116,45 @@ func TestImportAtScaleInSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A fake az prints a resource group and its resources.
+func TestDiscoverAzureWithFakeCLI(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("shell script fake")
+	}
+	bin := t.TempDir()
+	group := `{"id": "/subscriptions/s1/resourceGroups/rg-web", "name": "rg-web"}`
+	list := `[
+ {"id": "/subscriptions/s1/resourceGroups/rg-web/providers/Microsoft.Storage/storageAccounts/stweb01", "name": "stweb01", "type": "Microsoft.Storage/storageAccounts"},
+ {"id": "/subscriptions/s1/resourceGroups/rg-web/providers/Microsoft.Web/sites/api", "name": "api", "type": "Microsoft.Web/sites", "kind": "functionapp,linux"},
+ {"id": "/subscriptions/s1/resourceGroups/rg-web/providers/Microsoft.Sql/servers/sql1/databases/appdb", "name": "sql1/appdb", "type": "Microsoft.Sql/servers/databases"},
+ {"id": "/subscriptions/s1/resourceGroups/rg-web/providers/Microsoft.Foo/bars/x", "name": "x", "type": "Microsoft.Foo/bars"}
+]`
+	if err := os.WriteFile(filepath.Join(bin, "group.json"), []byte(group), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "list.json"), []byte(list), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\ncase \"$1 $2\" in\n\"group show\") cat " + filepath.Join(bin, "group.json") + ";;\n\"resource list\") cat " + filepath.Join(bin, "list.json") + ";;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "az"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	targets, skipped, err := DiscoverAzure(context.Background(), os.Environ(), "s1", "rg-web", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, tg := range targets {
+		got[tg.Type+" "+tg.Name] = tg.ID
+	}
+	for _, want := range []string{"azurerm_resource_group rg-web", "azurerm_storage_account stweb01", "azurerm_linux_function_app api", "azurerm_mssql_database appdb"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("missing %s in %v", want, got)
+		}
+	}
+	if skipped["Microsoft.Foo/bars"] != 1 {
+		t.Errorf("skipped %v", skipped)
+	}
+}

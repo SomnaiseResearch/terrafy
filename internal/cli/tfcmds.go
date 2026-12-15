@@ -608,20 +608,18 @@ func newInitCmd() *cobra.Command {
 func newImportCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "import", Short: "Bring existing cloud objects under Terraform"}
 	var types []string
-	var match, region, out string
+	var cloud, resourceGroup, subscription, match, region, out string
 	var inSandbox bool
 	discover := &cobra.Command{
 		Use:   "discover [dir]",
-		Short: "List existing AWS objects of some resource types (read-only) and write import blocks for them",
+		Short: "List existing AWS objects of some resource types or the resources of an Azure resource group (read-only) and write import blocks for them",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
 			if len(args) > 0 {
 				dir = args[0]
 			}
-			if len(types) == 0 {
-				return fmt.Errorf("--types is required (supported: %s)", strings.Join(tftools.AWSImportableTypes(), ", "))
-			}
+
 			var re *regexp.Regexp
 			if match != "" {
 				var err error
@@ -643,9 +641,30 @@ func newImportCmd() *cobra.Command {
 			} else if region != "" {
 				env = append(env, "AWS_REGION="+region, "AWS_DEFAULT_REGION="+region)
 			}
-			targets, err := tftools.DiscoverAWS(cmd.Context(), env, types, re)
-			if err != nil {
-				return err
+			var targets []tftools.ImportTarget
+			switch cloud {
+			case "aws":
+				if len(types) == 0 {
+					return fmt.Errorf("--types is required for AWS (supported: %s)", strings.Join(tftools.AWSImportableTypes(), ", "))
+				}
+				var err error
+				if targets, err = tftools.DiscoverAWS(cmd.Context(), env, types, re); err != nil {
+					return err
+				}
+			case "azure":
+				if resourceGroup == "" {
+					return fmt.Errorf("--resource-group is required for Azure")
+				}
+				found, skipped, err := tftools.DiscoverAzure(cmd.Context(), os.Environ(), subscription, resourceGroup, types, re)
+				if err != nil {
+					return err
+				}
+				targets = found
+				for typ, n := range skipped {
+					fmt.Fprintf(os.Stderr, "not mapped, import by hand: %s (%d)\n", typ, n)
+				}
+			default:
+				return fmt.Errorf("--cloud must be aws or azure")
 			}
 			declared := map[string]bool{}
 			if m, err := terraform.ScanModule(dir); err == nil {
@@ -674,11 +693,14 @@ func newImportCmd() *cobra.Command {
 			return nil
 		},
 	}
-	discover.Flags().StringSliceVar(&types, "types", nil, "Terraform resource types, e.g. aws_s3_bucket,aws_dynamodb_table")
+	discover.Flags().StringVar(&cloud, "cloud", "aws", "aws or azure")
+	discover.Flags().StringSliceVar(&types, "types", nil, "Terraform resource types, e.g. aws_s3_bucket,aws_dynamodb_table (required for AWS, a filter for Azure)")
+	discover.Flags().StringVar(&resourceGroup, "resource-group", "", "Azure: the resource group to import")
+	discover.Flags().StringVar(&subscription, "subscription", "", "Azure: subscription (default: the CLI's)")
 	discover.Flags().StringVar(&match, "match", "", "only objects whose import id matches this regular expression")
 	discover.Flags().StringVar(&region, "region", "", "AWS region (default: the CLI's)")
 	discover.Flags().StringVar(&out, "out", "", "write the blocks to this file in the module instead of printing them")
-	discover.Flags().BoolVar(&inSandbox, "sandbox", false, "discover in the running local AWS emulator instead of the real account")
+	discover.Flags().BoolVar(&inSandbox, "sandbox", false, "AWS: discover in the running local AWS emulator instead of the real account")
 	cmd.AddCommand(discover)
 	return cmd
 }

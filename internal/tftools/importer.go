@@ -146,26 +146,30 @@ type ImportDiscoverTool struct{ E *Engine }
 
 func (ImportDiscoverTool) Name() string { return "import_discover" }
 func (ImportDiscoverTool) Description() string {
-	return "Find existing AWS objects of the given Terraform resource types with the AWS CLI (read-only, the user's credentials) and " +
-		"return import blocks for them, skipping addresses the module already declares. Next: write the blocks to imports.tf, run " +
-		"tf_plan with generate_config_out=generated.tf, then clean the generated code until the plan shows only imports. " +
-		"Supported types: " + strings.Join(AWSImportableTypes(), ", ") + "."
+	return "Find existing cloud objects with the cloud's CLI (read-only, the user's credentials) and return import blocks for them, " +
+		"skipping addresses the module already declares. AWS: name the Terraform resource types (supported: " + strings.Join(AWSImportableTypes(), ", ") + "). " +
+		"Azure: name a resource group; its resources are mapped to azurerm types (types narrows them). " +
+		"Next: write the blocks to imports.tf, run tf_plan with generate_config_out=generated.tf, then clean the generated code until the plan shows only imports."
 }
 func (ImportDiscoverTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
-"types":{"type":"array","items":{"type":"string"},"description":"Terraform resource types to look for, e.g. [\"aws_s3_bucket\", \"aws_sqs_queue\"]"},
+"cloud":{"type":"string","enum":["aws","azure"],"description":"Default aws"},
+"types":{"type":"array","items":{"type":"string"},"description":"Terraform resource types to look for, e.g. [\"aws_s3_bucket\", \"aws_sqs_queue\"]; required for AWS, a filter for Azure"},
+"resource_group":{"type":"string","description":"Azure: the resource group to import (required for Azure)"},
 "match":{"type":"string","description":"Regular expression; only objects whose import id matches"},
 "region":{"type":"string","description":"AWS region (default: configured or the CLI's)"},
 "dir":{"type":"string","description":"Module that will hold the imports (to skip declared addresses)"}},
-"required":["types"],"additionalProperties":false}`)
+"additionalProperties":false}`)
 }
 func (ImportDiscoverTool) Kind() tools.Kind { return tools.KindNetwork }
 
 type importInput struct {
-	Types  []string `json:"types"`
-	Match  string   `json:"match"`
-	Region string   `json:"region"`
-	Dir    string   `json:"dir"`
+	Cloud         string   `json:"cloud"`
+	Types         []string `json:"types"`
+	ResourceGroup string   `json:"resource_group"`
+	Match         string   `json:"match"`
+	Region        string   `json:"region"`
+	Dir           string   `json:"dir"`
 }
 
 func (t ImportDiscoverTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
@@ -173,18 +177,23 @@ func (t ImportDiscoverTool) Describe(env *tools.Env, input json.RawMessage) (too
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Action{}, err
 	}
+	cloud := in.Cloud
+	if cloud == "" {
+		cloud = "aws"
+	}
+	what := strings.Join(in.Types, ", ")
+	if what == "" {
+		what = "resources of " + in.ResourceGroup
+	}
 	return tools.Action{Tool: "import_discover", Kind: tools.KindNetwork, Risk: tools.RiskNormal,
-		Summary: "list existing " + strings.Join(in.Types, ", "), Target: "aws",
-		Reasons: []string{"reads the AWS account with your credentials (list calls only)"}}, nil
+		Summary: "list existing " + what, Target: cloud,
+		Reasons: []string{"reads the " + cloud + " account with your credentials (list calls only)"}}, nil
 }
 
 func (t ImportDiscoverTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
 	var in importInput
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
-	}
-	if !t.E.Cfg.Cloud.AWS.Enabled {
-		return tools.Errorf("cloud access for AWS is disabled in the configuration ([cloud.aws] enabled = false)")
 	}
 	var match *regexp.Regexp
 	if in.Match != "" {
@@ -195,19 +204,55 @@ func (t ImportDiscoverTool) Run(ctx context.Context, env *tools.Env, input json.
 		match = re
 	}
 	cliEnv := tools.CommandEnv(nil)
-	region := in.Region
-	if region == "" {
-		region = t.E.Cfg.Cloud.AWS.Region
-	}
-	if region != "" {
-		cliEnv = append(cliEnv, "AWS_REGION="+region, "AWS_DEFAULT_REGION="+region)
-	}
-	if p := t.E.Cfg.Cloud.AWS.Profile; p != "" {
-		cliEnv = append(cliEnv, "AWS_PROFILE="+p)
-	}
-	targets, err := DiscoverAWS(ctx, cliEnv, in.Types, match)
-	if err != nil {
-		return tools.Errorf("%v%s", err, credentialHint(err.Error()))
+	var targets []ImportTarget
+	var skippedNote string
+	switch in.Cloud {
+	case "", "aws":
+		if !t.E.Cfg.Cloud.AWS.Enabled {
+			return tools.Errorf("cloud access for AWS is disabled in the configuration ([cloud.aws] enabled = false)")
+		}
+		if len(in.Types) == 0 {
+			return tools.Errorf("types is required for AWS (supported: %s)", strings.Join(AWSImportableTypes(), ", "))
+		}
+		region := in.Region
+		if region == "" {
+			region = t.E.Cfg.Cloud.AWS.Region
+		}
+		if region != "" {
+			cliEnv = append(cliEnv, "AWS_REGION="+region, "AWS_DEFAULT_REGION="+region)
+		}
+		if p := t.E.Cfg.Cloud.AWS.Profile; p != "" {
+			cliEnv = append(cliEnv, "AWS_PROFILE="+p)
+		}
+		var err error
+		if targets, err = DiscoverAWS(ctx, cliEnv, in.Types, match); err != nil {
+			return tools.Errorf("%v%s", err, credentialHint(err.Error()))
+		}
+	case "azure":
+		if !t.E.Cfg.Cloud.Azure.Enabled {
+			return tools.Errorf("cloud access for Azure is disabled in the configuration ([cloud.azure] enabled = false)")
+		}
+		if in.ResourceGroup == "" {
+			return tools.Errorf("resource_group is required for Azure: import one resource group at a time")
+		}
+		found, skipped, err := DiscoverAzure(ctx, cliEnv, t.E.Cfg.Cloud.Azure.Subscription, in.ResourceGroup, in.Types, match)
+		if err != nil {
+			return tools.Errorf("%v%s", err, credentialHint(err.Error()))
+		}
+		targets = found
+		skippedNote = "\n\nAzure notes: az resource list does not return child objects such as subnets, security rules or role assignments; " +
+			"list them with az (e.g. az network vnet subnet list) and add their import blocks. The ids keep the casing ARM returns; " +
+			"if the provider rejects one (for example serverFarms or dnszones), tf_docs shows the expected format."
+		if len(skipped) > 0 {
+			var parts []string
+			for typ, n := range skipped {
+				parts = append(parts, fmt.Sprintf("%s (%d)", typ, n))
+			}
+			sort.Strings(parts)
+			skippedNote += "\n\nNot mapped to a Terraform type, import these by hand (tf_docs shows the import id format; virtual machines map to azurerm_linux_virtual_machine or azurerm_windows_virtual_machine): " + strings.Join(parts, ", ") + "."
+		}
+	default:
+		return tools.Errorf("cloud must be aws or azure; for Google Cloud use cloud_context inventory and write the import blocks by hand")
 	}
 	declared := map[string]bool{}
 	if _, m, merr := t.E.ModuleDir(env, in.Dir); merr == nil {
@@ -217,10 +262,143 @@ func (t ImportDiscoverTool) Run(ctx context.Context, env *tools.Env, input json.
 	}
 	blocks, n := ImportBlocks(targets, declared)
 	if n == 0 {
-		return &tools.Result{Content: "No objects of these types found" + map[bool]string{true: " that match " + in.Match, false: ""}[in.Match != ""] + ".", Summary: "nothing to import"}
+		return &tools.Result{Content: "No objects of these types found" + map[bool]string{true: " that match " + in.Match, false: ""}[in.Match != ""] + "." + skippedNote, Summary: "nothing to import"}
 	}
 	text := fmt.Sprintf("%d object(s) found. Import blocks:\n\n%s"+
 		"Write them to imports.tf, then tf_plan with generate_config_out=generated.tf. Terraform writes configuration for each "+
-		"import; remove computed and default values, replace hardcoded ids with references, and plan again until it shows only imports.", n, blocks)
+		"import; remove computed and default values, replace hardcoded ids with references, and plan again until it shows only imports.%s", n, blocks, skippedNote)
 	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%d import block(s)", n)}
+}
+
+// azureTypes maps ARM resource types to azurerm resource types. App
+// Service sites are mapped by their kind (see azureSiteType).
+var azureTypes = map[string]string{
+	"microsoft.storage/storageaccounts":                "azurerm_storage_account",
+	"microsoft.keyvault/vaults":                        "azurerm_key_vault",
+	"microsoft.network/virtualnetworks":                "azurerm_virtual_network",
+	"microsoft.network/networksecuritygroups":          "azurerm_network_security_group",
+	"microsoft.network/publicipaddresses":              "azurerm_public_ip",
+	"microsoft.network/networkinterfaces":              "azurerm_network_interface",
+	"microsoft.network/privateendpoints":               "azurerm_private_endpoint",
+	"microsoft.network/privatednszones":                "azurerm_private_dns_zone",
+	"microsoft.sql/servers":                            "azurerm_mssql_server",
+	"microsoft.sql/servers/databases":                  "azurerm_mssql_database",
+	"microsoft.dbforpostgresql/flexibleservers":        "azurerm_postgresql_flexible_server",
+	"microsoft.web/serverfarms":                        "azurerm_service_plan",
+	"microsoft.containerregistry/registries":           "azurerm_container_registry",
+	"microsoft.containerservice/managedclusters":       "azurerm_kubernetes_cluster",
+	"microsoft.operationalinsights/workspaces":         "azurerm_log_analytics_workspace",
+	"microsoft.managedidentity/userassignedidentities": "azurerm_user_assigned_identity",
+	"microsoft.insights/components":                    "azurerm_application_insights",
+	"microsoft.servicebus/namespaces":                  "azurerm_servicebus_namespace",
+	"microsoft.eventhub/namespaces":                    "azurerm_eventhub_namespace",
+	"microsoft.documentdb/databaseaccounts":            "azurerm_cosmosdb_account",
+	"microsoft.cache/redis":                            "azurerm_redis_cache",
+	"microsoft.app/containerapps":                      "azurerm_container_app",
+	"microsoft.app/managedenvironments":                "azurerm_container_app_environment",
+	"microsoft.compute/disks":                          "azurerm_managed_disk",
+	"microsoft.network/applicationgateways":            "azurerm_application_gateway",
+	"microsoft.network/loadbalancers":                  "azurerm_lb",
+	"microsoft.network/natgateways":                    "azurerm_nat_gateway",
+	"microsoft.network/bastionhosts":                   "azurerm_bastion_host",
+	"microsoft.network/dnszones":                       "azurerm_dns_zone",
+}
+
+// azureSiteType maps an App Service site by its kind.
+func azureSiteType(kind string) string {
+	k := strings.ToLower(kind)
+	linux := strings.Contains(k, "linux")
+	switch {
+	case strings.Contains(k, "functionapp") && linux:
+		return "azurerm_linux_function_app"
+	case strings.Contains(k, "functionapp"):
+		return "azurerm_windows_function_app"
+	case linux:
+		return "azurerm_linux_web_app"
+	default:
+		return "azurerm_windows_web_app"
+	}
+}
+
+// DiscoverAzure lists the resources of a resource group (or the whole
+// subscription) with the Azure CLI, read-only, and maps them to azurerm
+// types; types (optional) keeps only those Terraform types. Objects
+// without a mapping are returned in skipped by ARM type.
+func DiscoverAzure(ctx context.Context, env []string, subscription, resourceGroup string, types []string, match *regexp.Regexp) (targets []ImportTarget, skipped map[string]int, err error) {
+	if _, err := exec.LookPath("az"); err != nil {
+		return nil, nil, fmt.Errorf("the az CLI is not installed")
+	}
+	run := func(args ...string) ([]byte, error) {
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		full := append(append([]string{}, args...), "-o", "json")
+		if subscription != "" {
+			full = append(full, "--subscription", subscription)
+		}
+		cmd := exec.CommandContext(cctx, "az", full...)
+		cmd.Env = env
+		out, err := cmd.Output()
+		if err != nil {
+			msg := err.Error()
+			if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+				msg = strings.TrimSpace(string(ee.Stderr))
+			}
+			return nil, fmt.Errorf("az %s: %s", strings.Join(args[:2], " "), oneLine(msg, 300))
+		}
+		return out, nil
+	}
+	want := map[string]bool{}
+	for _, t := range types {
+		want[t] = true
+	}
+	keep := func(tfType, id string) bool {
+		return (len(want) == 0 || want[tfType]) && (match == nil || match.MatchString(id))
+	}
+	if resourceGroup != "" && keep("azurerm_resource_group", resourceGroup) {
+		data, err := run("group", "show", "--name", resourceGroup)
+		if err != nil {
+			return nil, nil, err
+		}
+		var g struct{ ID, Name string }
+		if err := json.Unmarshal(data, &g); err == nil && g.ID != "" {
+			targets = append(targets, ImportTarget{Type: "azurerm_resource_group", Name: g.Name, ID: g.ID})
+		}
+	}
+	args := []string{"resource", "list"}
+	if resourceGroup != "" {
+		args = append(args, "--resource-group", resourceGroup)
+	}
+	data, err := run(args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	var res []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Type string `json:"type"`
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &res); err != nil {
+		return nil, nil, fmt.Errorf("az resource list: unexpected output")
+	}
+	skipped = map[string]int{}
+	for _, r := range res {
+		armType := strings.ToLower(r.Type)
+		tfType := azureTypes[armType]
+		if armType == "microsoft.web/sites" {
+			tfType = azureSiteType(r.Kind)
+		}
+		if tfType == "" {
+			skipped[r.Type]++
+			continue
+		}
+		if keep(tfType, r.ID) {
+			name := r.Name
+			if i := strings.LastIndex(name, "/"); i >= 0 {
+				name = name[i+1:]
+			}
+			targets = append(targets, ImportTarget{Type: tfType, Name: name, ID: r.ID})
+		}
+	}
+	return targets, skipped, nil
 }
