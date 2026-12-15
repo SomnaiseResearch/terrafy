@@ -78,6 +78,10 @@ type Action struct {
 	Target string
 	// Paths lists files the action reads or writes (absolute).
 	Paths []string
+	// Outside is set when the action reaches files outside the project
+	// (and outside Terrafy's own work directories). It always needs the
+	// user's approval or an allow rule, in every permission mode.
+	Outside []string
 	// Parts lists the simple commands of a shell line; allow rules must
 	// match every part, deny rules any part.
 	Parts []string

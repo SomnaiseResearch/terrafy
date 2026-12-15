@@ -191,6 +191,9 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		ExtraEnv:    extraEnv,
 		OutputLimit: cfg.Context.ToolOutputLimit,
 		Redact:      secrets.Redact,
+		// Terrafy's own work directories: saved plans and sandbox copies
+		// that tool results point to.
+		Allowed: []string{filepath.Join(a.Home, "plans"), filepath.Join(a.Home, "sandbox")},
 	}
 	a.Tools = tools.NewRegistry(
 		tools.ReadTool{}, tools.WriteTool{}, tools.EditTool{},

@@ -331,6 +331,12 @@ func (e *Engine) Check(a tools.Action) Verdict {
 			return Verdict{Ask, "rule " + r.Raw}
 		}
 	}
+	// Files outside the project are the user's other work: reaching them
+	// needs approval in every mode, as reads outside the working directory
+	// do in Claude Code. An allow rule (or "allow for this session") lifts it.
+	if len(a.Outside) > 0 {
+		return Verdict{Ask, "outside the project: " + strings.Join(a.Outside, ", ")}
+	}
 	if a.Risk == tools.RiskSafe {
 		return Verdict{Allow, "read-only"}
 	}

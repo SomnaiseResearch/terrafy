@@ -86,3 +86,25 @@ func TestSessionRule(t *testing.T) {
 		t.Fatalf("after session rule %q: got %s", a.RuleHint, got.Decision)
 	}
 }
+
+// Reaching outside the project asks in every mode, auto included; an allow
+// rule lifts it.
+func TestOutsideAsksInEveryMode(t *testing.T) {
+	outside := tools.Action{Tool: "bash", Kind: tools.KindExecute, Risk: tools.RiskNormal, Target: "grep -r acme /tmp",
+		Outside: []string{"/tmp"}}
+	for _, m := range []Mode{ModeDefault, ModeAcceptEdits, ModeAuto} {
+		e, _ := New(Config{Mode: m, Root: "/p"})
+		if v := e.Check(outside); v.Decision != Ask {
+			t.Errorf("%s: %v, want ask", m, v)
+		}
+	}
+	e, _ := New(Config{Mode: ModeAuto, Root: "/p", Allow: []string{"bash(grep -r acme*)"}})
+	if v := e.Check(outside); v.Decision != Allow {
+		t.Errorf("allow rule: %v", v)
+	}
+	inside := outside
+	inside.Outside = nil
+	if v := e.Check(inside); v.Decision != Allow {
+		t.Errorf("auto mode inside the project: %v", v)
+	}
+}

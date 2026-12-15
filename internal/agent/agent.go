@@ -633,6 +633,11 @@ func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.
 		if a.opts.Approver == nil {
 			msg := "This action needs the user's approval, but no one can approve it in this non-interactive run. " +
 				"Explain what you wanted to do instead. (" + action.Summary + ")"
+			if len(action.Outside) > 0 {
+				msg = "Not run: it reaches outside the project (" + strings.Join(action.Outside, ", ") + "), which needs the user's " +
+					"approval, and no one can approve it in this non-interactive run. Work with the project's files, the tools' results " +
+					"and the documentation tools; if something can only be found elsewhere, say what you need."
+			}
 			a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action, Result: &tools.Result{Content: msg, IsError: true, Summary: "needs approval"}})
 			return nil, nil, errorPart(call, msg)
 		}

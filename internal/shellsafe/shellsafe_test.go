@@ -76,3 +76,20 @@ func TestAllowApplyDowngradesToDangerous(t *testing.T) {
 		t.Fatalf("risk = %s, want dangerous", got.Risk)
 	}
 }
+
+func TestDockerSubcommands(t *testing.T) {
+	for cmd, want := range map[string]Risk{
+		"docker exec web sh -c 'cat /etc/passwd'": Dangerous,
+		"docker cp web:/data ./data":              Dangerous,
+		"docker volume ls":                        Safe,
+		"docker system df":                        Safe,
+		"docker volume rm data":                   Dangerous,
+		"docker system prune -f":                  Dangerous,
+		"docker run --rm alpine id":               Normal,
+		"docker logs web":                         Safe,
+	} {
+		if got := Analyze(cmd, Options{}).Risk; got != want {
+			t.Errorf("%s: %v, want %v", cmd, got, want)
+		}
+	}
+}

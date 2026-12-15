@@ -75,6 +75,7 @@ func (ReadTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if !inside {
 		a.Risk = RiskNormal
 		a.Reasons = append(a.Reasons, "outside the project")
+		a.Outside = []string{abs}
 	}
 	return a, nil
 }
@@ -180,6 +181,7 @@ func (WriteTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if !inside {
 		a.Risk = RiskDangerous
 		a.Reasons = append(a.Reasons, "writes outside the project")
+		a.Outside = []string{abs}
 	}
 	return a, nil
 }
@@ -344,6 +346,7 @@ func (EditTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if !inside {
 		a.Risk = RiskDangerous
 		a.Reasons = append(a.Reasons, "edits outside the project")
+		a.Outside = []string{abs}
 	}
 	return a, nil
 }

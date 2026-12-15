@@ -58,6 +58,7 @@ func (GlobTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if !inside {
 		a.Risk = RiskNormal
 		a.Reasons = []string{"outside the project"}
+		a.Outside = []string{abs}
 	}
 	return a, nil
 }
@@ -160,6 +161,7 @@ func (GrepTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if !inside {
 		a.Risk = RiskNormal
 		a.Reasons = []string{"outside the project"}
+		a.Outside = []string{abs}
 	}
 	return a, nil
 }
@@ -333,6 +335,7 @@ func (LsTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 	if !inside {
 		a.Risk = RiskNormal
 		a.Reasons = []string{"outside the project"}
+		a.Outside = []string{abs}
 	}
 	return a, nil
 }

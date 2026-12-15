@@ -53,6 +53,9 @@ type Env struct {
 	OutputLimit int
 	// Redact removes secrets from text that goes to the model.
 	Redact func(string) string
+	// Allowed lists directories outside Root that tools may use without
+	// asking, such as Terrafy's saved plans and sandbox copies.
+	Allowed []string
 }
 
 // WithCall returns a copy of env bound to one tool call.
@@ -77,9 +80,29 @@ func (e *Env) Resolve(p string) (abs string, inside bool) {
 		p = filepath.Join(e.WorkDir, p)
 	}
 	abs = filepath.Clean(p)
-	rel, err := filepath.Rel(e.Root, abs)
-	inside = err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	return abs, inside
+	return abs, e.Within(abs)
+}
+
+// Within reports whether an absolute path lies inside the project root or
+// one of the allowed directories.
+func (e *Env) Within(abs string) bool {
+	if under(e.Root, abs) {
+		return true
+	}
+	for _, d := range e.Allowed {
+		if under(d, abs) {
+			return true
+		}
+	}
+	return false
+}
+
+func under(dir, abs string) bool {
+	if dir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(dir, abs)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // Rel returns a root-relative path for display.

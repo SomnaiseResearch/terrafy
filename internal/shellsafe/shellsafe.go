@@ -323,8 +323,13 @@ func classify(c *Command, opts Options) {
 	case "docker", "podman":
 		if len(args) > 0 && slices.Contains([]string{"ps", "images", "inspect", "logs", "version", "info"}, args[0]) {
 			set(Safe, "")
+		} else if len(args) > 1 && (args[0] == "volume" || args[0] == "system" || args[0] == "network" || args[0] == "image" || args[0] == "container") &&
+			slices.Contains([]string{"ls", "list", "inspect", "df", "info"}, args[1]) {
+			set(Safe, "")
 		} else if len(args) > 0 && (args[0] == "rm" || args[0] == "rmi" || args[0] == "system" || args[0] == "volume") {
 			set(Dangerous, "removes containers, images or volumes")
+		} else if len(args) > 0 && (args[0] == "exec" || args[0] == "cp" || args[0] == "attach") {
+			set(Dangerous, "reaches into a running container, which may be another project's")
 		} else {
 			set(Normal, "runs containers")
 		}
