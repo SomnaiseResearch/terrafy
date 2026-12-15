@@ -484,6 +484,11 @@ func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		return tools.Errorf("%v", err)
 	}
 	text := tools.StripANSI(out.Combined())
+	if out.ExitCode != 0 && strings.Contains(text, "No state file was found") {
+		return &tools.Result{Content: "This workspace has no state: no terraform.tfstate here and none in its backend. Nothing is recorded " +
+			"as deployed from this workspace, so there is nothing to inspect. If the code is deployed from another workspace or backend, " +
+			"renames there still need moved blocks.", Summary: "no state"}
+	}
 	if out.ExitCode != 0 {
 		return &tools.Result{Content: env.Limit(text), IsError: true, Summary: "state " + in.Op + " failed"}
 	}
