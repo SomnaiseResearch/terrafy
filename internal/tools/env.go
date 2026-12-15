@@ -87,19 +87,73 @@ func (e *Env) Resolve(p string) (abs string, inside bool) {
 	}
 	abs = filepath.Clean(p)
 	inside = e.Within(abs)
-	// A symlink inside the project may point anywhere: it is inside only
-	// when its target is.
-	if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs && inside {
-		inside = withinReal(e, real)
+	// A symlink inside the project may point anywhere, also to a file that
+	// does not exist yet (writing through it creates the target): the path
+	// is inside only when its target is.
+	if inside {
+		real, ok := realPath(abs)
+		switch {
+		case !ok:
+			inside = false
+		case real != abs:
+			inside = withinResolved(e, real)
+		}
 	}
 	return abs, inside
 }
 
-// RealPaths returns abs and, when it is a symlink, its target: both are
-// checked against the protected patterns.
+// realPath resolves the symlinks in abs, also for a path that does not
+// exist yet: the deepest existing ancestor is resolved and the rest
+// appended. A dangling symlink does not resolve (ok is false): writing
+// through it would create its target, wherever that is.
+func realPath(abs string) (string, bool) {
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real, true
+	}
+	if _, err := os.Lstat(abs); err == nil {
+		return "", false
+	}
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		return abs, true
+	}
+	rp, ok := realPath(parent)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(rp, filepath.Base(abs)), true
+}
+
+// withinResolved is Within for a resolved path: it also compares with
+// the resolved project and allowed directories (on macOS /tmp and /var
+// are links into /private).
+func withinResolved(e *Env, real string) bool {
+	if e.Within(real) {
+		return true
+	}
+	for _, d := range append([]string{e.Root}, e.Allowed...) {
+		if rd, err := filepath.EvalSymlinks(d); err == nil && under(rd, real) {
+			return true
+		}
+	}
+	return false
+}
+
+// RealPaths returns abs and, when symlinks lead elsewhere, the path they
+// lead to (for a dangling link its target as written): both are checked
+// against the protected patterns and rules.
 func (e *Env) RealPaths(abs string) []string {
-	if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
-		return []string{abs, real}
+	if real, ok := realPath(abs); ok {
+		if real != abs {
+			return []string{abs, real}
+		}
+		return []string{abs}
+	}
+	if target, err := os.Readlink(abs); err == nil {
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(abs), target)
+		}
+		return []string{abs, filepath.Clean(target)}
 	}
 	return []string{abs}
 }
