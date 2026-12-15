@@ -47,3 +47,8 @@ run "rejects_invalid_retention" {
 
 ## Run
 `tf_test` with the module directory; `filter` limits to one file.
+
+## Do the tests catch mistakes?
+
+Passing tests prove little until they fail on a broken module. `tf_test_mutate` makes mutants of the module (a CIDR opened to 0.0.0.0/0, a security boolean flipped, a variable validation removed), runs the tests on each in a scratch copy and reports the mutation score and the survivors. Add an assertion for every survivor that matters (`assert { condition = aws_db_instance.this.storage_encrypted }` in a plan run, `expect_failures = [var.env]` for a validation) and run it again; leave a survivor only when the setting does not matter, and say why.
+

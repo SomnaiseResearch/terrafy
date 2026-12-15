@@ -486,3 +486,17 @@ func TestStatusLineCountsShells(t *testing.T) {
 		t.Fatalf("a stopped shell is still counted: %q", s)
 	}
 }
+
+// TestTestPrompt: /test asks for tests that create nothing and for the
+// mutation check, for the named module or the root.
+func TestTestPrompt(t *testing.T) {
+	p := testPrompt("modules/db")
+	for _, want := range []string{"the module in modules/db", "command = plan", "mock_provider", "tf_test_mutate", "expect_failures"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("no %q in %q", want, p)
+		}
+	}
+	if !strings.Contains(testPrompt(""), "the module in the project root") {
+		t.Error("no default module")
+	}
+}
