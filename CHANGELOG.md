@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy upgrade <provider> [dir] --to <version>` shows what a provider upgrade breaks before anything changes: the code
+  is checked against the schemas of the current and the target version, and the arguments the target removed, requires
+  or computes, the removed resource types and the deprecations are listed with the provider's upgrade guide from the
+  registry; exit code 2 when the code must change. `/upgrade aws 6` has the agent do the upgrade with that list, and
+  the check is the `tf_upgrade` tool for the agent and for other agents through `terrafy mcp serve`.
 - Commands that take a value (`/model`, `/effort`, `/mode`, `/target`, `/context`, `/gate`, `/theme`, `/sandbox`)
   open a list of the values when typed without one: what each value does, the current one marked, chosen with the
   arrows, a digit or by typing to filter. `/model` lists the models of the providers that have a key with their
