@@ -49,3 +49,17 @@ func TestAttachMentions(t *testing.T) {
 		t.Fatalf("prompt:\n%s", out)
 	}
 }
+
+func TestDisplayPath(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	if got := displayPath(home+"/work/infra", 80); got != "~/work/infra" {
+		t.Errorf("home: %q", got)
+	}
+	long := "/private/tmp/claude-501/s/506894812774/scratchpad/vhs/web"
+	if got := displayPath(long, 40); got != "/private/tmp/…/vhs/web" {
+		t.Errorf("long: %q", got)
+	}
+	if got := displayPath("/srv/infra", 40); got != "/srv/infra" {
+		t.Errorf("short: %q", got)
+	}
+}

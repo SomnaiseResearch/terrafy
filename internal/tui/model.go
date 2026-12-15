@@ -172,7 +172,7 @@ func (m model) welcomeText() string {
 		b.WriteString("  " + t.Faint.Render(fmt.Sprintf("%-10s", label)) + value + "\n")
 	}
 	line("model", a.ModelKey+t.Faint.Render("  ·  effort "+a.Agent.Effort()))
-	line("project", a.Root)
+	line("project", displayPath(a.Root, m.width-14))
 	line("toolchain", tf+t.Faint.Render("  ·  scanners: "+orNone(strings.Join(a.Facts.Scanners, ", "))))
 	if ws := workspaceLine(a.Root); ws != "" {
 		line("workspace", ws)
@@ -942,4 +942,31 @@ func moreLines(n int) string {
 		return "…1 more line"
 	}
 	return fmt.Sprintf("…%d more lines", n)
+}
+
+// displayPath shows a path under the home directory with ~ and shortens a
+// long one in the middle, keeping its last two elements:
+// /private/tmp/…/vhs/web.
+func displayPath(p string, max int) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if p == home {
+			p = "~"
+		} else if strings.HasPrefix(p, home+string(filepath.Separator)) {
+			p = "~" + p[len(home):]
+		}
+	}
+	if max < 30 {
+		max = 30
+	}
+	if len(p) <= max {
+		return p
+	}
+	sep := string(filepath.Separator)
+	parts := strings.Split(p, sep)
+	if len(parts) < 5 {
+		return p
+	}
+	head := strings.Join(parts[:3], sep)
+	tail := strings.Join(parts[len(parts)-2:], sep)
+	return head + sep + "…" + sep + tail
 }
