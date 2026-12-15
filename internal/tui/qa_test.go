@@ -455,3 +455,34 @@ func TestRefusedImageIsDropped(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusLineCountsShells: running background shells show next to the
+// mode, and /shells lists them and stops one.
+func TestStatusLineCountsShells(t *testing.T) {
+	m := qaModel(t)
+	dir := t.TempDir()
+	perms, err := permission.New(permission.Config{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.app.Perms = perms
+	m.app.ModelKey = "deepseek/deepseek-flash"
+	m.app.Env = &tools.Env{Root: dir, WorkDir: dir, Files: tools.NewFileTracker(), Checkpoints: tools.NewCheckpoints(), OutputLimit: 1 << 20, Shells: tools.NewShells()}
+	sh, err := m.app.Env.Shells.Start(m.app.Env, "sleep 30", "wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.app.Env.Shells.StopAll()
+	if s := ansi.Strip(m.statusLine(120)); !strings.Contains(s, "1 shell") {
+		t.Fatalf("status line %q", s)
+	}
+	if _, out := runText(m, "/shells"); !strings.Contains(out, "shell-1") || !strings.Contains(out, "running for") {
+		t.Fatalf("/shells printed %q", out)
+	}
+	if _, out := runText(m, "/shells stop shell-1"); !strings.Contains(out, "stopped after") || sh.Running() {
+		t.Fatalf("/shells stop printed %q", out)
+	}
+	if s := ansi.Strip(m.statusLine(120)); strings.Contains(s, "shell") {
+		t.Fatalf("a stopped shell is still counted: %q", s)
+	}
+}
