@@ -281,6 +281,17 @@ Project files can execute code or redirect credentials through hooks, MCP server
 
 `terrafy eval` measures the agent on Terraform tasks for AWS, Azure and Google Cloud and compares it with a general coding agent that uses the same model and harness without the Terraform engine. The tasks range from secure greenfield builds and requests that say nothing about security to refactors with `moved` blocks, imports, provider upgrades, `terraform test` suites, large multi-service platforms and repositories with several modules and environments. Each run is checked stage by stage on a fresh copy: syntax, `terraform validate`, intent checks written in Rego, high security findings and, where asked, `terraform test`.
 
+Latest results with DeepSeek Flash (details in [evals/results](evals/results/README.md)):
+
+| | Terrafy | Same model as a generic agent |
+|---|---|---|
+| All 32 tasks pass every check | 32/32 | 31/32 |
+| Web server tasks on AWS and Azure without opening SSH to the internet | 8/8 | 0/8 |
+| Refactors of existing infrastructure that keep every object (state tasks) | 29/29 | 28/29 |
+| Results that deploy in the AWS emulator | 14/14 | 15/15 |
+
+A strong model already writes valid Terraform; the difference is what nobody spells out: SSH that should not be open, objects a refactor must not destroy, secrets that must not be in code.
+
 Two checks use the local sandbox. `--deploy` applies every AWS result and destroys it again. State tasks start from real state: the harness deploys their start files once, gives every run the resulting `terraform.tfstate`, and then plans each result against it, so every object a refactor would destroy, replace or drop from the state fails the run. See `evals/tasks`, `internal/eval` and the results in `evals/results`.
 
 ## Status
