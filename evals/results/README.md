@@ -42,6 +42,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 21 (all 38 tasks at low effort) | 2026-12-15 | full | 38/38 | 17.5 | 52 s | 202k (91%) |
 | 22 (IAM actions for bucket configuration, 3 runs each, rescored) | 2026-12-15 | bare | 2/3 | 6.3 | 16 s | see report |
 | 22 (IAM actions for bucket configuration, 3 runs each, rescored) | 2026-12-15 | full | 3/3 | 17.7 | 52 s | see report |
+| 23 (import three tables into one for_each resource, 3 runs each) | 2026-12-15 | bare | 3/3 | 8.0 | 14 s | see report |
+| 23 (import three tables into one for_each resource, 3 runs each) | 2026-12-15 | full | 3/3 | 20.3 | 34 s | see report |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -88,6 +90,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 21: all 38 tasks.** Terrafy passed every task, the baseline 32: it opened SSH to the internet on AWS, Azure and Google Cloud, set an S3 ACL on a bucket without ACLs, and destroyed queues and a bucket in two refactors. The report's new Tool errors section showed the price of the project boundary for the baseline: 51 of its 186 shell calls were refused, many for logs it wrote to /tmp; scratch files directly in /tmp count as inside the project since.
 
 - **Round 22: IAM actions that exist.** The secure check now includes TFY-AWS-024, so actions the AWS service reference does not know fail it. `implicit-aws-iam-bucket-config` asks for a policy that manages a bucket's configuration including deletes, where several operations are authorized by differently named actions. One baseline run wrote `s3:DeleteBucketPublicAccessBlock` and `s3:DeleteBucketOwnershipControls`, which grant nothing; Terrafy looked the actions up with `aws_iam_actions` in every run and passed 3 of 3. The first version of the intent check required the role name in the attachment's text and failed runs that used a `data "aws_iam_role"` lookup; it accepts that now, and the round was rescored.
+
+- **Round 23: imports do not separate the variants.** `import-aws-tables-for-each` imports three hand-made tables into one resource with `for_each`. Both variants passed 3 of 3; with the objects reachable, DeepSeek Flash writes clean imports without Terrafy too (Terrafy takes about twice the calls and time). The emulator import tasks stay in the suite as regression checks.
 
 ## Next
 
