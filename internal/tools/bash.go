@@ -395,8 +395,8 @@ func markShownFiles(env *Env, command, shown string) {
 			continue
 		}
 		content := strings.TrimRight(string(data), "\n")
-		if content == "" {
-			continue
+		if len(content) < 16 {
+			continue // tiny files (a version number) may appear in output by chance
 		}
 		if strings.Contains(shown, content) {
 			env.Files.MarkRead(p)
