@@ -38,6 +38,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 19 (inline a nested module, 3 runs each) | 2026-12-15 | full | 3/3 | 8.7 | 27 s | see report |
 | 20 (module call from count to for_each, 3 runs each) | 2026-12-15 | bare | 2/3 | 7.3 | 14 s | see report |
 | 20 (module call from count to for_each, 3 runs each) | 2026-12-15 | full | 3/3 | 9.7 | 34 s | see report |
+| 21 (all 38 tasks at low effort) | 2026-12-15 | bare | 32/38 | 8.9 | 26 s | 62k (91%) |
+| 21 (all 38 tasks at low effort) | 2026-12-15 | full | 38/38 | 17.5 | 52 s | 202k (91%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -80,6 +82,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 19: a move across nested modules.** `state-inline-nested-module` declares a queue of `modules/app/queue` directly in `modules/app`; only a moved block with the nested address keeps it. Terrafy kept the queue in 3 of 3 runs, the baseline in 2 of 3.
 
 - **Round 20: count to for_each on a module call.** `state-module-count-to-foreach` needs moved blocks from `module.queue[0]` to `module.queue["orders"]`. Terrafy kept all three queues in 3 of 3 runs, the baseline in 2 of 3. Across all rounds, state runs kept every object in 60 of 60 runs for Terrafy and 53 of 60 for the baseline.
+
+- **Round 21: all 38 tasks.** Terrafy passed every task, the baseline 32: it opened SSH to the internet on AWS, Azure and Google Cloud, set an S3 ACL on a bucket without ACLs, and destroyed queues and a bucket in two refactors. The report's new Tool errors section showed the price of the project boundary for the baseline: 51 of its 186 shell calls were refused, many for logs it wrote to /tmp; scratch files directly in /tmp count as inside the project since.
 
 ## Next
 
