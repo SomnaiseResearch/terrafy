@@ -304,8 +304,22 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		for _, m := range hr.Messages {
 			emitNotice(emit, m)
 		}
+		// What a session start hook prints is context for the model, as
+		// in Claude Code.
+		if strings.TrimSpace(hr.Context) != "" {
+			a.Agent.Remind("<session-start-hook>\n" + hr.Context + "\n</session-start-hook>")
+		}
 	}
 	return a, nil
+}
+
+// agentHooks returns the hooks for an agent, or nil (a nil *hooks.Runner
+// in the interface would not compare equal to nil).
+func (a *App) agentHooks() agent.Hooks {
+	if a.Hooks == nil {
+		return nil
+	}
+	return a.Hooks
 }
 
 func systemFor(o Options, in *agent.PromptInput) []llm.SystemBlock {

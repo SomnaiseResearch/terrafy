@@ -17,6 +17,7 @@ import (
 
 	"github.com/SomnaiseResearch/terra/internal/agent"
 	"github.com/SomnaiseResearch/terra/internal/config"
+	"github.com/SomnaiseResearch/terra/internal/proc"
 	"github.com/SomnaiseResearch/terra/internal/tools"
 )
 
@@ -123,11 +124,11 @@ func (r *Runner) run(ctx context.Context, event, tool string, payload map[string
 				if reason == "" {
 					reason = "blocked by hook " + h.Command
 				}
-				res.Decision = agent.HookBlock
+				d := agent.HookBlock
 				if event == PreToolUse {
-					res.Decision = agent.HookDeny
+					d = agent.HookDeny
 				}
-				res.Reason = reason
+				decide(&res, d, reason)
 			default:
 				msg := strings.TrimSpace(stderr)
 				if msg == "" {
@@ -146,33 +147,41 @@ func (r *Runner) run(ctx context.Context, event, tool string, payload map[string
 	return res
 }
 
+// decide records a hook's decision unless an earlier hook of the same
+// event decided more strictly: deny wins over ask, ask over allow,
+// whatever order the hooks run in.
+func decide(res *agent.HookResult, d agent.HookDecision, reason string) {
+	if d.Stronger(res.Decision) {
+		res.Decision, res.Reason = d, reason
+	}
+}
+
 func applyOutput(res *agent.HookResult, o output) {
 	if o.SystemMessage != "" {
 		res.Messages = append(res.Messages, o.SystemMessage)
 	}
+	// "continue": false ends the turn (as in Claude Code); for a stop
+	// hook that means letting the agent stop, not keeping it working.
 	if o.Continue != nil && !*o.Continue {
-		res.Decision = agent.HookBlock
-		res.Reason = o.StopReason
+		res.Halt = true
+		if o.StopReason != "" {
+			res.Reason = o.StopReason
+		}
 	}
 	switch o.Decision {
 	case "block":
-		res.Decision = agent.HookBlock
-		res.Reason = o.Reason
+		decide(res, agent.HookBlock, o.Reason)
 	case "approve":
-		res.Decision = agent.HookAllow
-		res.Reason = o.Reason
+		decide(res, agent.HookAllow, o.Reason)
 	}
 	if hs := o.HookSpecific; hs != nil {
 		switch hs.PermissionDecision {
 		case "allow":
-			res.Decision = agent.HookAllow
+			decide(res, agent.HookAllow, hs.PermissionDecisionReason)
 		case "deny":
-			res.Decision = agent.HookDeny
+			decide(res, agent.HookDeny, hs.PermissionDecisionReason)
 		case "ask":
-			res.Decision = agent.HookAsk
-		}
-		if hs.PermissionDecisionReason != "" {
-			res.Reason = hs.PermissionDecisionReason
+			decide(res, agent.HookAsk, hs.PermissionDecisionReason)
 		}
 		if len(hs.UpdatedInput) > 0 {
 			res.UpdatedInput = hs.UpdatedInput
@@ -194,8 +203,11 @@ func (r *Runner) exec(ctx context.Context, h config.HookCommand, input []byte) (
 	cmd.Dir = r.Cwd
 	cmd.Env = append(os.Environ(), brand.EnvVar("PROJECT_DIR")+"="+r.Cwd, "CLAUDE_PROJECT_DIR="+r.Cwd)
 	cmd.Stdin = bytes.NewReader(input)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	// A hook's children (cmd | tee, a background job) must not keep the
+	// agent waiting past the timeout, and its output is capped.
+	proc.Group(cmd)
+	out, errb := &capped{max: maxHookOutput}, &capped{max: maxHookOutput}
+	cmd.Stdout, cmd.Stderr = out, errb
 	err := cmd.Run()
 	if cctx.Err() == context.DeadlineExceeded {
 		return 1, out.String(), "timed out after " + timeout.String()
@@ -208,6 +220,24 @@ func (r *Runner) exec(ctx context.Context, h config.HookCommand, input []byte) (
 	}
 	return 0, out.String(), errb.String()
 }
+
+// maxHookOutput caps what one hook may print.
+const maxHookOutput = 1 << 20
+
+// capped keeps the first max bytes written to it.
+type capped struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (c *capped) String() string { return c.buf.String() }
 
 // SessionStart implements agent.Hooks.
 func (r *Runner) SessionStart(ctx context.Context, source string) agent.HookResult {

@@ -69,6 +69,9 @@ type Agent struct {
 	// gateFailed holds the files of the last failed gate check of this
 	// turn: they are checked again until the gate passes.
 	gateFailed []string
+	// halted is set when a hook ends the turn.
+	halted     bool
+	haltReason string
 	pending    []ContextEdit
 	goal       *Goal
 	archive    map[string]string // pruned outputs and summarized messages, for recall
@@ -312,7 +315,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 	if a.opts.Hooks != nil {
 		hr := a.opts.Hooks.UserPromptSubmit(ctx, prompt)
 		a.showHookMessages(hr)
-		if hr.Decision == HookBlock || hr.Decision == HookDeny {
+		if hr.Decision == HookBlock || hr.Decision == HookDeny || hr.Halt {
 			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "A hook blocked the prompt: " + hr.Reason})
 			a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
 			return nil
@@ -439,7 +442,7 @@ func (a *Agent) loop(ctx context.Context) error {
 			if a.opts.Hooks != nil {
 				hr := a.opts.Hooks.Stop(ctx, stopHookActive)
 				a.showHookMessages(hr)
-				if hr.Decision == HookBlock && !stopHookActive {
+				if hr.Decision == HookBlock && !hr.Halt && !stopHookActive {
 					stopHookActive = true
 					a.append(llm.UserText("<stop-hook>\n" + hr.Reason + "\n</stop-hook>"))
 					continue
@@ -450,6 +453,12 @@ func (a *Agent) loop(ctx context.Context) error {
 		}
 
 		results := a.runTools(ctx, calls)
+		if reason, halted := a.takeHalt(); halted {
+			a.append(llm.Message{Role: llm.RoleUser, Parts: results})
+			a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "A hook ended the turn: " + reason})
+			a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther})
+			return nil
+		}
 		if a.contextMode() == ContextSelf {
 			results = append(results, llm.Part{Kind: llm.PartText, Text: a.meterLine(results)})
 		}
@@ -628,19 +637,28 @@ func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.
 		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: msg, IsError: true, Summary: "invalid input"}})
 		return nil, nil, errorPart(call, msg)
 	}
+	hookDecision, hookReason := HookNone, ""
 	if a.opts.Hooks != nil {
 		hr := a.opts.Hooks.PreToolUse(ctx, call.ToolName, input)
 		a.showHookMessages(hr)
 		if len(hr.UpdatedInput) > 0 && json.Valid(hr.UpdatedInput) {
 			input = hr.UpdatedInput
 		}
+		if hr.Halt {
+			a.haltTurn(hr.Reason)
+		}
 		switch hr.Decision {
 		case HookDeny, HookBlock:
 			msg := "Blocked by a hook: " + hr.Reason
 			a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: msg, IsError: true, Summary: "blocked by hook"}})
 			return nil, nil, errorPart(call, msg)
-		case HookAllow:
-			return tool, input, nil
+		case HookAllow, HookAsk:
+			hookDecision, hookReason = hr.Decision, hr.Reason
+		}
+		if hr.Halt {
+			msg := "Not run: a hook ended the turn. " + hr.Reason
+			a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: msg, IsError: true, Summary: "turn ended by hook"}})
+			return nil, nil, errorPart(call, msg)
 		}
 	}
 	env := a.opts.Env.WithCall(call.ToolCallID)
@@ -653,6 +671,20 @@ func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.
 	verdict := permission.Verdict{Decision: permission.Allow}
 	if a.opts.Perms != nil {
 		verdict = a.opts.Perms.Check(action)
+	}
+	switch {
+	case hookDecision == HookAllow && verdict.Decision == permission.Ask && !a.touchesSecrets(action):
+		// A hook's approval answers the question the user would be asked,
+		// nothing more: refusals stay, and so do questions about secrets.
+		verdict = permission.Verdict{Decision: permission.Allow, Reason: "approved by a hook"}
+	case hookDecision == HookAsk && verdict.Decision == permission.Allow:
+		// A hook may make the user decide, also in auto mode or under an
+		// allow rule.
+		reason := "a hook asks for approval"
+		if hookReason != "" {
+			reason += ": " + hookReason
+		}
+		verdict = permission.Verdict{Decision: permission.Ask, Reason: reason}
 	}
 	switch verdict.Decision {
 	case permission.Deny:
@@ -715,6 +747,9 @@ func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, inp
 	if a.opts.Hooks != nil {
 		hr := a.opts.Hooks.PostToolUse(ctx, call.ToolName, input, res)
 		a.showHookMessages(hr)
+		if hr.Halt {
+			a.haltTurn(hr.Reason)
+		}
 		if hr.Decision == HookBlock || hr.Decision == HookDeny {
 			content += "\n\n<post-tool-hook>\n" + hr.Reason + "\n</post-tool-hook>"
 		}
@@ -757,6 +792,40 @@ func (a *Agent) changedFiles() []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+// haltTurn records that a hook ended the turn ({"continue": false}).
+func (a *Agent) haltTurn(reason string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.halted = true
+	if a.haltReason == "" {
+		a.haltReason = reason
+	}
+}
+
+func (a *Agent) takeHalt() (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	reason, halted := a.haltReason, a.halted
+	a.halted, a.haltReason = false, ""
+	return reason, halted
+}
+
+// touchesSecrets reports whether an action would show secrets or names a
+// protected file: only the user can approve that.
+func (a *Agent) touchesSecrets(action tools.Action) bool {
+	if len(action.Sensitive) > 0 {
+		return true
+	}
+	if a.opts.Perms != nil {
+		for _, p := range action.Paths {
+			if a.opts.Perms.IsProtected(p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // gateFiles returns the changed files and those that failed the last

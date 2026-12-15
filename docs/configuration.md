@@ -214,7 +214,9 @@ matcher = "write|edit"
 hooks = [{ type = "command", command = "tflint --chdir \"$TERRAFY_PROJECT_DIR\"" }]
 ```
 
-The events are `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`. `TERRAFY_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` hold the project root.
+The events are `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`; they also run for sub-agents. `TERRAFY_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` hold the project root.
+
+A `PreToolUse` hook can answer with `permissionDecision` `allow`, `ask` or `deny`. When several hooks answer, deny wins over ask and ask over allow. An `allow` replaces the approval question only: refused actions stay refused (deny rules, plan mode, `terraform apply` outside the cloud target, protected files for file tools), and commands that would show secrets still ask the user. An `ask` makes the user decide, also in `auto` mode; in headless runs that means the action does not run. `{"continue": false}` ends the turn, and for a `Stop` hook lets the agent stop. What a `SessionStart` hook prints goes to the model as context. A hook that times out (60 seconds by default) is stopped with everything it started, and only the first megabyte of its output is read.
 
 ## `[mcp_servers.<name>]`
 

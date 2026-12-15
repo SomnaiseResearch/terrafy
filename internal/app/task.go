@@ -171,6 +171,7 @@ func (t TaskTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		Model:           model,
 		Tools:           reg,
 		Perms:           a.Perms,
+		Hooks:           a.agentHooks(),
 		Approver:        a.Agent.Approver(),
 		Env:             a.Agent.Env(),
 		System:          sys,

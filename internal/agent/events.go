@@ -121,7 +121,26 @@ type HookResult struct {
 	UpdatedInput json.RawMessage
 	// Messages are shown to the user.
 	Messages []string
+	// Halt ends the turn ({"continue": false}); Reason says why.
+	Halt bool
 }
+
+// hookRank orders decisions: a refusal wins over a question, a question
+// over an approval.
+func hookRank(d HookDecision) int {
+	switch d {
+	case HookDeny, HookBlock:
+		return 3
+	case HookAsk:
+		return 2
+	case HookAllow:
+		return 1
+	}
+	return 0
+}
+
+// Stronger reports whether d outranks the current decision.
+func (d HookDecision) Stronger(than HookDecision) bool { return hookRank(d) > hookRank(than) }
 
 // Hooks are user-configured commands around agent events.
 type Hooks interface {
