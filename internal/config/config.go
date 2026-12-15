@@ -273,8 +273,36 @@ type GCPCloud struct {
 type UI struct {
 	// Theme is "auto", "dark" or "light".
 	Theme string `toml:"theme" json:"theme"`
-	// ShowThinking shows summarized model reasoning.
+	// ShowThinking false hides model reasoning (the older switch; thinking
+	// = "off" does the same).
 	ShowThinking bool `toml:"show_thinking" json:"show_thinking"`
+	// Thinking is how model reasoning shows: "line" (one line; ctrl+o
+	// shows it in full), "full" or "off".
+	Thinking string `toml:"thinking" json:"thinking"`
+	// Notify is how Terrafy calls the user back when a long turn ends or
+	// it waits for an answer while the terminal is in the background:
+	// "auto" (a desktop notification and the bell), "bell" or "off".
+	Notify string `toml:"notify" json:"notify"`
+}
+
+// ThinkingMode is how reasoning shows: line, full or off. A thinking value
+// wins over the older show_thinking switch.
+func (u UI) ThinkingMode() string {
+	switch {
+	case u.Thinking != "":
+		return u.Thinking
+	case !u.ShowThinking:
+		return "off"
+	}
+	return "line"
+}
+
+// NotifyMode is how Terrafy calls the user back: auto, bell or off.
+func (u UI) NotifyMode() string {
+	if u.Notify == "" {
+		return "auto"
+	}
+	return u.Notify
 }
 
 // Context configures what is put into the model context.
@@ -337,7 +365,7 @@ func Defaults() *Config {
 		Hooks:      map[string][]HookMatcher{},
 		MCPServers: map[string]MCPServer{},
 		Sandbox:    Sandbox{Engine: "auto"},
-		UI:         UI{Theme: "auto", ShowThinking: true},
+		UI:         UI{Theme: "auto", ShowThinking: true, Notify: "auto"},
 		Web:        Web{Search: "auto"},
 		Policy:     Policy{Profile: "baseline"},
 		Cost:       Cost{Infracost: "auto"},

@@ -66,6 +66,16 @@ var settingHelp = map[string]struct {
 		"dark":  "for dark terminals",
 		"light": "for light terminals",
 	}},
+	"Reasoning": {"How the model's reasoning shows in the conversation.", map[string]string{
+		"line": "its first line; ctrl+o shows the latest in full",
+		"full": "all of it",
+		"off":  "not shown; ctrl+o still shows the latest",
+	}},
+	"Notifications": {"How Terrafy calls you back while the terminal is in the background: when a turn of more than 15 seconds ends, or it waits for your approval or an answer.", map[string]string{
+		"auto": "a desktop notification and the bell (iTerm2, WezTerm, Ghostty, kitty, Windows Terminal and others)",
+		"bell": "only the bell",
+		"off":  "nothing",
+	}},
 	"Emulator": {"The local AWS emulator for sandbox applies; needs Docker.", map[string]string{
 		"auto":         "Floci",
 		"floci":        "Floci, MIT licensed",

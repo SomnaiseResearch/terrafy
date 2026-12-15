@@ -274,6 +274,18 @@ func (m model) settingItems() []setting {
 				}
 				return "ui.theme", v, nil
 			}},
+		setting{section: "Interface", label: "Reasoning", choices: []string{"line", "full", "off"},
+			get: func(m *model) string { return m.app.Cfg.UI.ThinkingMode() },
+			set: func(m *model, v string) (string, any, error) {
+				m.app.Cfg.UI.Thinking = v
+				return "ui.thinking", v, nil
+			}},
+		setting{section: "Interface", label: "Notifications", choices: []string{"auto", "bell", "off"},
+			get: func(m *model) string { return m.app.Cfg.UI.NotifyMode() },
+			set: func(m *model, v string) (string, any, error) {
+				m.app.Cfg.UI.Notify = v
+				return "ui.notify", v, nil
+			}},
 		setting{section: "Sandbox", label: "Emulator", choices: []string{"auto", "floci", "aws-emulator", "moto", "localstack"},
 			get: func(m *model) string { return orAuto(m.app.Cfg.Sandbox.Engine) },
 			set: func(m *model, v string) (string, any, error) {
