@@ -363,6 +363,19 @@ func renderSandbox(r *sandbox.Result, width int) string {
 			}
 			lines = append(lines, "      "+t.Fg(t.Create).Render("+ "+res))
 		}
+		switch {
+		case len(r.SecondPlan) > 0:
+			lines = append(lines, "    "+t.Fg(t.Warning).Render(fmt.Sprintf("second plan not empty: %d change(s) on every plan", len(r.SecondPlan))))
+			for i, c := range r.SecondPlan {
+				if i == 5 {
+					lines = append(lines, t.Faint.Render(fmt.Sprintf("      … %d more", len(r.SecondPlan)-5)))
+					break
+				}
+				lines = append(lines, "      "+t.Fg(t.Update).Render("~ "+c.Address)+t.Faint.Render(" "+strings.Join(c.ChangedKeys, ", ")))
+			}
+		case r.SecondPlanChecked:
+			lines = append(lines, t.Faint.Render("    second plan empty: the configuration converges"))
+		}
 		if r.Destroyed {
 			lines = append(lines, t.Faint.Render("    destroyed again"))
 		}
