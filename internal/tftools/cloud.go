@@ -210,6 +210,15 @@ func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 
 // cloudName is how a cloud is called in messages.
 func cloudName(cloud string) string {
+	if n := CloudName(cloud); n != "" {
+		return n
+	}
+	return cloud
+}
+
+// CloudName names a cloud id (aws, azure, gcp) for people; "" for auto,
+// empty or unknown ids.
+func CloudName(cloud string) string {
 	switch cloud {
 	case "aws":
 		return "AWS"
@@ -218,7 +227,7 @@ func cloudName(cloud string) string {
 	case "gcp", "google":
 		return "Google Cloud"
 	}
-	return cloud
+	return ""
 }
 
 // firstLine is the first non-empty line of s, cut to 200 bytes.

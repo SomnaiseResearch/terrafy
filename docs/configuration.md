@@ -164,6 +164,12 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 | `port` | engine default | Host port of the emulator |
 | `endpoint` | none | Use an emulator that is already running at this URL |
 
+## `[cloud]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `main` | `auto` | The cloud to build for when a request names none: `aws`, `azure` or `gcp`. With `auto`, Terrafy takes the cloud from the request or the workspace and asks when neither names one. `/cloud` and `/settings` set it. |
+
 ## `[cloud.aws]`, `[cloud.azure]`, `[cloud.gcp]`
 
 Settings for the read-only `cloud_context` tool. It uses your existing CLI login.

@@ -234,6 +234,9 @@ type Sandbox struct {
 // enabled = false to keep the agent out of an account entirely; profile,
 // region, subscription and project are the defaults it uses.
 type Cloud struct {
+	// Main is the cloud to build for when a request names none: aws,
+	// azure or gcp; empty or auto leaves it to the workspace.
+	Main  string     `toml:"main" json:"main"`
 	AWS   AWSCloud   `toml:"aws" json:"aws"`
 	Azure AzureCloud `toml:"azure" json:"azure"`
 	GCP   GCPCloud   `toml:"gcp" json:"gcp"`
