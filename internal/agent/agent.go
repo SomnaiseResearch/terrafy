@@ -318,7 +318,7 @@ func (a *Agent) Clear() {
 var ErrBusy = errors.New("the agent is already working on a request")
 
 // Run processes one user message until the model finishes.
-func (a *Agent) Run(ctx context.Context, prompt string) error {
+func (a *Agent) Run(ctx context.Context, prompt string, images ...llm.Part) error {
 	a.mu.Lock()
 	if a.running {
 		a.mu.Unlock()
@@ -351,11 +351,39 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 			text += "\n\n<hook-context>\n" + hr.Context + "\n</hook-context>"
 		}
 	}
-	a.append(llm.UserText(a.takeReminders() + text))
+	msg := llm.UserText(a.takeReminders() + text)
+	msg.Parts = append(msg.Parts, images...)
+	a.append(msg)
 	if err := a.loop(ctx); err != nil {
 		return err
 	}
 	return a.pursueGoal(ctx)
+}
+
+// DropImages replaces the images in the conversation with a short note and
+// reports how many there were. After a model refused an image, every later
+// request would send it again.
+func (a *Agent) DropImages() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for i, m := range a.history {
+		var parts []llm.Part
+		changed := false
+		for _, p := range m.Parts {
+			if p.Kind == llm.PartImage {
+				n++
+				changed = true
+				parts = append(parts, llm.Part{Kind: llm.PartText, Text: "[an image was attached here; the model could not read it]"})
+				continue
+			}
+			parts = append(parts, p)
+		}
+		if changed {
+			a.history[i] = llm.Message{Role: m.Role, Parts: parts}
+		}
+	}
+	return n
 }
 
 // Continue resumes the loop without a new user message, e.g. after an error.

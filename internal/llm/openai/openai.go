@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"encoding/base64"
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
 )
 
@@ -203,8 +204,10 @@ func (p *Provider) convertMessages(req *llm.Request) []wireMessage {
 			}
 			out = append(out, wm)
 		default:
-			// Tool results become role "tool" messages; text stays with the user.
+			// Tool results become role "tool" messages; text and images stay
+			// with the user.
 			var text strings.Builder
+			var images []map[string]any
 			for _, part := range m.Parts {
 				switch part.Kind {
 				case llm.PartToolResult:
@@ -218,9 +221,20 @@ func (p *Provider) convertMessages(req *llm.Request) []wireMessage {
 						text.WriteString("\n\n")
 					}
 					text.WriteString(part.Text)
+				case llm.PartImage:
+					if len(part.Data) > 0 {
+						images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{
+							"url": "data:" + part.MediaType + ";base64," + base64.StdEncoding.EncodeToString(part.Data)}})
+					}
 				}
 			}
-			if text.Len() > 0 {
+			switch {
+			case len(images) > 0:
+				// Only a message with images uses the array form; plain
+				// text stays a string for servers that know no other.
+				content := []map[string]any{{"type": "text", "text": text.String()}}
+				out = append(out, wireMessage{Role: "user", Content: append(content, images...)})
+			case text.Len() > 0:
 				out = append(out, wireMessage{Role: "user", Content: text.String()})
 			}
 		}
