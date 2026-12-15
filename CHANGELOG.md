@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
   ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from
   the exact provider schema, notes it after every write and in the gate, and names the Terraform version each needs.
+- The sandbox plans again after every apply. A configuration that converged plans no changes; whatever the second plan
+  still changes is a perpetual diff that every later plan would show, and the agent gets each such resource with the
+  changed attributes and the usual causes.
 - TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
   Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
   image. A registry port (`registry:5000/app`) is not taken for a tag.

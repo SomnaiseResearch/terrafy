@@ -14,8 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"encoding/json"
 	"github.com/SomnaiseResearch/terrafy/internal/proc"
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	tfjson "github.com/hashicorp/terraform-json"
 )
 
 // ApplyOptions configure one sandbox apply.
@@ -44,6 +46,13 @@ type Result struct {
 	KnownIssues []string
 	Duration    time.Duration
 	CopyDir     string
+	// SecondPlan is the plan right after the apply: it should change
+	// nothing. Changes there are perpetual diffs (an argument the provider
+	// normalizes, two resources managing the same rules) that every later
+	// plan shows again. SecondPlanChecked is false when it could not run.
+	SecondPlanChecked bool
+	SecondPlan        []terraform.Change
+	SecondPlanError   string
 }
 
 var skipCopy = map[string]bool{".terraform": true, ".git": true, ".terrafy": true, "node_modules": true, ".terragrunt-cache": true}
@@ -213,18 +222,7 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	if len(other) > 0 {
 		return fail("providers", fmt.Errorf("the configuration uses providers the AWS sandbox cannot serve, which would reach a real cloud: %s", strings.Join(other, ", ")), "")
 	}
-	args := []string{"apply", "-auto-approve", "-input=false", "-no-color"}
-	keys := make([]string, 0, len(o.Vars))
-	for k := range o.Vars {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		args = append(args, "-var="+k+"="+o.Vars[k])
-	}
-	for _, f := range o.VarFiles {
-		args = append(args, "-var-file="+f)
-	}
+	args := append([]string{"apply", "-auto-approve", "-input=false", "-no-color"}, o.varArgs()...)
 	progress("terraform apply against " + inst.Engine.Name)
 	out, err = runClean(ctx, r, dir, env, progress, args...)
 	res.ApplyLog = tail(outText(out), 6000)
@@ -245,6 +243,8 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 		vout := shell(ctx, dir, env, v)
 		res.VerifyLog += "$ " + v + "\n" + vout + "\n"
 	}
+	progress("terraform plan again: the apply should leave nothing to change")
+	res.secondPlan(ctx, r, dir, env, o)
 	if !o.Keep {
 		res.Destroyed = destroy(cleanupContext(ctx), r, dir, env, o, progress) == nil
 		cleaned = res.Destroyed
@@ -328,6 +328,7 @@ func (r *Result) Summary() string {
 	for _, k := range r.KnownIssues {
 		b.WriteString("Known issue: " + k + "\n")
 	}
+	b.WriteString(r.secondPlanText())
 	if r.Applied {
 		if r.Destroyed {
 			b.WriteString("All sandbox resources were destroyed again.\n")
@@ -401,4 +402,93 @@ func shell(ctx context.Context, dir string, env []string, command string) string
 		text += "\n[" + err.Error() + "]"
 	}
 	return tail(text, 3000)
+}
+
+// varArgs are the -var and -var-file arguments of a run, in a fixed order.
+func (o ApplyOptions) varArgs() []string {
+	keys := make([]string, 0, len(o.Vars))
+	for k := range o.Vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var args []string
+	for _, k := range keys {
+		args = append(args, "-var="+k+"="+o.Vars[k])
+	}
+	for _, f := range o.VarFiles {
+		args = append(args, "-var-file="+f)
+	}
+	return args
+}
+
+// secondPlan plans the applied configuration again. A configuration that
+// converged plans no changes (exit code 0); exit code 2 means something
+// changes on every run.
+func (res *Result) secondPlan(ctx context.Context, r *terraform.Runner, dir string, env []string, o ApplyOptions) {
+	planFile := filepath.Join(dir, "terrafy-second.tfplan")
+	args := append([]string{"plan", "-detailed-exitcode", "-input=false", "-no-color", "-out=" + planFile}, o.varArgs()...)
+	out, err := runClean(ctx, r, dir, env, nil, args...)
+	switch {
+	case err != nil:
+		res.SecondPlanError = err.Error()
+		return
+	case out.ExitCode == 0:
+		res.SecondPlanChecked = true
+		return
+	case out.ExitCode != 2:
+		res.SecondPlanError = firstNonEmpty(strings.TrimSpace(out.Stderr), "terraform plan failed")
+		return
+	}
+	show, err := runClean(ctx, r, dir, env, nil, "show", "-json", "-no-color", planFile)
+	if err != nil || show.ExitCode != 0 {
+		res.SecondPlanError = "the second plan has changes, but terraform show could not read them"
+		return
+	}
+	var plan tfjson.Plan
+	if err := json.Unmarshal([]byte(show.Stdout), &plan); err != nil {
+		res.SecondPlanError = "the second plan has changes, but its JSON could not be read: " + err.Error()
+		return
+	}
+	res.SecondPlanChecked = true
+	for _, c := range terraform.Analyze(&plan).Changes {
+		if c.Action != "no-op" && c.Action != "read" {
+			res.SecondPlan = append(res.SecondPlan, c)
+		}
+	}
+}
+
+func firstNonEmpty(xs ...string) string {
+	for _, x := range xs {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// secondPlanText reports the plan after the apply for the agent.
+func (r *Result) secondPlanText() string {
+	switch {
+	case !r.Applied:
+		return ""
+	case r.SecondPlanError != "":
+		return "Second plan after the apply could not run: " + r.SecondPlanError + "\n"
+	case !r.SecondPlanChecked:
+		return ""
+	case len(r.SecondPlan) == 0:
+		return "Second plan after the apply: no changes, the configuration converges.\n"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Second plan after the apply is NOT empty: %d change(s) every plan would show again (a perpetual diff):\n", len(r.SecondPlan))
+	for _, c := range r.SecondPlan {
+		line := "  - " + c.Address + " (" + c.Action
+		if len(c.ChangedKeys) > 0 {
+			line += ": " + strings.Join(c.ChangedKeys, ", ")
+		}
+		b.WriteString(line + ")\n")
+	}
+	b.WriteString("Find the cause instead of ignoring it: a value the provider normalizes (write it the way the provider returns it), " +
+		"two resources managing the same thing (inline rules next to separate rule resources), or a value computed anew on every run (timestamp(), uuid()). " +
+		"ignore_changes is only right for attributes something outside Terraform owns. The emulator can also normalize differently from AWS; say so when that is the likely cause.\n")
+	return b.String()
 }
