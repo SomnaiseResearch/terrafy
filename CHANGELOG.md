@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 - TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
   DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
   snapshot, so a destroy also takes its automated backups.
+- The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
+  argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
+  ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from
+  the exact provider schema, notes it after every write and in the gate, and names the Terraform version each needs.
 - The sandbox plans again after every apply. A configuration that converged plans no changes; whatever the second plan
   still changes is a perpetual diff that every later plan would show, and the agent gets each such resource with the
   changed attributes and the usual causes.
