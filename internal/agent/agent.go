@@ -59,11 +59,14 @@ type Agent struct {
 	opts    Options
 	emitter atomic.Pointer[func(Event)]
 
-	mu        sync.Mutex
-	history   []llm.Message
-	total     llm.Usage
-	cost      float64
-	lastCtx   int
+	mu      sync.Mutex
+	history []llm.Message
+	total   llm.Usage
+	cost    float64
+	lastCtx int
+	// ctxMsgs is the number of history messages lastCtx covers; messages
+	// after it (tool results since the last request) are estimated.
+	ctxMsgs   int
 	running   bool
 	changed   map[string]bool
 	gateRound int
@@ -289,6 +292,7 @@ func (a *Agent) Clear() {
 	a.mu.Lock()
 	a.history = nil
 	a.lastCtx = 0
+	a.ctxMsgs = 0
 	a.changed = map[string]bool{}
 	// Everything that belonged to the old conversation goes too: a goal
 	// would judge the next, unrelated prompt; reminders, pending context
@@ -396,6 +400,14 @@ func (a *Agent) loop(ctx context.Context) error {
 		}
 		a.emit(Event{Kind: EvTurnStart})
 		resp, err := a.request(ctx)
+		if err != nil && contextOverflow(err) && ctx.Err() == nil {
+			// The history no longer fits (a huge tool result, a model with
+			// a smaller window): shrink the largest tool outputs, once.
+			if freed := a.shrinkForWindow(); freed > 0 {
+				a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("The conversation exceeded the context window; the largest tool outputs were archived (about %s tokens). The agent can recall them.", compactNumber(freed))})
+				resp, err = a.request(ctx)
+			}
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
@@ -543,6 +555,7 @@ func (a *Agent) request(ctx context.Context) (*llm.Response, error) {
 	a.total.Add(resp.Usage)
 	a.cost += cost
 	a.lastCtx = resp.Usage.ContextTokens() + resp.Usage.OutputTokens
+	a.ctxMsgs = len(a.history) + 1 // the request and the answer appended next
 	total, totalCost, lastCtx := a.total, a.cost, a.lastCtx
 	a.mu.Unlock()
 	if opts.Recorder != nil {

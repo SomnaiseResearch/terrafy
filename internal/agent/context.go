@@ -316,9 +316,13 @@ func (a *Agent) applyPendingEdits() {
 	for _, m := range h {
 		after += messageTokens(m)
 	}
+	// The estimate before the edit, minus what it freed, covers the whole
+	// edited history from now on.
+	estimate := a.contextEstimate()
 	a.history = h
 	freed := before - after
-	a.lastCtx = max(a.lastCtx-freed, 0)
+	a.lastCtx = max(estimate-freed, 0)
+	a.ctxMsgs = len(h)
 	rec := a.opts.Recorder
 	snapshot := append([]llm.Message(nil), h...)
 	a.mu.Unlock()
