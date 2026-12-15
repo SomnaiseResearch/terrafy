@@ -394,25 +394,42 @@ func substituteKnown(src string, sc refScope) string {
 	return substituteDepth(src, sc, 0)
 }
 
+// maxSubstituted bounds the text one substitution may produce: locals that
+// repeat each other can otherwise grow exponentially.
+const maxSubstituted = 256 << 10
+
 func substituteDepth(src string, sc refScope, depth int) string {
+	budget := maxSubstituted - len(src)
 	return refRE.ReplaceAllStringFunc(src, func(m string) string {
-		sm := refRE.FindStringSubmatch(m)
-		vals := sc.locals
-		if sm[1] == "var" {
-			vals = sc.vars
-		}
-		v, ok := vals[sm[2]]
-		if !ok {
-			if text, ok := sc.localSrc[sm[2]]; ok && sm[1] == "local" && depth < 3 {
-				return substituteDepth(text, sc, depth+1)
-			}
+		if budget <= 0 {
 			return m
 		}
-		if !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		r := substituteOne(m, sc, depth)
+		budget -= len(r) - len(m)
+		if budget < 0 {
 			return m
 		}
-		return v.AsString()
+		return r
 	})
+}
+
+func substituteOne(m string, sc refScope, depth int) string {
+	sm := refRE.FindStringSubmatch(m)
+	vals := sc.locals
+	if sm[1] == "var" {
+		vals = sc.vars
+	}
+	v, ok := vals[sm[2]]
+	if !ok {
+		if text, ok := sc.localSrc[sm[2]]; ok && sm[1] == "local" && depth < 3 {
+			return substituteDepth(text, sc, depth+1)
+		}
+		return m
+	}
+	if !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		return m
+	}
+	return v.AsString()
 }
 
 // leadingComments moves start back over the comment lines directly above a

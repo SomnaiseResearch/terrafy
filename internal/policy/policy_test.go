@@ -2,11 +2,13 @@ package policy
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuiltinRulesOnInsecureFixture(t *testing.T) {
@@ -701,5 +703,38 @@ resource "aws_iam_role_policy_attachment" "fine" {
 				t.Errorf("%s flagged: %s", not, k)
 			}
 		}
+	}
+}
+
+// Locals that repeat each other cannot blow up the substituted text.
+func TestSubstitutionIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"x\"\n}\n\nlocals {\n  l0 = \"${aws_s3_bucket.b.arn}-x\"\n")
+	for i := 1; i <= 4; i++ {
+		parts := make([]string, 200)
+		for j := range parts {
+			parts[j] = fmt.Sprintf("local.l%d", i-1)
+		}
+		fmt.Fprintf(&b, "  l%d = join(\",\", [%s])\n", i, strings.Join(parts, ", "))
+	}
+	b.WriteString("}\n\nresource \"aws_s3_bucket_policy\" \"p\" {\n  bucket = aws_s3_bucket.b.id\n  policy = local.l4\n}\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range in.Resources {
+		for _, src := range r.Source {
+			if len(src) > maxSubstituted+1024 {
+				t.Errorf("%s: %d bytes of substituted source", r.Address, len(src))
+			}
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
 	}
 }

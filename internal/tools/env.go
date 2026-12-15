@@ -323,7 +323,7 @@ func (c *Checkpoints) Original(abs string) (content string, existed, tracked boo
 
 // scratchTemp are the shared temp directories agents write scratch files
 // to.
-var scratchTemp = map[string]bool{"/tmp": true, "/private/tmp": true, "/var/tmp": true}
+var scratchTemp = map[string]bool{"/tmp": true, "/private/tmp": true, "/var/tmp": true, "/private/var/tmp": true}
 
 // scratchFile reports whether abs is a file directly in a shared temp
 // directory: commands write logs and plans there. Listing or searching
