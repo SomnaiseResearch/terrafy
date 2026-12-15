@@ -76,7 +76,14 @@ func (t SandboxApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools
 		}
 		a.Paths = append(a.Paths, va.Paths...)
 		a.Outside = append(a.Outside, va.Outside...)
-		a.Sensitive = append(a.Sensitive, va.Sensitive...)
+		for _, reason := range va.Sensitive {
+			// terraform output and show read the sandbox copy's state:
+			// emulator objects, not the user's state. Secrets from the
+			// environment still ask.
+			if !strings.HasPrefix(reason, "terraform ") && !strings.HasPrefix(reason, "tofu ") && !strings.HasPrefix(reason, "terragrunt ") {
+				a.Sensitive = append(a.Sensitive, reason)
+			}
+		}
 	}
 	if a.Risk != tools.RiskForbidden {
 		execRisk(&a, abs, "plan", "apply")

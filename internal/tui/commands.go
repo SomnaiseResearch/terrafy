@@ -124,7 +124,7 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			}
 		}
 		b.WriteString("\n" + t.Title.Render("Keys") + "\n")
-		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"@path", "attach a file to the prompt"}, {"!command", "run a shell command; the agent sees its output next turn"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
+		for _, k := range [][2]string{{"enter", "send"}, {"shift+enter, ctrl+j", "new line"}, {"@path", "attach a file to the prompt"}, {"!command", "run a shell command; the agent sees its output next turn"}, {"esc", "interrupt the agent"}, {"shift+tab", "cycle permission mode"}, {"up, down", "prompt history"}, {"wheel, pgup, pgdown", "scroll the conversation"}, {"option or shift + drag", "select text (the wheel scrolls Terrafy)"}, {"tab", "complete a command"}, {"ctrl+c twice", "exit"}} {
 			b.WriteString(fmt.Sprintf("  %-22s %s\n", t.Fg(t.Secondary).Render(k[0]), k[1]))
 		}
 		return m, tea.Sequence(echo, m.say(b.String()))
@@ -240,8 +240,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 		m.app.Agent.Clear()
 		// A fresh conversation gets a fresh screen: header on top, input at
 		// the bottom.
-		*m.printed = 0
-		return m, tea.Sequence(tea.Raw(clearTerminal), tea.ClearScreen, m.println(m.welcomeText()), m.say(t.Faint.Render("  Started a fresh conversation.")))
+		m.screen.lines, m.screen.scroll = nil, 0
+		return m, tea.Sequence(m.println(m.welcomeText()), m.say(t.Faint.Render("  Started a fresh conversation.")))
 	case "undo":
 		if m.running {
 			return busy()

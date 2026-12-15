@@ -13,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/app"
@@ -65,9 +66,9 @@ type model struct {
 	app    *app.App
 	width  int
 	height int
-	// printed counts the lines printed above the live view since the
-	// screen was cleared; a pointer, so every copy of the model counts.
-	printed *int
+	// screen holds the conversation; a pointer, so every copy of the
+	// model shares it.
+	screen *screenState
 	// settings is the open /settings panel.
 	settings *settingsState
 	input    textarea.Model
@@ -156,7 +157,7 @@ func newModel(ctx context.Context, a *app.App, initial string) model {
 	sp := spinner.New(spinner.WithSpinner(terraformingSpinner()))
 	sp.Style = lipgloss.NewStyle()
 	return model{ctx: ctx, app: a, input: ta, spin: sp, tools: map[string]*toolView{}, initial: initial, width: 100,
-		streaming: &strings.Builder{}, thinking: &strings.Builder{}, printed: new(int)}
+		streaming: &strings.Builder{}, thinking: &strings.Builder{}, screen: &screenState{}}
 }
 
 func (m model) Init() tea.Cmd {
@@ -356,7 +357,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.question = &questionState{q: msg.q, reply: msg.reply}
 		return m, nil
 
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.scrollBy(3)
+		case tea.MouseWheelDown:
+			m.scrollBy(-3)
+		}
+		return m, nil
+
 	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "pgup":
+			m.scrollBy(max(m.height-8, 3))
+			return m, nil
+		case "pgdown":
+			m.scrollBy(-max(m.height-8, 3))
+			return m, nil
+		}
 		if m.settings != nil && m.approval == nil && m.question == nil {
 			return m.settingsKey(msg)
 		}
@@ -488,11 +506,15 @@ func (m model) quit() tea.Cmd {
 	if m.cancel != nil {
 		m.cancel()
 	}
-	pending := strings.Join(append(m.outbox, m.sessionSummary()), "\n")
-	return tea.Sequence(m.println(pending), tea.Quit)
+	// The session summary is printed by Run after the full screen closes,
+	// so it stays in the terminal.
+	return tea.Quit
 }
 
 func (m model) submit(text string) (tea.Model, tea.Cmd) {
+	if m.screen != nil {
+		m.screen.scroll = 0 // a new prompt shows the end of the conversation
+	}
 	if strings.HasPrefix(text, "/") {
 		return m.runCommand(text)
 	}
@@ -730,17 +752,66 @@ func (m model) View() tea.View {
 		}
 	}
 	b.WriteString(m.statusLine(w))
-	body := b.String()
-	// Until the conversation fills the screen, empty lines keep the input
-	// at the bottom of the terminal.
-	// One line stays free: a view that ends on the last row scrolls the
-	// screen by one.
-	if pad := m.height - m.printedLines() - lipgloss.Height(body) - 1; m.height > 0 && pad > 0 {
-		body = strings.Repeat("\n", pad) + body
-	}
-	v := tea.NewView(body)
+	// Terrafy owns the whole terminal, as Claude Code does: the
+	// conversation above, scrollable up to the header, the input fixed at
+	// the bottom.
+	v := tea.NewView(m.layout(b.String()))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = brand.Name + " · " + filepath.Base(m.app.Root)
 	return v
+}
+
+// screenState is the conversation shown above the input. It lives in the
+// program rather than in the terminal's scrollback: the input stays at
+// the bottom and scrolling back stops at the header.
+type screenState struct {
+	lines []string
+	// scroll is how many lines the view is scrolled up from the end; 0
+	// follows the conversation.
+	scroll int
+	// maxScroll is the scroll that shows the header at the top, as the
+	// last layout measured it.
+	maxScroll int
+}
+
+// layout puts the visible part of the conversation above body (the live
+// area, the input and the status line) so that together they fill the
+// terminal.
+func (m model) layout(body string) string {
+	if m.screen == nil || m.height <= 0 {
+		return body
+	}
+	avail := m.height - lipgloss.Height(body)
+	if avail < 1 {
+		return body
+	}
+	lines := m.screen.lines
+	m.screen.maxScroll = max(0, len(lines)-avail)
+	m.screen.scroll = min(m.screen.scroll, m.screen.maxScroll)
+	scroll := m.screen.scroll
+	end := len(lines) - scroll
+	vis := append([]string(nil), lines[max(0, end-avail):end]...)
+	if scroll > 0 && len(vis) > 0 {
+		vis[len(vis)-1] = ui.Current().Faint.Render(fmt.Sprintf("  ↓ %d more lines below · scroll down or pgdown, enter a prompt to jump to the end", scroll))
+	}
+	for len(vis) < avail {
+		vis = append(vis, "")
+	}
+	return strings.Join(vis, "\n") + "\n" + body
+}
+
+// scrollBy moves the conversation view; positive is up, towards the
+// header.
+func (m model) scrollBy(n int) {
+	if m.screen == nil {
+		return
+	}
+	limit := m.screen.maxScroll
+	if limit == 0 {
+		limit = len(m.screen.lines)
+	}
+	m.screen.scroll = max(0, min(m.screen.scroll+n, limit))
 }
 
 func (m model) statusLine(w int) string {
@@ -788,24 +859,24 @@ func modeLine(mode permission.Mode) string {
 	return t.Faint.Render("normal mode · shift+tab to cycle · /help")
 }
 
-// println prints above the live view and counts the lines, so the view
-// knows how much of the screen is left. Every print goes through it.
+// println adds text to the conversation above the input, wrapped to the
+// terminal width. Every print goes through it.
 func (m model) println(s string) tea.Cmd {
-	if m.printed != nil {
-		w := max(m.width, 1)
-		for _, line := range strings.Split(s, "\n") {
-			*m.printed += max(1, (lipgloss.Width(line)+w-1)/w)
+	if m.screen == nil {
+		return tea.Println(s)
+	}
+	w := max(m.width, 20)
+	added := 0
+	for _, line := range strings.Split(s, "\n") {
+		for _, l := range strings.Split(ansi.Hardwrap(line, w, true), "\n") {
+			m.screen.lines = append(m.screen.lines, l)
+			added++
 		}
 	}
-	return tea.Println(s)
-}
-
-// printedLines is what println counted since the screen was cleared.
-func (m model) printedLines() int {
-	if m.printed == nil {
-		return 0
+	if m.screen.scroll > 0 {
+		m.screen.scroll += added // what the reader looks at stays in place
 	}
-	return *m.printed
+	return nil
 }
 
 func (m model) approvalView(w int) string {

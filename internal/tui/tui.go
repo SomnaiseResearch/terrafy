@@ -16,6 +16,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/app"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
+	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
 type agentMsg struct{ ev agent.Event }
@@ -121,6 +122,12 @@ func asker(p *tea.Program) func(ctx context.Context, q tools.Question) (string, 
 
 // Run starts the interface and returns when the user quits.
 func Run(ctx context.Context, opts app.Options, initial string) error {
+	// The theme asks the terminal for its background color. That has to
+	// happen before any Bubble Tea program reads the keyboard: otherwise
+	// the program takes the answer, the question waits, and nothing shows
+	// until a key is pressed (seen in Warp), and the waiting read later
+	// swallows typed or pasted input.
+	ui.Current()
 	opts, err := startup(ctx, opts)
 	if errors.Is(err, errLeave) {
 		return nil
@@ -136,22 +143,20 @@ func Run(ctx context.Context, opts app.Options, initial string) error {
 	}
 	defer a.Close()
 	m := newModel(ctx, a, initial)
-	// Terrafy takes the whole terminal, as Claude Code does: clear it, the
-	// header goes to the top and the input to the bottom.
-	fmt.Fprint(os.Stdout, clearTerminal)
 	p := tea.NewProgram(m, tea.WithContext(ctx))
 	fwd.set(p)
 	a.Agent.SetApprover(&approver{p: p})
 	if env := a.Agent.Env(); env != nil {
 		env.Ask = asker(p)
 	}
-	_, err = p.Run()
+	final, err := p.Run()
+	// The full screen is gone; what stays in the terminal is a summary of
+	// the session.
+	if fm, ok := final.(model); ok {
+		fmt.Fprintln(os.Stdout, fm.sessionSummary())
+	}
 	if errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, context.Canceled) {
 		return nil
 	}
 	return err
 }
-
-// clearTerminal moves the cursor home and erases the visible screen; the
-// scrollback stays.
-const clearTerminal = "\x1b[H\x1b[2J"
