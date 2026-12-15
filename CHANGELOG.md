@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A state check before every plan: when the local `terraform.tfstate` is older than its backup, comes from another
+  history (lineage), or is older than a serial Terrafy saw before, `tf_plan` and `terrafy plan` say so first, and the
+  approval of a real apply lists it. A plan against an older copy of the state destroys or recreates what was deployed
+  since; only the lineage and serial are read.
 - `terrafy explain plan.json --base origin/main` groups a plan's changes by their cause in the branch: a changed
   resource block, a variable or local they use (through other locals and `.tfvars` files too), a module call's inputs or
   a local module's source. Changes nothing in the branch explains come first and make it exit with 2.

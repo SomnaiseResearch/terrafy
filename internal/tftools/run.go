@@ -374,6 +374,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		}
 	}
 	outDir := filepath.Join(t.E.Home, "plans", sanitize(dir))
+	stateWarnings := t.E.StateWarnings(dir)
 	res, err := t.E.Runner.Plan(ctx, dir, outDir, terraform.PlanOptions{
 		Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
 		OnOutput: progressFn(env),
@@ -405,9 +406,14 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		}
 		return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
 	}
+	res.StateWarnings = stateWarnings
 	t.E.RememberPlan(dir, res)
+	t.E.RecordState(dir)
 	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
 	summary := res.Analysis.Summary() + costText
+	if len(stateWarnings) > 0 {
+		summary = "STATE WARNING: " + strings.Join(stateWarnings, " ") + " Tell the user before anything else; do not apply this plan.\n\n" + summary
+	}
 	note := fmt.Sprintf("\nPlan saved to %s (JSON next to it).", res.PlanFile)
 	switch t.E.target() {
 	case "cloud":
@@ -419,7 +425,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	}
 	return &tools.Result{
 		Content: env.Limit(summary + note),
-		Summary: fmt.Sprintf("+%d ~%d ±%d -%d", res.Analysis.Create, res.Analysis.Update, res.Analysis.Replace, res.Analysis.Delete),
+		Summary: stateMark(stateWarnings) + fmt.Sprintf("+%d ~%d ±%d -%d", res.Analysis.Create, res.Analysis.Update, res.Analysis.Replace, res.Analysis.Delete),
 		Display: &PlanDisplay{Dir: env.Rel(dir), Analysis: res.Analysis, Cost: est},
 	}
 }
@@ -764,7 +770,7 @@ func (t ApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 		return a, nil
 	}
 	a.Preview = p.Analysis.Summary()
-	a.Reasons = []string{"changes real infrastructure in your cloud account"}
+	a.Reasons = append(append([]string(nil), p.StateWarnings...), "changes real infrastructure in your cloud account")
 	execRisk(&a, abs, "apply")
 	return a, nil
 }
@@ -795,9 +801,18 @@ func (t ApplyTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	t.E.RememberPlan(dir, nil)
 	_ = os.Remove(p.PlanFile)
 	t.E.Invalidate()
+	t.E.RecordState(dir)
 	text := tools.StripANSI(out.Combined())
 	if out.ExitCode != 0 {
 		return &tools.Result{Content: env.Limit(text), IsError: true, Summary: "apply failed"}
 	}
 	return &tools.Result{Content: env.Limit(lastLines(text, 40)), Summary: "applied"}
+}
+
+// stateMark leads a plan's summary line when its state looked wrong.
+func stateMark(warnings []string) string {
+	if len(warnings) == 0 {
+		return ""
+	}
+	return "STATE WARNING (an older or another state): "
 }

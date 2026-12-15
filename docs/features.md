@@ -21,6 +21,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **A quality gate before every answer.** When a turn changed `.tf` files, Terrafy checks them with:
   - the provider schema and `terraform validate`;
   - a destroy check: objects the change would destroy or replace, compared with the local state, the last commit or the start of the turn, with the `moved` blocks to add;
+  - a state check before every plan: a local `terraform.tfstate` older than its backup, from another history (lineage), or older than a serial Terrafy saw before is reported before anything else and shown in the approval of a real apply, since a plan against an older state destroys or recreates what was deployed since;
   - secrets in state: a sensitive argument whose provider offers a write-only twin (`password_wo`), a data source or a generator (`random_password`) that also exists as an ephemeral resource. Marking a value sensitive only hides it in the output; these are found in the exact provider schema and keep the secret out of the state;
   - structure checks: version pins, typed and documented variables and outputs, no providers in child modules, naming;
   - an offline plan with mocked providers, which needs no credentials and works for every cloud;
