@@ -147,6 +147,8 @@ func FromConfig(dir string) (*Input, error) {
 	vars := map[string]cty.Value{}
 	locals := map[string]cty.Value{}
 	pendingLocals := map[string]hclsyntax.Expression{}
+	localExprs := map[string]hclsyntax.Expression{}
+	localSrc := map[string]string{}
 	for _, f := range files {
 		for _, b := range f.body.Blocks {
 			switch b.Type {
@@ -161,6 +163,10 @@ func FromConfig(dir string) (*Input, error) {
 			case "locals":
 				for name, a := range b.Body.Attributes {
 					pendingLocals[name] = a.Expr
+					localExprs[name] = a.Expr
+					if r := a.Expr.Range(); r.Start.Byte >= 0 && r.End.Byte <= len(f.src) && r.Start.Byte < r.End.Byte && r.End.Byte-r.Start.Byte < 64000 {
+						localSrc[name] = string(f.src[r.Start.Byte:r.End.Byte])
+					}
 				}
 			}
 		}
@@ -182,13 +188,17 @@ func FromConfig(dir string) (*Input, error) {
 		}
 	}
 	ctx := &hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(vars), "local": cty.ObjectVal(locals)}, Functions: pureFunctions}
+	for name := range locals {
+		delete(localSrc, name) // resolved locals are substituted by value
+	}
+	sc := refScope{vars: vars, locals: locals, localSrc: localSrc}
 	in := &Input{Source: "config"}
 	for _, f := range files {
 		for _, b := range f.body.Blocks {
 			switch {
 			case b.Type == "provider" && len(b.Labels) == 1:
 				pv := Provider{Name: b.Labels[0], Address: "provider." + b.Labels[0], File: f.name, Line: b.TypeRange.Start.Line}
-				pv.Values, pv.Unknown = bodyValues(b.Body, ctx, map[string][]string{}, "")
+				pv.Values, pv.Unknown = bodyValues(b.Body, ctx, map[string][]string{}, "", localExprs)
 				if a, ok := pv.Values["alias"].(string); ok && a != "" {
 					pv.Alias = a
 					pv.Address += "." + a
@@ -206,7 +216,7 @@ func FromConfig(dir string) (*Input, error) {
 					} else {
 						r := a.Expr.Range()
 						if r.Start.Byte >= 0 && r.End.Byte <= len(f.src) && r.Start.Byte < r.End.Byte {
-							out.Value = substituteKnown(string(f.src[r.Start.Byte:r.End.Byte]), vars, locals)
+							out.Value = substituteKnown(string(f.src[r.Start.Byte:r.End.Byte]), sc)
 						}
 					}
 				}
@@ -233,7 +243,7 @@ func FromConfig(dir string) (*Input, error) {
 					if name == "source" || name == "version" {
 						continue
 					}
-					call.Args[name] = attrText(a, f.src, ctx, vars, locals)
+					call.Args[name] = attrText(a, f.src, ctx, sc)
 				}
 				in.Modules = append(in.Modules, call)
 				continue
@@ -242,7 +252,7 @@ func FromConfig(dir string) (*Input, error) {
 					if nb.Type == "backend" && len(nb.Labels) == 1 {
 						be := Backend{Type: nb.Labels[0], Config: map[string]string{}}
 						for name, a := range nb.Body.Attributes {
-							be.Config[name] = attrText(a, f.src, ctx, vars, locals)
+							be.Config[name] = attrText(a, f.src, ctx, sc)
 						}
 						in.Backends = append(in.Backends, be)
 					}
@@ -266,8 +276,8 @@ func FromConfig(dir string) (*Input, error) {
 				r.Mode = "data"
 				r.Address = "data." + r.Address
 			}
-			r.Values, r.Unknown = bodyValues(b.Body, ctx, r.Refs, "")
-			r.Source = sourceOf(b.Body, f.src, r.Unknown, vars, locals)
+			r.Values, r.Unknown = bodyValues(b.Body, ctx, r.Refs, "", localExprs)
+			r.Source = sourceOf(b.Body, f.src, r.Unknown, sc)
 			start := leadingComments(f.src, b.Range().Start.Byte)
 			text := string(f.src[start:min(b.Range().End.Byte, len(f.src))])
 			for _, m := range ignoreRE.FindAllStringSubmatch(text, -1) {
@@ -314,7 +324,7 @@ func traversalText(a *hclsyntax.Attribute) string {
 
 // attrText returns an attribute's value as text when it is a known string
 // or number, else its source with known var and local values filled in.
-func attrText(a *hclsyntax.Attribute, src []byte, ctx *hcl.EvalContext, vars, locals map[string]cty.Value) string {
+func attrText(a *hclsyntax.Attribute, src []byte, ctx *hcl.EvalContext, sc refScope) string {
 	if v, d := a.Expr.Value(ctx); !d.HasErrors() && v.IsWhollyKnown() && !v.IsNull() {
 		switch v.Type() {
 		case cty.String:
@@ -330,13 +340,13 @@ func attrText(a *hclsyntax.Attribute, src []byte, ctx *hcl.EvalContext, vars, lo
 	}
 	r := a.Expr.Range()
 	if r.Start.Byte >= 0 && r.End.Byte <= len(src) && r.Start.Byte < r.End.Byte {
-		return substituteKnown(string(src[r.Start.Byte:r.End.Byte]), vars, locals)
+		return substituteKnown(string(src[r.Start.Byte:r.End.Byte]), sc)
 	}
 	return ""
 }
 
 // sourceOf returns the source text of the unknown attributes of a block.
-func sourceOf(body *hclsyntax.Body, src []byte, unknown []string, vars, locals map[string]cty.Value) map[string]string {
+func sourceOf(body *hclsyntax.Body, src []byte, unknown []string, sc refScope) map[string]string {
 	if len(unknown) == 0 {
 		return nil
 	}
@@ -354,7 +364,7 @@ func sourceOf(body *hclsyntax.Body, src []byte, unknown []string, vars, locals m
 			}
 			r := a.Expr.Range()
 			if r.Start.Byte >= 0 && r.End.Byte <= len(src) && r.Start.Byte < r.End.Byte && r.End.Byte-r.Start.Byte < 64000 {
-				out[key] = substituteKnown(string(src[r.Start.Byte:r.End.Byte]), vars, locals)
+				out[key] = substituteKnown(string(src[r.Start.Byte:r.End.Byte]), sc)
 			}
 		}
 		for _, nb := range b.Blocks {
@@ -367,18 +377,38 @@ func sourceOf(body *hclsyntax.Body, src []byte, unknown []string, vars, locals m
 
 var refRE = regexp.MustCompile(`\b(var|local)\.([A-Za-z_][A-Za-z0-9_-]*)\b`)
 
+// refScope holds what references in expression source can be replaced
+// with: known variable defaults and locals, and the source text of locals
+// that cannot be evaluated statically (they refer to resources).
+type refScope struct {
+	vars, locals map[string]cty.Value
+	localSrc     map[string]string
+}
+
 // substituteKnown replaces var.x and local.x in expression source with
 // their values when those are known strings, so checks see the literal
-// text an interpolation produces ("repo:${local.repo}:*").
-func substituteKnown(src string, vars, locals map[string]cty.Value) string {
+// text an interpolation produces ("repo:${local.repo}:*"). A local that
+// refers to resources is replaced by its own source text, so a policy
+// document kept in a local is checked as if it were written inline.
+func substituteKnown(src string, sc refScope) string {
+	return substituteDepth(src, sc, 0)
+}
+
+func substituteDepth(src string, sc refScope, depth int) string {
 	return refRE.ReplaceAllStringFunc(src, func(m string) string {
 		sm := refRE.FindStringSubmatch(m)
-		vals := locals
+		vals := sc.locals
 		if sm[1] == "var" {
-			vals = vars
+			vals = sc.vars
 		}
 		v, ok := vals[sm[2]]
-		if !ok || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		if !ok {
+			if text, ok := sc.localSrc[sm[2]]; ok && sm[1] == "local" && depth < 3 {
+				return substituteDepth(text, sc, depth+1)
+			}
+			return m
+		}
+		if !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
 			return m
 		}
 		return v.AsString()
@@ -412,13 +442,13 @@ func leadingComments(src []byte, start int) int {
 // bodyValues converts a block body into plain values. Nested blocks become
 // lists of objects, as in plan JSON. Attributes that cannot be evaluated
 // statically are reported as unknown and their references recorded.
-func bodyValues(body *hclsyntax.Body, ctx *hcl.EvalContext, refs map[string][]string, prefix string) (map[string]any, []string) {
+func bodyValues(body *hclsyntax.Body, ctx *hcl.EvalContext, refs map[string][]string, prefix string, localExprs map[string]hclsyntax.Expression) (map[string]any, []string) {
 	values := map[string]any{}
 	var unknown []string
 	for name, attr := range body.Attributes {
 		key := prefix + name
 		for _, tr := range attr.Expr.Variables() {
-			if addr := traversalAddress(tr); addr != "" {
+			for _, addr := range refAddresses(tr, localExprs, 0) {
 				refs[key] = appendUnique(refs[key], addr)
 			}
 		}
@@ -440,7 +470,7 @@ func bodyValues(body *hclsyntax.Body, ctx *hcl.EvalContext, refs map[string][]st
 			}
 			continue
 		}
-		child, childUnknown := bodyValues(nb.Body, ctx, refs, prefix+nb.Type+".")
+		child, childUnknown := bodyValues(nb.Body, ctx, refs, prefix+nb.Type+".", localExprs)
 		list, _ := values[nb.Type].([]any)
 		values[nb.Type] = append(list, child)
 		unknown = append(unknown, childUnknown...)
@@ -501,6 +531,31 @@ func appendUnique(list []string, s string) []string {
 }
 
 // traversalAddress turns aws_s3_bucket.this.id into aws_s3_bucket.this.
+// refAddresses returns the addresses a reference points at. A reference to
+// a local is followed to the addresses the local refers to, so a policy
+// document reached through a local still counts as referenced.
+func refAddresses(tr hcl.Traversal, localExprs map[string]hclsyntax.Expression, depth int) []string {
+	if addr := traversalAddress(tr); addr != "" {
+		return []string{addr}
+	}
+	if tr.RootName() != "local" || len(tr) < 2 || depth >= 3 {
+		return nil
+	}
+	a, ok := tr[1].(hcl.TraverseAttr)
+	if !ok {
+		return nil
+	}
+	e, ok := localExprs[a.Name]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, t := range e.Variables() {
+		out = append(out, refAddresses(t, localExprs, depth+1)...)
+	}
+	return out
+}
+
 func traversalAddress(tr hcl.Traversal) string {
 	if len(tr) < 2 {
 		return ""

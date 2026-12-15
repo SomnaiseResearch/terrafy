@@ -536,3 +536,90 @@ resource "google_cloud_run_v2_service_iam_member" "invoker" {
 		t.Fatalf("findings: %v", got)
 	}
 }
+
+// Policies kept in locals that refer to resources cannot be evaluated
+// statically; the rules still see them, through the local's source text or
+// the policy document the local refers to.
+func TestPoliciesInLocals(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+resource "aws_s3_bucket" "b" {
+  bucket = "data"
+}
+
+data "aws_iam_policy_document" "anyone" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+  }
+}
+
+locals {
+  bucket_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "s3:GetObject"
+      Resource  = "${aws_s3_bucket.b.arn}/*"
+    }]
+  })
+  trust = data.aws_iam_policy_document.anyone.json
+  scoped_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "cloudfront.amazonaws.com" }
+      Action    = "s3:GetObject"
+      Resource  = "${aws_s3_bucket.b.arn}/*"
+    }]
+  })
+}
+
+resource "aws_s3_bucket_policy" "public" {
+  bucket = aws_s3_bucket.b.id
+  policy = local.bucket_policy
+}
+
+resource "aws_s3_bucket_policy" "scoped" {
+  bucket = aws_s3_bucket.b.id
+  policy = local.scoped_policy
+}
+
+resource "aws_iam_role" "open" {
+  name               = "open"
+  assume_role_policy = local.trust
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		got[f.ID+" "+f.Address] = true
+	}
+	for want, should := range map[string]bool{
+		"TFY-AWS-023 aws_s3_bucket_policy.public": true,
+		"TFY-AWS-023 aws_s3_bucket_policy.scoped": false,
+		"TFY-AWS-022 aws_iam_role.open":           true,
+	} {
+		if got[want] != should {
+			t.Errorf("%s: finding = %v, want %v", want, got[want], should)
+		}
+	}
+}
