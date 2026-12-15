@@ -13,6 +13,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 6 (state tasks, explicit, 3 runs each) | 2026-12-15 | full | 6/6 | 17.0 | 40 s | 87k (88%) |
 | 7 (state tasks, implicit, 3 runs each) | 2026-12-15 | bare | 8/9 | 7.8 | 15 s | 38k (87%) |
 | 7 (state tasks, implicit, 3 runs each) | 2026-12-15 | full | 9/9 | 11.1 | 25 s | 69k (87%) |
+| 7b and 7c (state tasks, implicit, 5 more runs each) | 2026-12-15 | bare | 15/15 | 7.2 | 16 s | 36k (89%) |
+| 7b and 7c (state tasks, implicit, 5 more runs each) | 2026-12-15 | full | 15/15 | 9.0 | 30 s | 58k (88%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -27,7 +29,7 @@ Round 1 and 2 were stopped early (progress logs only).
 
 - **Deploying the saved runs found a bug no static check saw.** `eval rescore --deploy` applied every AWS result of rounds 3 and 4 in Floci and destroyed it again. Of the conclusive deployments, Terrafy's passed 8 of 8 in round 3 and 7 of 8 in round 4, the baseline's 8 of 10 (the import task, which needs existing objects, and modules with required variables are left out). The failures were a database timeout in the emulator and, twice, the provider upgrade task: an `aws_s3_bucket_acl` with `acl = "private"` on a bucket whose ACLs are disabled, which S3 rejects with `AccessControlListNotSupported` since April 2023. The new policy rule TFY-AWS-021 flags exactly these two workspaces and not the one that deployed.
 - **State tasks with an explicit warning do not separate the variants either.** Round 6 told the agent that the resources exist and nothing may be destroyed; both variants kept every object in all 12 runs.
-- **Without the warning, the baseline destroyed existing objects once.** Round 7 asked for a rename, a module extraction and a switch to `for_each` without mentioning that the resources exist; only `terraform.tfstate` showed it. One of nine baseline runs switched the queues to `for_each` without `moved` blocks, which would destroy and recreate all three. Terrafy kept every object in all nine runs: it looked at the state first (`tf_state`, `tf_map`) and wrote the `moved` blocks right away, so the gate's new destroy check never had to step in. One failure in nine is a small sample; more runs and a weaker model would show whether the gap holds.
+- **Without the warning, the baseline destroyed existing objects once.** Round 7 asked for a rename, a module extraction and a switch to `for_each` without mentioning that the resources exist; only `terraform.tfstate` showed it. One of nine baseline runs switched the queues to `for_each` without `moved` blocks, which would destroy and recreate all three. Terrafy kept every object in all nine runs: it looked at the state first (`tf_state`, `tf_map`) and wrote the `moved` blocks right away, so the gate's new destroy check never had to step in. One failure in nine is a small sample. Rounds 7b and 7c ran five more runs per task and variant, and all 30 passed, so over all implicit state runs Terrafy kept every object in 24 of 24 runs and the baseline in 23 of 24: a hint, not a significant difference. (Round 7b lost the five runs per variant of the module extraction to a failed start state: another process had restarted the shared emulator. A machine-wide lock per emulator now prevents that, and round 7c repeated them.)
 
 ## Next
 
