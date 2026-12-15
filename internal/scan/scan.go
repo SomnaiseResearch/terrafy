@@ -200,6 +200,7 @@ func Run(ctx context.Context, dir string, o Options) *Report {
 			rep.PerTool[s.Name()] = len(fs)
 			for i := range fs {
 				fs[i].Tool = s.Name()
+				calibrate(&fs[i])
 				fs[i].File = relTo(dir, fs[i].File)
 				if fs[i].Topic == "" {
 					fs[i].Topic = topicOf(fs[i])
@@ -262,6 +263,32 @@ var topics = []struct {
 	{"deletion protection", regexp.MustCompile(`(?i)deletion protection|delete protection|termination protection`)},
 	{"monitoring", regexp.MustCompile(`(?i)monitoring|insights|metrics|cloudwatch`)},
 	{"multi az and redundancy", regexp.MustCompile(`(?i)multi.?az|zone redundan|replication`)},
+}
+
+// calibration lowers scanner ratings for configurations that are normal
+// and usually intended. Blocking on them makes the agent bend the design it
+// was asked for: in an evaluation run Terrafy spent 25 tool calls trying to
+// take outbound internet access from a web server, because Trivy rates open
+// egress critical and critical findings block.
+var calibration = map[string]struct{ severity, note string }{
+	"trivy:AVD-AWS-0104":  {"low", egressNote},
+	"trivy:AVD-AZU-0051":  {"low", egressNote},
+	"trivy:AVD-GCP-0035":  {"low", egressNote},
+	"checkov:CKV_AWS_382": {"low", egressNote},
+}
+
+const egressNote = "outbound internet access is normal for instances and functions that install packages or call APIs; restrict egress only when the user asks for it"
+
+// calibrate applies the calibration table and keeps the original rating in
+// the description.
+func calibrate(f *Finding) {
+	c, ok := calibration[f.Tool+":"+f.RuleID]
+	if !ok || f.Severity == c.severity {
+		return
+	}
+	note := fmt.Sprintf("Terrafy rates this %s (%s rates it %s): %s.", c.severity, f.Tool, f.Severity, c.note)
+	f.Description = strings.TrimSpace(note + " " + f.Description)
+	f.Severity = c.severity
 }
 
 // topicOf classifies by title only: descriptions often quote resource

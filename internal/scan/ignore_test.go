@@ -1,6 +1,9 @@
 package scan
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestApplyIgnoresCoversMergedScanners(t *testing.T) {
 	fs := []Finding{
@@ -44,5 +47,18 @@ func TestConfirmedNeedsOwnRatings(t *testing.T) {
 	}))
 	if len(two) != 1 || !two[0].ConfirmedAt("high") {
 		t.Fatalf("two scanners agreeing should block: %+v", two)
+	}
+}
+
+func TestCalibrationLowersOpenEgress(t *testing.T) {
+	f := Finding{Tool: "trivy", RuleID: "AVD-AWS-0104", Severity: "critical", Title: "A security group rule should not allow unrestricted egress to any IP address."}
+	calibrate(&f)
+	if f.Severity != "low" || !strings.Contains(f.Description, "trivy rates it critical") {
+		t.Fatalf("not calibrated: %+v", f)
+	}
+	other := Finding{Tool: "trivy", RuleID: "AVD-AWS-0107", Severity: "high"}
+	calibrate(&other)
+	if other.Severity != "high" {
+		t.Errorf("an uncalibrated rule changed: %+v", other)
 	}
 }
