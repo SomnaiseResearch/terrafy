@@ -147,9 +147,8 @@ type ImportDiscoverTool struct{ E *Engine }
 func (ImportDiscoverTool) Name() string { return "import_discover" }
 func (ImportDiscoverTool) Description() string {
 	return "Find existing cloud objects with the cloud's CLI (read-only, the user's credentials) and return import blocks for them, " +
-		"skipping addresses the module already declares. AWS: name the Terraform resource types (supported: " + strings.Join(AWSImportableTypes(), ", ") + "). " +
-		"Azure: name a resource group; its resources are mapped to azurerm types (types narrows them). " +
-		"Google Cloud: name a project; Cloud Asset Inventory results are mapped to google types (supported: " + strings.Join(GCPImportableTypes(), ", ") + "). " +
+		"skipping addresses the module already declares. AWS: name Terraform resource types (common ones such as buckets, queues, " +
+		"tables, topics, functions, roles; an unsupported type returns the list). Azure: name a resource group. Google Cloud: name a project. " +
 		"Next: write the blocks to imports.tf, run tf_plan with generate_config_out=generated.tf, then clean the generated code until the plan shows only imports."
 }
 func (ImportDiscoverTool) Schema() json.RawMessage {
