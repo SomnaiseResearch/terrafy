@@ -34,6 +34,14 @@ All notable changes to this project are documented here. The format follows
 - The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
   "implement docs/architecture.png" works without attaching the diagram with `@`.
 
+### Changed
+
+- The agent writes better Terraform from the start: reusable modules declare only a minimum provider version, secrets go
+  to write-only arguments and ephemeral resources instead of data sources (which store them in state), stateful
+  resources get deletion protection and a final snapshot, container images are pinned, collections are not nullable,
+  values that differ per environment get no default, old moved blocks stay, and new reusable modules come with
+  plan-only tests. The security and database skills no longer suggest secret manager data sources.
+
 ## [0.2.0] - 2026-12-15
 
 Terrafy now turns a diagram into Terraform, shows what a provider upgrade breaks before it starts, finds drift, opens
