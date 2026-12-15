@@ -34,3 +34,15 @@ changelog:
   sort: asc
   filters:
     exclude: ["^docs:", "^test:", "^chore:"]
+
+release:
+  footer: |
+    ## Install
+
+    Download the archive for your platform below and put `terrafy` on your PATH, or build it with Go 1.26 or later:
+
+    ```sh
+    go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@{{ .Tag }}
+    ```
+
+    In GitHub Actions: `uses: SomnaiseResearch/terrafy@{{ .Tag }}`. The checksums of every archive are in `checksums.txt`.
