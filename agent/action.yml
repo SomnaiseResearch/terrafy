@@ -11,7 +11,7 @@ inputs:
     description: The phrase in a comment that calls Terrafy
     default: "@terrafy"
   version:
-    description: Terrafy version (a release tag such as v0.1.0, or latest)
+    description: Terrafy version (a release tag such as v0.3.0, or latest)
     default: latest
 runs:
   using: composite
@@ -53,8 +53,13 @@ runs:
         arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
         tag="$VERSION"
         if [ "$tag" = "latest" ]; then tag=$(gh release view --repo SomnaiseResearch/terrafy --json tagName -q .tagName); fi
-        gh release download "$tag" --repo SomnaiseResearch/terrafy --pattern "terrafy_${tag#v}_${os}_${arch}.tar.gz" --dir "$RUNNER_TEMP"
-        tar -xzf "$RUNNER_TEMP"/terrafy_*.tar.gz -C "$RUNNER_TEMP" terrafy
+        archive="terrafy_${tag#v}_${os}_${arch}.tar.gz"
+        gh release download "$tag" --repo SomnaiseResearch/terrafy --pattern "$archive" --pattern checksums.txt --dir "$RUNNER_TEMP"
+        # The archive must match the release's checksums before it runs.
+        cd "$RUNNER_TEMP"
+        grep " ${archive}\$" checksums.txt > terrafy.sha256
+        if command -v sha256sum > /dev/null; then sha256sum -c terrafy.sha256; else shasum -a 256 -c terrafy.sha256; fi
+        tar -xzf "$archive" terrafy
         echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
     # The commenter's role is checked again here, where GitHub evaluates it
     # before the checkout: only people with write access get their branch

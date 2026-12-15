@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The agent action (`SomnaiseResearch/terrafy/agent`): a comment with `@terrafy` by someone with write access makes
+  Terrafy work on the pull request or issue in CI, check its changes with the quality gate, push them (on an issue to
+  a new branch with a pull request) and reply. It never runs on pull requests from forks, never commits state, plans or
+  `.terraform`, and never applies. An example workflow is in `docs/examples/terrafy-agent.yml`.
+
 ## [0.3.0] - 2026-12-15
 
 Terrafy now explains plans by their cause, rehearses a change on top of the deployed version, proves with mutants that
@@ -117,10 +124,6 @@ of every command led to the fixes below.
   repository has a DCO file); comments; and resolves action references to commit SHAs for pinned workflows. Pushing,
   pull requests and comments ask in every mode; it never force pushes or pushes to the default branch. New commands:
   `/pr`, `/review`, `/checks`, `/issue` and `/ci`.
-- The agent action (`SomnaiseResearch/terrafy/agent`): a comment with `@terrafy` by someone with write access makes
-  Terrafy work on the pull request or issue in CI, check its changes with the quality gate, push them (on an issue to
-  a new branch with a pull request) and reply. It never runs on pull requests from forks, never commits state, plans or
-  `.terraform`, and never applies. An example workflow is in `docs/examples/terrafy-agent.yml`.
 - `terrafy drift`: refresh-only plans in every root module report each object changed outside Terraform with its risk
   and what the next apply would do; exit code 2 on drift. `--issue` keeps one GitHub issue labelled drift up to date
   and closes it when the drift is gone; `docs/examples/terrafy-drift.yml` runs it daily with a read-only OIDC role.
