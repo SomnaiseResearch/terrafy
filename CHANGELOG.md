@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Workflows the agent writes are checked right away (TFY-CI-001 to 007): actions not pinned to a commit, long-lived
+  cloud keys instead of OIDC, `terraform init` without `-lockfile=readonly`, applies on pull request triggers, a
+  `pull_request_target` checkout of the pull request's code, jobs without token permissions, and applies without a saved
+  plan. The agent sees each finding with its line and the fix.
 - `terrafy rehearse [dir] --base origin/main` applies the base version of a module in the local AWS sandbox, then plans
   and applies the working tree on top of that state, plans once more and destroys everything. It shows what a change does
   to infrastructure that already exists: forced replacements, failures only an apply finds, perpetual diffs. Exit code 2
