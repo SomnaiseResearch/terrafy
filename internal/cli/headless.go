@@ -28,11 +28,41 @@ type headless struct {
 	errText  string
 	stop     llm.StopReason
 	midLine  bool
+	// ended is the last turn's stop reason and text; goalMet is set when
+	// the goal check confirmed the goal.
+	ended     llm.StopReason
+	endedText string
+	goalMet   bool
+}
+
+// unfinished says why a run that raised no error still did not finish its
+// task: a goal the check did not confirm, a turn cut short (max_turns,
+// interrupt, a hook), or a refusal. Empty when the run finished.
+func (h *headless) unfinished(goal string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case goal != "" && !h.goalMet:
+		return "the goal was not achieved"
+	case h.ended == llm.StopRefusal:
+		return "the model refused"
+	case h.ended == llm.StopOther && h.endedText != "":
+		return "the turn ended early: " + h.endedText
+	case h.ended == llm.StopOther:
+		return "the turn ended early"
+	}
+	return ""
 }
 
 func (h *headless) emit(e agent.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	switch {
+	case e.Kind == agent.EvTurnEnd:
+		h.ended, h.endedText = e.StopReason, e.Text
+	case e.Kind == agent.EvGoal && e.GoalAchieved:
+		h.goalMet = true
+	}
 	if h.format == "stream-json" {
 		h.streamJSON(e)
 		return
@@ -205,6 +235,10 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 	}
 	runErr := a.Agent.Run(runCtx, prompt)
 	total, cost, _ := a.Agent.Usage()
+	unfinished := ""
+	if runErr == nil {
+		unfinished = h.unfinished(f.goal)
+	}
 	switch f.outputFormat {
 	case "json":
 		res := map[string]any{
@@ -221,6 +255,9 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 		if h.errText != "" {
 			res["error"] = h.errText
 		}
+		if unfinished != "" {
+			res["unfinished"] = unfinished
+		}
 		data, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Println(string(data))
 	case "text":
@@ -235,6 +272,14 @@ func runHeadless(ctx context.Context, f *rootFlags, prompt string) error {
 	}
 	if runErr != nil || h.errText != "" {
 		return exitError{code: 1}
+	}
+	if unfinished != "" {
+		// Exit code 2: no error, but the task is not done; CI must not
+		// read it as success.
+		if f.outputFormat == "text" {
+			lipgloss.Fprintln(os.Stderr, ui.Current().Fg(ui.Current().Warning).Render("  not finished: ")+unfinished)
+		}
+		return exitError{code: 2}
 	}
 	return nil
 }

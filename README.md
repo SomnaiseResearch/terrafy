@@ -142,6 +142,8 @@ terrafy -m deepseek/deepseek-flash -p "Explain what this module creates" --outpu
 terrafy -c                          # continue the last session in this project
 ```
 
+The exit code is 0 when the task is done, 1 on an error, and 2 when the run ended without finishing: a `--goal` the check did not confirm, `max_turns` reached, an interrupt or a refusal.
+
 Inside the interface, type `/` for commands:
 
 | Command | What it does |
