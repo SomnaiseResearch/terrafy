@@ -103,7 +103,8 @@ Terrafy needs `terraform` or `tofu` on the PATH. Some features need newer versio
 
 - Docker for the sandbox;
 - `trivy`, `checkov`, `kics` and `tflint` for more scanners;
-- the `aws`, `az` and `gcloud` CLIs for cloud context.
+- the `aws`, `az` and `gcloud` CLIs for cloud context;
+- `terragrunt` for Terragrunt units, `infracost` (with an API key) for plan costs.
 
 `terrafy doctor` shows what it found.
 
