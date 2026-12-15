@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+Terrafy now explains plans by their cause, rehearses a change on top of the deployed version, proves with mutants that
+tests catch mistakes, finds secrets the state would hold, checks a module's interface against its callers and the CI it
+writes, warns before planning against an older state, sees diagrams in the project, runs long commands in the background,
+and asks for what the Terraform guides agree on from the start.
+
 ### Added
 
 - A state check before every plan: when the local `terraform.tfstate` is older than its backup, comes from another
@@ -233,6 +240,7 @@ The first release.
   `import discover`, `schema`, `docs`, `sandbox`), a GitHub Action, a pre-commit hook and a Dockerfile.
 - `terrafy eval`, which compares Terrafy with a generic coding agent on 43 Terraform tasks.
 
-[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SomnaiseResearch/terrafy/releases/tag/v0.1.0
