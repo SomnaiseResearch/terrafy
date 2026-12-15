@@ -123,7 +123,7 @@ func renderDiff(d string, max int) string {
 		shown++
 		if shown >= max {
 			if rest := len(lines) - shown - 2; rest > 0 {
-				out = append(out, t.Faint.Render(fmt.Sprintf("… %d more lines", rest)))
+				out = append(out, t.Faint.Render(moreLines(rest)))
 			}
 			break
 		}
@@ -184,7 +184,7 @@ func renderToolEnd(ev agent.Event, width int, took time.Duration) string {
 			}
 			b.WriteString("\n" + indent(t.Faint.Render(clipLines(out, width-6)), "    "))
 			if more > 0 {
-				b.WriteString("\n" + t.Faint.Render(fmt.Sprintf("    (%d earlier lines)", more)))
+				b.WriteString("\n" + t.Faint.Render(fmt.Sprintf("    (%d earlier %s)", more, map[bool]string{true: "line", false: "lines"}[more == 1])))
 			}
 		}
 	case *tools.TodoDisplay:

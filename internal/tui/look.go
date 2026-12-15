@@ -119,7 +119,7 @@ func renderCodeDiff(d string, width, maxLines int) string {
 			continue
 		}
 		if shown >= maxLines {
-			out = append(out, t.Faint.Render(fmt.Sprintf("     … %d more lines", countRemaining(lines, l))))
+			out = append(out, t.Faint.Render("     "+moreLines(countRemaining(lines, l))))
 			break
 		}
 		var num, mark string

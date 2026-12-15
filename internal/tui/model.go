@@ -516,7 +516,9 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 			short, more := truncateLines(th, 4)
 			txt := t.Faint.Italic(true).Render("  ✻ " + strings.ReplaceAll(clipLines(short, m.width-6), "\n", "\n    "))
 			if more > 0 {
-				txt += t.Faint.Render(fmt.Sprintf(" …(%d more lines)", more))
+				// Own line: appended to a line clipped to the width it would
+				// wrap to the left edge.
+				txt += "\n" + t.Faint.Render("    "+moreLines(more))
 			}
 			lines = append(lines, txt)
 		}
@@ -932,4 +934,12 @@ func homeRel(p string) string {
 		return "~" + strings.TrimPrefix(p, home)
 	}
 	return p
+}
+
+// moreLines says how many lines are hidden: "…1 more line", "…3 more lines".
+func moreLines(n int) string {
+	if n == 1 {
+		return "…1 more line"
+	}
+	return fmt.Sprintf("…%d more lines", n)
 }
