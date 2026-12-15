@@ -378,9 +378,21 @@ func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	if t.E.Runner.Bin == nil {
 		return tools.Errorf("%v", ErrNoTerraform)
 	}
-	dir, _, err := t.E.ModuleDir(env, in.Dir)
+	dir, m, err := t.E.ModuleDir(env, in.Dir)
 	if err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if !m.Initialized {
+		// state show needs the providers' schemas, and remote state needs
+		// the backend: initialize like tf_plan does.
+		out, err := t.E.Runner.Init(ctx, dir, true, false, progressFn(env))
+		if err != nil || out.ExitCode != 0 {
+			msg := "init failed"
+			if out != nil {
+				msg = tools.StripANSI(out.Combined())
+			}
+			return tools.Errorf("the module is not initialized and init failed:\n%s", tail(msg, 3000))
+		}
 	}
 	args := []string{"state", "list"}
 	if in.Op == "show" {
