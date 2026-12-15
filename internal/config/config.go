@@ -68,11 +68,18 @@ type Policy struct {
 
 // Web configures web search.
 type Web struct {
-	// Search is "auto", "brave", "tavily", "exa", "searxng" or "duckduckgo".
+	// Search is "auto" or one service: brave, tavily, exa, searxng,
+	// parallel, exa-free, keenable or duckduckgo.
 	Search string `toml:"search" json:"search"`
 	// SearxURL is the base URL of a SearXNG instance.
 	SearxURL string `toml:"searx_url" json:"searx_url,omitempty"`
+	// Free uses the services that need no key (Parallel, Exa, Keenable
+	// in turn, DuckDuckGo last) when no key answers; on by default.
+	Free *bool `toml:"free" json:"free,omitempty"`
 }
+
+// FreeOn reports whether the free web services may be used.
+func (w Web) FreeOn() bool { return w.Free == nil || *w.Free }
 
 // Provider configures one model provider.
 type Provider struct {

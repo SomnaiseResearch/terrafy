@@ -15,6 +15,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/llm"
 	"github.com/SomnaiseResearch/terrafy/internal/permission"
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
+	"github.com/SomnaiseResearch/terrafy/internal/tools"
 	"github.com/SomnaiseResearch/terrafy/internal/ui"
 )
 
@@ -149,6 +150,27 @@ func (m model) settingItems() []setting {
 				return "", nil, nil
 			}})
 	}
+	for _, w := range webKeyChoices {
+		id, name := w.id, w.name
+		items = append(items, setting{section: "Web", label: name + " key", secret: true, hint: "paste the key; " + w.url,
+			get: func(m *model) string {
+				if m.app.Cfg.StoredKeys[id] != "" {
+					return "saved"
+				}
+				return "-"
+			},
+			set: func(m *model, v string) (string, any, error) {
+				if err := config.SaveAPIKey(m.app.Home, id, v); err != nil {
+					return "", nil, err
+				}
+				if m.app.Cfg.StoredKeys == nil {
+					m.app.Cfg.StoredKeys = map[string]string{}
+				}
+				m.app.Cfg.StoredKeys[id] = strings.TrimSpace(v)
+				m.app.RefreshWebTools()
+				return "", nil, nil
+			}})
+	}
 	items = append(items,
 		setting{section: "Permissions", label: "Mode", choices: []string{"normal", "accept-edits", "plan", "auto"},
 			get: func(m *model) string { return modeName(m.app.Perms.Mode()) },
@@ -258,6 +280,29 @@ func (m model) settingItems() []setting {
 				m.app.Cfg.Sandbox.Engine = v
 				return "sandbox.engine", v, nil
 			}},
+		setting{section: "Web", label: "Search service", choices: []string{"auto", "brave", "tavily", "exa", "searxng", "parallel", "exa-free", "keenable", "duckduckgo"},
+			about: "Where web_search asks. " + searchOrder(m),
+			get:   func(m *model) string { return orAuto(m.app.Cfg.Web.Search) },
+			set: func(m *model, v string) (string, any, error) {
+				m.app.Cfg.Web.Search = v
+				m.app.RefreshWebTools()
+				return "web.search", v, nil
+			}},
+		setting{section: "Web", label: "Free services", choices: []string{"on", "off"},
+			get: func(m *model) string { return onOff(m.app.Cfg.Web.FreeOn()) },
+			set: func(m *model, v string) (string, any, error) {
+				on := v == "on"
+				m.app.Cfg.Web.Free = &on
+				m.app.RefreshWebTools()
+				return "web.free", on, nil
+			}},
+		setting{section: "Web", label: "SearXNG URL", hint: "base URL of a SearXNG instance with JSON output, for example http://localhost:8888",
+			get: func(m *model) string { return orDash(m.app.Cfg.Web.SearxURL) },
+			set: func(m *model, v string) (string, any, error) {
+				m.app.Cfg.Web.SearxURL = strings.TrimSpace(v)
+				m.app.RefreshWebTools()
+				return "web.searx_url", nilIfEmpty(strings.TrimSpace(v)), nil
+			}},
 		setting{section: "Cloud", label: "Main cloud", choices: []string{"auto", "aws", "azure", "gcp"},
 			get: func(m *model) string { return orAuto(m.app.Cfg.Cloud.Main) },
 			set: func(m *model, v string) (string, any, error) {
@@ -337,6 +382,39 @@ func modeName(md permission.Mode) string {
 		return "normal"
 	}
 	return string(md)
+}
+
+// webKeyChoices are the search services that take a key.
+var webKeyChoices = []struct{ id, name, url string }{
+	{"brave", "Brave Search", "https://brave.com/search/api/"},
+	{"tavily", "Tavily", "https://app.tavily.com"},
+	{"exa", "Exa", "https://dashboard.exa.ai/api-keys"},
+}
+
+// searchOrder says where searches go now, in the words of the settings.
+func searchOrder(m model) string {
+	if m.app == nil {
+		return ""
+	}
+	names := map[string]string{"brave": "Brave", "tavily": "Tavily", "exa": "Exa", "searxng": "SearXNG", "duckduckgo": "DuckDuckGo"}
+	order := tools.WebSearchTool{Backend: m.app.Cfg.Web.Search, SearxURL: m.app.Cfg.Web.SearxURL, Keys: m.app.Cfg.StoredKeys, NoFree: !m.app.Cfg.Web.FreeOn()}.Backends()
+	var parts []string
+	ring := false
+	for _, b := range order {
+		switch b {
+		case "parallel", "exa-free", "keenable":
+			if !ring {
+				parts = append(parts, "Parallel, Exa and Keenable in turn")
+				ring = true
+			}
+		default:
+			parts = append(parts, names[b])
+		}
+	}
+	if len(parts) == 0 {
+		return "Right now nothing: no key, no SearXNG URL and the free services are off."
+	}
+	return "Right now: " + strings.Join(parts, ", then ") + "."
 }
 
 // effortLevels are the reasoning efforts the current model accepts, all

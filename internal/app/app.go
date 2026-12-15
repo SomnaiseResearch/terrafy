@@ -226,9 +226,8 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},
 		tools.BashTool{AllowApply: cfg.Target == "cloud"},
 		tools.TodoTool{},
-		tools.WebFetchTool{},
-		tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL},
 	)
+	a.RefreshWebTools()
 	if o.Interactive {
 		a.Tools.Add(tools.AskTool{})
 	}
@@ -467,6 +466,14 @@ func ValidTarget(t string) error {
 }
 
 // Target returns the deployment target.
+// RefreshWebTools registers the web tools with the current web settings:
+// at the start and after /settings changed them.
+func (a *App) RefreshWebTools() {
+	free := a.Cfg.Web.FreeOn()
+	a.Tools.Add(tools.WebFetchTool{NoFree: !free})
+	a.Tools.Add(tools.WebSearchTool{Backend: a.Cfg.Web.Search, SearxURL: a.Cfg.Web.SearxURL, Keys: a.Cfg.StoredKeys, NoFree: !free})
+}
+
 func (a *App) Target() string { return a.Cfg.Target }
 
 // SetTarget switches the deployment target for the rest of the session.

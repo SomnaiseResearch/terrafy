@@ -73,6 +73,21 @@ var settingHelp = map[string]struct {
 		"moto":         "moto, Apache-2.0 licensed",
 		"localstack":   "LocalStack; needs LOCALSTACK_AUTH_TOKEN",
 	}},
+	"Search service": {"", map[string]string{
+		"auto":       "services with a key first, then SearXNG, then the free services in turn, DuckDuckGo last",
+		"brave":      "Brave Search; needs a key, the free services rescue a failed search",
+		"tavily":     "Tavily; needs a key, the free services rescue a failed search",
+		"exa":        "Exa with a key, higher limits; the free services rescue a failed search",
+		"searxng":    "your own SearXNG instance",
+		"parallel":   "Parallel's free search, no key",
+		"exa-free":   "Exa's free search, no key, rate limited",
+		"keenable":   "Keenable's free search, no key, rate limited",
+		"duckduckgo": "DuckDuckGo; limits automated queries",
+	}},
+	"Free services": {"Search and page reading through services that need no key: Parallel, Exa and Keenable, asked in turn, DuckDuckGo last. Queries and the URLs of pages read this way go to them.", map[string]string{
+		"on":  "used when no key answers, and to read pages that block direct requests",
+		"off": "only services with a key and SearXNG",
+	}},
 	"Main cloud": {"The cloud Terrafy builds for when a request names none, so it does not have to ask.", map[string]string{
 		"auto":  "taken from the request or the workspace; Terrafy asks when neither names one",
 		"aws":   "Amazon Web Services",
@@ -92,7 +107,10 @@ func describe(items []setting) []setting {
 			continue
 		}
 		if ok {
-			items[i].about, items[i].desc = h.about, h.values
+			if items[i].about == "" {
+				items[i].about = h.about
+			}
+			items[i].desc = h.values
 		}
 	}
 	return items

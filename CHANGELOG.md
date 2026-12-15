@@ -12,6 +12,14 @@ All notable changes to this project are documented here. The format follows
   arrows, a digit or by typing to filter. `/model` lists the models of the providers that have a key with their
   context window and price; `/effort` lists only the levels the current model accepts.
 - A main cloud (`/cloud`, `cloud.main`): the cloud Terrafy builds for when a request names none, instead of asking.
+- Web search without a key the way Hermes Agent does it: Parallel, Exa and the newly added Keenable are asked in turn
+  instead of in a fixed order, one that refuses rests for three minutes, answers are cached for 20 minutes and
+  identical searches running at the same time are sent once. A chosen service with a key falls back to them when a
+  search fails.
+- `web_fetch` reads pages that refuse direct requests or are rendered by JavaScript through the same free services;
+  private addresses never go to them.
+- A Web section in `/settings`: the search service, the free services on or off, a SearXNG URL, and keys for Brave
+  Search, Tavily and Exa saved like the model keys.
 
 ### Changed
 

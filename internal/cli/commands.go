@@ -165,12 +165,14 @@ func newDoctorCmd() *cobra.Command {
 			}
 
 			// Web search: services with a key first, then the free ones.
-			search := tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL}
+			search := tools.WebSearchTool{Backend: cfg.Web.Search, SearxURL: cfg.Web.SearxURL, Keys: cfg.StoredKeys, NoFree: !cfg.Web.FreeOn()}
 			order := search.Backends()
-			switch order[0] {
-			case "parallel":
-				add("Web search", []check{{"web search", "free services", "no key needed: Parallel and Exa (free MCP search, lower rate limits), DuckDuckGo last; a BRAVE_API_KEY, TAVILY_API_KEY or EXA_API_KEY raises the limits", 1}})
-			case "duckduckgo":
+			switch {
+			case len(order) == 0:
+				add("Web search", []check{{"web search", "off", "the free services are off and no key or SearXNG URL is set; /settings (Web) changes it", 0}})
+			case order[0] == "parallel" || order[0] == "exa-free" || order[0] == "keenable":
+				add("Web search", []check{{"web search", "free services", "no key needed: Parallel, Exa and Keenable in turn (free tiers, rate limited), DuckDuckGo last; a Brave, Tavily or Exa key in /settings (Web) raises the limits", 1}})
+			case order[0] == "duckduckgo":
 				add("Web search", []check{{"web search", "duckduckgo", "DuckDuckGo limits automated queries; [web] search = \"auto\" also uses the free services", 0}})
 			default:
 				add("Web search", []check{{"web search", strings.Join(order, " → "), "", 1}})

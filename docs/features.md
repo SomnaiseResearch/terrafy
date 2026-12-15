@@ -43,6 +43,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 
   Without cloud credentials it plans offline against a local state file.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are Floci (the default), the official AWS Emulator, moto and LocalStack. Real credentials are removed from the environment.
+- **Web search without a key.** Parallel, Exa and Keenable are asked in turn, the way Hermes Agent does it, with a 20-minute cache; keys for Brave Search, Tavily or Exa raise the limits. Pages that block direct requests or need JavaScript are read through the same services.
 - **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources, for references to existing infrastructure.
 - **Imports at scale.** `import_discover` finds existing objects (AWS by resource type, an Azure resource group, a Google Cloud project) and writes import blocks for them; Terraform then generates the configuration, which Terrafy cleans until the plan shows only imports.
 - **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool; whatever it removes is archived and can be recalled by id, and emergency compaction is the fallback.
