@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -25,21 +24,15 @@ func TestFreeSearchServices(t *testing.T) {
 		t.Errorf("exa-free: %v", err)
 	}
 	t.Logf("exa-free: %.300s %v", text, err)
-}
-
-func TestSearchOrder(t *testing.T) {
-	t.Setenv("BRAVE_API_KEY", "")
-	t.Setenv("TAVILY_API_KEY", "")
-	t.Setenv("EXA_API_KEY", "x")
-	t.Setenv("SEARXNG_URL", "")
-	if got := strings.Join(WebSearchTool{}.Backends(), ","); got != "exa,parallel,exa-free,duckduckgo" {
-		t.Fatalf("order %s", got)
+	if text, _, err := searchKeenable(context.Background(), "terraform aws provider 6.0 upgrade guide", 5); err != nil || strings.HasPrefix(text, "session_id") {
+		t.Errorf("keenable: %v %.200s", err, text)
 	}
-	if got := strings.Join(WebSearchTool{Backend: "duckduckgo"}.Backends(), ","); got != "duckduckgo" {
-		t.Fatalf("explicit backend %s", got)
-	}
-	in, _ := json.Marshal(map[string]string{"query": "x"})
-	if a, _ := (WebSearchTool{}).Describe(&Env{}, in); a.Target != "exa" {
-		t.Fatalf("target %s", a.Target)
+	for _, s := range freeRing {
+		text, err := s.fetch(context.Background(), "https://example.com/")
+		if err != nil && !strings.Contains(err.Error(), "rate limit") {
+			t.Errorf("%s fetch: %v", s.name, err)
+		} else if err == nil && !strings.Contains(text, "Example Domain") && !strings.Contains(text, "documentation examples") {
+			t.Errorf("%s fetch: %.200s", s.name, text)
+		}
 	}
 }

@@ -51,7 +51,12 @@ func isDocDomain(host string) bool {
 }
 
 // WebFetchTool fetches a URL and returns it as Markdown.
-type WebFetchTool struct{}
+// WebFetchTool reads a web page. When the page cannot be read directly
+// (blocked, rate limited, rendered by JavaScript), the free ring reads it.
+type WebFetchTool struct {
+	// NoFree leaves out the free services.
+	NoFree bool
+}
 
 func (WebFetchTool) Name() string { return "web_fetch" }
 func (WebFetchTool) Description() string {
@@ -196,12 +201,24 @@ func stripTags(s string) string {
 	return spaceRE.ReplaceAllString(html.UnescapeString(s), "\n\n")
 }
 
-func (WebFetchTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Result {
+func (t WebFetchTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Result {
 	var in fetchInput
 	if err := Decode(input, &in); err != nil {
 		return Errorf("%v", err)
 	}
 	text, err := FetchText(ctx, in.URL)
+	via := ""
+	if u, perr := url.Parse(in.URL); perr == nil && !t.NoFree && !isPrivateHost(u.Hostname()) && rescuable(text, err) {
+		// Private addresses never go to a remote service.
+		if alt, name, ferr := freeFetch(ctx, in.URL); ferr == nil {
+			text, err, via = textsafe.StripHidden(alt), nil, name
+			if len(text) > 2<<20 {
+				text = text[:2<<20]
+			}
+		} else if err != nil {
+			err = fmt.Errorf("%v; the free services could not read it either (%v)", err, ferr)
+		}
+	}
 	if err != nil {
 		return Errorf("fetch %s: %v", in.URL, err)
 	}
@@ -220,8 +237,26 @@ func (WebFetchTool) Run(ctx context.Context, env *Env, input json.RawMessage) *R
 	}
 	return &Result{
 		Content: "<fetched url=\"" + in.URL + "\">\n" + text + more + "\n</fetched>",
-		Summary: fmt.Sprintf("Fetched %s (%d characters)", in.URL, total),
+		Summary: fmt.Sprintf("Fetched %s (%d characters)%s", in.URL, total, viaNote(via)),
 	}
+}
+
+func viaNote(via string) string {
+	if via == "" {
+		return ""
+	}
+	return " via " + via
+}
+
+// rescuable reports whether the free ring should read a page instead: the
+// local fetch failed for a reason other than a missing page, or returned
+// almost no text, as pages rendered by JavaScript do.
+func rescuable(text string, err error) bool {
+	if err != nil {
+		msg := err.Error()
+		return !strings.Contains(msg, "HTTP 404") && !strings.Contains(msg, "HTTP 410") && !strings.Contains(msg, "unsupported content type")
+	}
+	return len(strings.Join(strings.Fields(text), " ")) < 200
 }
 
 // SearchResult is one web search hit.
@@ -233,10 +268,40 @@ type SearchResult struct {
 
 // WebSearchTool searches the web through a configurable backend.
 type WebSearchTool struct {
-	// Backend is "auto", "brave", "tavily", "exa", "searxng" or "duckduckgo".
+	// Backend is "auto" or one service: brave, tavily, exa, searxng,
+	// parallel, exa-free, keenable or duckduckgo.
 	Backend string
 	// SearxURL is the base URL of a SearXNG instance.
 	SearxURL string
+	// Keys are the keys saved in Terrafy (credentials.toml) by service:
+	// brave, tavily, exa. The environment variable wins.
+	Keys map[string]string
+	// NoFree leaves out the services that need no key.
+	NoFree bool
+}
+
+// keyedServices are the search services that need a key, in the order
+// auto tries them, with the variable that holds the key.
+var keyedServices = []struct{ name, env string }{{"brave", "BRAVE_API_KEY"}, {"tavily", "TAVILY_API_KEY"}, {"exa", "EXA_API_KEY"}}
+
+// key returns the key of a service: its environment variable or the saved
+// key.
+func (t WebSearchTool) key(name string) string {
+	for _, k := range keyedServices {
+		if k.name == name {
+			if v := os.Getenv(k.env); v != "" {
+				return v
+			}
+		}
+	}
+	return t.Keys[name]
+}
+
+func (t WebSearchTool) searxURL() string {
+	if t.SearxURL != "" {
+		return t.SearxURL
+	}
+	return os.Getenv("SEARXNG_URL")
 }
 
 func (WebSearchTool) Name() string { return "web_search" }
@@ -270,30 +335,51 @@ func (t WebSearchTool) Describe(env *Env, input json.RawMessage) (Action, error)
 // ResolvedBackend names the search backend this configuration tries first.
 func (t WebSearchTool) ResolvedBackend() string { return t.backend() }
 
-// Backends lists the search backends in the order they are tried.
-func (t WebSearchTool) Backends() []string { return t.backends() }
+// Backends lists the search backends in the order the next search tries
+// them.
+func (t WebSearchTool) Backends() []string { return t.order(false) }
 
-func (t WebSearchTool) backend() string { return t.backends()[0] }
+func (t WebSearchTool) backend() string {
+	if b := t.order(false); len(b) > 0 {
+		return b[0]
+	}
+	return "none"
+}
 
-// backends returns the search backends to try, in order: a configured one
-// alone; otherwise the services with a key, a SearXNG instance, then the
-// free services that need no key (Parallel and Exa through MCP), and
-// DuckDuckGo last. A backend that fails (rate limit, outage) hands over to
-// the next.
-func (t WebSearchTool) backends() []string {
+// order returns the search backends to try: a chosen service, with the
+// free ring as a rescue for a chosen service that needs a key; otherwise the
+// services with a key, a SearXNG instance, the free ring in turn and
+// DuckDuckGo last. A backend that fails hands over to the next. Only a real
+// search (takeTurn) moves the ring on.
+func (t WebSearchTool) order(takeTurn bool) []string {
+	var free []string
+	if !t.NoFree {
+		for _, s := range freeOrder(takeTurn) {
+			free = append(free, s.name)
+		}
+	}
 	if t.Backend != "" && t.Backend != "auto" {
-		return []string{t.Backend}
+		out := []string{t.Backend}
+		for _, k := range keyedServices {
+			if k.name == t.Backend {
+				return append(out, free...)
+			}
+		}
+		return out
 	}
 	var out []string
-	for _, k := range []struct{ env, name string }{{"BRAVE_API_KEY", "brave"}, {"TAVILY_API_KEY", "tavily"}, {"EXA_API_KEY", "exa"}} {
-		if os.Getenv(k.env) != "" {
+	for _, k := range keyedServices {
+		if t.key(k.name) != "" {
 			out = append(out, k.name)
 		}
 	}
-	if t.SearxURL != "" || os.Getenv("SEARXNG_URL") != "" {
+	if t.searxURL() != "" {
 		out = append(out, "searxng")
 	}
-	return append(out, "parallel", "exa-free", "duckduckgo")
+	if t.NoFree {
+		return out
+	}
+	return append(append(out, free...), "duckduckgo")
 }
 
 func (t WebSearchTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Result {
@@ -309,10 +395,22 @@ func (t WebSearchTool) Run(ctx context.Context, env *Env, input json.RawMessage)
 		n = 8
 	}
 	n = min(n, 20)
+	return cachedSearch(ctx, searchKey(in.Query, n), func() *Result { return t.search(ctx, env, in.Query, n) })
+}
+
+func (t WebSearchTool) search(ctx context.Context, env *Env, q string, n int) *Result {
+	backends := t.order(true)
+	if len(backends) == 0 {
+		return Errorf("web search has no service: the free services are turned off and no key or SearXNG URL is set. " +
+			"The user can turn them on or add a key in /settings (Web).")
+	}
 	var errs []string
-	for _, backend := range t.backends() {
-		text, results, err := t.searchWith(ctx, backend, in.Query, n)
+	for _, backend := range backends {
+		text, results, err := t.searchWith(ctx, backend, q, n)
 		if err != nil {
+			if isFree(backend) {
+				restFree(backend)
+			}
 			errs = append(errs, backend+": "+oneLineErr(err))
 			if ctx.Err() != nil {
 				break
@@ -322,47 +420,50 @@ func (t WebSearchTool) Run(ctx context.Context, env *Env, input json.RawMessage)
 		if text != "" {
 			// Free MCP services answer with formatted text: hidden
 			// characters are made visible, as for fetched pages.
-			shown, _ := textsafe.Reveal(text)
-			return &Result{Content: env.Limit(shown), Summary: "results via " + backend}
+			return &Result{Content: env.Limit(revealText(text)), Summary: "results via " + backend}
 		}
-		return searchResults(results, in.Query, backend)
+		return searchResults(results, q, backend)
 	}
 	return Errorf("web search failed (%s). Meanwhile use tf_docs for provider documentation, aws_iam_actions for IAM, and "+
-		"web_fetch on documentation pages you know. For more reliable search the user can set BRAVE_API_KEY, TAVILY_API_KEY "+
-		"or EXA_API_KEY, or a SearXNG URL ([web] searx_url).", strings.Join(errs, "; "))
+		"web_fetch on documentation pages you know. For more reliable search the user can add a Brave, Tavily or Exa key "+
+		"or a SearXNG URL in /settings (Web).", strings.Join(errs, "; "))
 }
 
 // searchWith runs one backend: structured results, or text from the free
 // MCP services.
 func (t WebSearchTool) searchWith(ctx context.Context, backend, q string, n int) (string, []SearchResult, error) {
 	switch backend {
-	case "brave":
-		r, err := searchBrave(ctx, q, n)
-		return "", r, err
-	case "tavily":
-		r, err := searchTavily(ctx, q, n)
-		return "", r, err
-	case "exa":
-		r, err := searchExa(ctx, q, n)
+	case "brave", "tavily", "exa":
+		key := t.key(backend)
+		if key == "" {
+			return "", nil, fmt.Errorf("no %s key: add it in /settings (Web)", backend)
+		}
+		var r []SearchResult
+		var err error
+		switch backend {
+		case "brave":
+			r, err = searchBrave(ctx, key, q, n)
+		case "tavily":
+			r, err = searchTavily(ctx, key, q, n)
+		default:
+			r, err = searchExa(ctx, key, q, n)
+		}
 		return "", r, err
 	case "searxng":
-		base := t.SearxURL
-		if base == "" {
-			base = os.Getenv("SEARXNG_URL")
+		r, err := searchSearx(ctx, t.searxURL(), q, n)
+		return "", r, err
+	case "parallel", "exa-free", "keenable":
+		for _, s := range freeRing {
+			if s.name == backend {
+				return s.search(ctx, q, n)
+			}
 		}
-		r, err := searchSearx(ctx, base, q, n)
-		return "", r, err
-	case "parallel":
-		r, err := searchParallel(ctx, q, n)
-		return "", r, err
-	case "exa-free":
-		text, err := searchExaFree(ctx, q, n)
-		return text, nil, err
+		return "", nil, fmt.Errorf("%s is not available", backend)
 	case "duckduckgo":
 		r, err := searchDuckDuckGo(ctx, q, n)
 		return "", r, err
 	}
-	return "", nil, fmt.Errorf("unknown search backend %q (use auto, brave, tavily, exa, searxng, parallel, exa-free or duckduckgo)", backend)
+	return "", nil, fmt.Errorf("unknown search backend %q (use auto, brave, tavily, exa, searxng, parallel, exa-free, keenable or duckduckgo)", backend)
 }
 
 func oneLineErr(err error) string {
@@ -431,7 +532,7 @@ func doJSON(ctx context.Context, method, u string, headers map[string]string, bo
 	return json.Unmarshal(data, out)
 }
 
-func searchBrave(ctx context.Context, q string, n int) ([]SearchResult, error) {
+func searchBrave(ctx context.Context, key, q string, n int) ([]SearchResult, error) {
 	var out struct {
 		Web struct {
 			Results []struct {
@@ -442,7 +543,7 @@ func searchBrave(ctx context.Context, q string, n int) ([]SearchResult, error) {
 		} `json:"web"`
 	}
 	u := "https://api.search.brave.com/res/v1/web/search?count=" + fmt.Sprint(n) + "&q=" + url.QueryEscape(q)
-	if err := doJSON(ctx, http.MethodGet, u, map[string]string{"X-Subscription-Token": os.Getenv("BRAVE_API_KEY")}, nil, &out); err != nil {
+	if err := doJSON(ctx, http.MethodGet, u, map[string]string{"X-Subscription-Token": key}, nil, &out); err != nil {
 		return nil, err
 	}
 	var rs []SearchResult
@@ -452,7 +553,7 @@ func searchBrave(ctx context.Context, q string, n int) ([]SearchResult, error) {
 	return rs, nil
 }
 
-func searchTavily(ctx context.Context, q string, n int) ([]SearchResult, error) {
+func searchTavily(ctx context.Context, key, q string, n int) ([]SearchResult, error) {
 	var out struct {
 		Results []struct {
 			Title   string `json:"title"`
@@ -460,7 +561,6 @@ func searchTavily(ctx context.Context, q string, n int) ([]SearchResult, error) 
 			Content string `json:"content"`
 		} `json:"results"`
 	}
-	key := os.Getenv("TAVILY_API_KEY")
 	body := map[string]any{"query": q, "max_results": n}
 	if err := doJSON(ctx, http.MethodPost, "https://api.tavily.com/search", map[string]string{"Authorization": "Bearer " + key}, body, &out); err != nil {
 		return nil, err
@@ -472,7 +572,7 @@ func searchTavily(ctx context.Context, q string, n int) ([]SearchResult, error) 
 	return rs, nil
 }
 
-func searchExa(ctx context.Context, q string, n int) ([]SearchResult, error) {
+func searchExa(ctx context.Context, key, q string, n int) ([]SearchResult, error) {
 	var out struct {
 		Results []struct {
 			Title string `json:"title"`
@@ -481,7 +581,7 @@ func searchExa(ctx context.Context, q string, n int) ([]SearchResult, error) {
 		} `json:"results"`
 	}
 	body := map[string]any{"query": q, "numResults": n, "contents": map[string]any{"text": map[string]any{"maxCharacters": 500}}}
-	if err := doJSON(ctx, http.MethodPost, "https://api.exa.ai/search", map[string]string{"x-api-key": os.Getenv("EXA_API_KEY")}, body, &out); err != nil {
+	if err := doJSON(ctx, http.MethodPost, "https://api.exa.ai/search", map[string]string{"x-api-key": key}, body, &out); err != nil {
 		return nil, err
 	}
 	var rs []SearchResult
