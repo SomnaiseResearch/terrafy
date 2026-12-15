@@ -98,6 +98,8 @@ type model struct {
 	welcomed   bool
 	cmdSeq     int
 	suggestion []command
+	// suggestSel is the command chosen in the menu; up and down move it.
+	suggestSel int
 	gate       []gateStageView
 	turns      int
 	// outbox holds scrollback text; flushMsg prints it strictly in order.
@@ -454,7 +456,7 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "tab":
 		if len(m.suggestion) > 0 {
-			m.input.SetValue("/" + m.suggestion[0].name + " ")
+			m.input.SetValue("/" + m.suggestion[m.selected()].name + " ")
 			m.input.MoveToEnd()
 			m.suggestion = nil
 			return m, nil
@@ -465,15 +467,9 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if len(m.suggestion) > 0 && strings.HasPrefix(text, "/") && !strings.Contains(text, " ") {
-			exact := false
-			for _, c := range m.suggestion {
-				if "/"+c.name == text {
-					exact = true
-				}
-			}
-			if !exact {
-				text = "/" + m.suggestion[0].name
-			}
+			// An exact name is listed first, so this runs it unless another
+			// command was chosen with the arrows.
+			text = "/" + m.suggestion[m.selected()].name
 		}
 		m.input.Reset()
 		m.suggestion = nil
@@ -481,6 +477,10 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.histIdx = len(m.history)
 		return m.submit(text)
 	case "up":
+		if len(m.suggestion) > 0 {
+			m.suggestSel = (m.selected() - 1 + len(m.suggestion)) % len(m.suggestion)
+			return m, nil
+		}
 		if m.input.LineCount() <= 1 && len(m.history) > 0 && m.histIdx > 0 {
 			m.histIdx--
 			m.input.SetValue(m.history[m.histIdx])
@@ -488,6 +488,10 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case "down":
+		if len(m.suggestion) > 0 {
+			m.suggestSel = (m.selected() + 1) % len(m.suggestion)
+			return m, nil
+		}
 		if m.input.LineCount() <= 1 && m.histIdx < len(m.history) {
 			m.histIdx++
 			if m.histIdx == len(m.history) {
@@ -500,9 +504,74 @@ func (m model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	var cmd tea.Cmd
+	before := m.input.Value()
 	m.input, cmd = m.input.Update(msg)
 	m.suggestion = suggest(m.input.Value(), m.app.Commands)
+	if m.input.Value() != before {
+		m.suggestSel = 0
+	}
 	return m, cmd
+}
+
+// selected is the chosen menu entry, within the current list.
+func (m model) selected() int {
+	return max(0, min(m.suggestSel, len(m.suggestion)-1))
+}
+
+// menuRows is how many commands the menu shows at once.
+const menuRows = 8
+
+// menuView lists the commands that match what was typed, above the input
+// as in Claude Code: names and arguments in one column, the descriptions
+// aligned in the next, the chosen one marked. Up and down move the
+// choice, tab completes it, enter runs it.
+func (m model) menuView(w int) string {
+	t := ui.Current()
+	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(m.input.Value()), "/"))
+	sel := m.selected()
+	start := max(0, sel-menuRows+1)
+	end := min(start+menuRows, len(m.suggestion))
+	col := 0
+	for _, c := range m.suggestion {
+		n := 1 + len(c.name)
+		if c.args != "" {
+			n += 1 + len(c.args)
+		}
+		col = max(col, n)
+	}
+	col = min(col, max(w/2, 16))
+	var b strings.Builder
+	for i := start; i < end; i++ {
+		c := m.suggestion[i]
+		mark, nameStyle, descStyle := "  ", lipgloss.NewStyle(), t.Faint
+		if i == sel {
+			mark = t.Fg(t.Primary).Bold(true).Render("❯ ")
+			nameStyle = t.Fg(t.Primary).Bold(true)
+			descStyle = t.Fg(t.Primary)
+		}
+		cell := "/" + highlightMatch(c.name, q, nameStyle)
+		width := 1 + len(c.name)
+		if room := col - width - 1; c.args != "" && room >= 3 {
+			args := clip(c.args, room)
+			cell += " " + t.Faint.Render(args)
+			width += 1 + lipgloss.Width(args)
+		}
+		cell += strings.Repeat(" ", max(0, col-width))
+		b.WriteString(mark + cell + "   " + descStyle.Render(clip(c.desc, max(w-col-6, 10))) + "\n")
+	}
+	if hidden := len(m.suggestion) - (end - start); hidden > 0 {
+		b.WriteString(t.Faint.Render(fmt.Sprintf("  ↑↓ %d more", hidden)) + "\n")
+	}
+	return b.String()
+}
+
+// highlightMatch renders a command name with the typed part in bold.
+func highlightMatch(name, q string, style lipgloss.Style) string {
+	i := strings.Index(strings.ToLower(name), q)
+	if q == "" || i < 0 {
+		return style.Render(name)
+	}
+	return style.Render(name[:i]) + style.Bold(true).Underline(true).Render(name[i:i+len(q)]) + style.Render(name[i+len(q):])
 }
 
 func (m model) quit() tea.Cmd {
@@ -742,24 +811,17 @@ func (m model) View() tea.View {
 	} else if m.settings != nil {
 		b.WriteString(m.settingsView(w))
 	} else {
-		box := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true, false, true, false).BorderForeground(t.Subtle).Width(w)
+		// The menu sits above the input, which stays at the bottom between
+		// two rules that are visible on every background.
+		if len(m.suggestion) > 0 {
+			b.WriteString(m.menuView(w))
+		}
+		box := lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true, false, true, false).BorderForeground(t.Muted).Width(w)
 		in := m.input
 		if m.running {
 			in.Placeholder = "Type to queue a message for when this turn ends"
 		}
 		b.WriteString(box.Render(in.View()) + "\n")
-		if len(m.suggestion) > 0 {
-			for i, c := range m.suggestion {
-				if i == 8 {
-					break
-				}
-				name := t.Fg(t.Primary).Render(fmt.Sprintf("  /%-10s", c.name))
-				if i == 0 {
-					name = t.Fg(t.Primary).Bold(true).Render(fmt.Sprintf("› /%-10s", c.name))
-				}
-				b.WriteString(name + " " + t.Faint.Render(c.args) + " " + t.Faint.Render(c.desc) + "\n")
-			}
-		}
 	}
 	b.WriteString(m.statusLine(w))
 	// Terrafy owns the whole terminal, as Claude Code does: the

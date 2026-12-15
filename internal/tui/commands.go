@@ -77,14 +77,23 @@ func suggest(input string, custom []customcmd.Command) []command {
 	if !strings.HasPrefix(input, "/") || strings.Contains(input, " ") || strings.Contains(input, "\n") {
 		return nil
 	}
-	prefix := strings.TrimPrefix(input, "/")
-	var out []command
+	// The exact name first (/mode before /model), then names that start
+	// with what was typed, then names that contain it (/he finds /theme),
+	// as Claude Code lists them.
+	q := strings.ToLower(strings.TrimPrefix(input, "/"))
+	var exact, prefix, inside []command
 	for _, c := range allCommands(custom) {
-		if strings.HasPrefix(c.name, prefix) {
-			out = append(out, c)
+		name := strings.ToLower(c.name)
+		switch {
+		case name == q:
+			exact = append(exact, c)
+		case strings.HasPrefix(name, q):
+			prefix = append(prefix, c)
+		case strings.Contains(name, q):
+			inside = append(inside, c)
 		}
 	}
-	return out
+	return append(append(exact, prefix...), inside...)
 }
 
 func permMode(s string) permission.Mode {
