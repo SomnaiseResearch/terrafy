@@ -69,13 +69,13 @@ type Agent struct {
 	// gateFailed holds the files of the last failed gate check of this
 	// turn: they are checked again until the gate passes.
 	gateFailed []string
-	pending   []ContextEdit
-	goal      *Goal
-	archive   map[string]string // pruned outputs and summarized messages, for recall
-	sumSeq    int
-	requests  int
-	started   time.Time
-	reminders []string
+	pending    []ContextEdit
+	goal       *Goal
+	archive    map[string]string // pruned outputs and summarized messages, for recall
+	sumSeq     int
+	requests   int
+	started    time.Time
+	reminders  []string
 }
 
 // New creates an agent. emit receives every event; it must not block for long.
