@@ -233,3 +233,26 @@ variable "cidr" {
 		}
 	}
 }
+
+// TestReviewChecksModulesOfChangedVarsAndTests: a branch that only changes
+// a module's variable file, lock file or test file still gets that module
+// checked; before, review saw no Terraform change.
+func TestReviewChecksModulesOfChangedVarsAndTests(t *testing.T) {
+	r := newReviewRepo(t)
+	r.write("envs/prod/main.tf", "variable \"size\" {\n  type        = number\n  description = \"Size\"\n}\n")
+	r.write("envs/prod/prod.tfvars", "size = 1\n")
+	r.write("modules/db/main.tf", "variable \"name\" {\n  type        = string\n  description = \"Name\"\n}\n")
+	r.write("modules/db/tests/db.tftest.hcl", "run \"plan\" {\n  command = plan\n}\n")
+	r.commit("base")
+	r.git("checkout", "-q", "-b", "change")
+	r.write("envs/prod/prod.tfvars", "size = 3\n")
+	r.write("modules/db/tests/db.tftest.hcl", "run \"plan\" {\n  command = plan\n  variables {\n    name = \"x\"\n  }\n}\n")
+	r.commit("vars and tests")
+	out, err := review(t, r.dir, "--base", "main")
+	if err != nil {
+		t.Fatalf("review: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "No Terraform files changed") || !strings.Contains(out, "`envs/prod`") || !strings.Contains(out, "`modules/db`") {
+		t.Fatalf("modules of changed variable and test files were not checked:\n%s", out)
+	}
+}

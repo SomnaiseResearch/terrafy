@@ -7,6 +7,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/graph"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -38,7 +39,7 @@ func newReviewCmd() *cobra.Command {
 			"the pull request as a comment through the gh CLI. Exit code 2 when something blocks.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			files, mergeBase, top, err := changedTerraformFiles(ctx, base)
+			files, related, mergeBase, top, err := changedTerraformFiles(ctx, base)
 			if err != nil {
 				return err
 			}
@@ -67,6 +68,20 @@ func newReviewCmd() *cobra.Command {
 					continue
 				}
 				byDir[filepath.Dir(abs)] = append(byDir[filepath.Dir(abs)], abs)
+			}
+			// Variable files, lock files and tests change what a module
+			// does too: their module is checked as a whole.
+			for _, abs := range related {
+				dir := filepath.Dir(abs)
+				if strings.HasSuffix(abs, ".tftest.hcl") && filepath.Base(dir) == "tests" {
+					dir = filepath.Dir(dir)
+				}
+				if _, ok := byDir[dir]; ok {
+					continue
+				}
+				if m, err := terraform.ScanModule(dir); err == nil && len(m.Files) > 0 {
+					byDir[dir] = nil
+				}
 			}
 			dirs := make([]string, 0, len(byDir)+len(deleted))
 			for d := range byDir {
@@ -197,37 +212,41 @@ func newReviewCmd() *cobra.Command {
 // of base and the working tree as absolute paths, and returns the merge
 // base and the top level of the repository. git names the files relative
 // to the top level, whichever directory review runs in.
-func changedTerraformFiles(ctx context.Context, base string) (files []string, mergeBase, top string, err error) {
+func changedTerraformFiles(ctx context.Context, base string) (files, related []string, mergeBase, top string, err error) {
 	git := func(args ...string) (string, error) {
 		out, err := exec.CommandContext(ctx, "git", args...).Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return nil, "", "", errors.New("terrafy review needs git, which is not installed")
+		return nil, nil, "", "", errors.New("terrafy review needs git, which is not installed")
 	}
 	if top, err = git("rev-parse", "--show-toplevel"); err != nil {
-		return nil, "", "", errors.New("terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
+		return nil, nil, "", "", errors.New("terrafy review compares a branch with --base, so it runs in a git repository, and this directory is not in one")
 	}
 	top = filepath.Clean(top)
 	if _, err := git("-C", top, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-		return nil, "", "", errors.New("the repository has no commits yet, so there is no branch to compare with --base")
+		return nil, nil, "", "", errors.New("the repository has no commits yet, so there is no branch to compare with --base")
 	}
 	if _, err := git("-C", top, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		return nil, "", "", unknownBase(ctx, top, base)
+		return nil, nil, "", "", unknownBase(ctx, top, base)
 	}
 	if mergeBase, err = git("-C", top, "merge-base", base, "HEAD"); err != nil {
-		return nil, "", "", fmt.Errorf("--base %s and HEAD have no commit in common", base)
+		return nil, nil, "", "", fmt.Errorf("--base %s and HEAD have no commit in common", base)
 	}
 	out, err := git("-C", top, "diff", "--name-only", mergeBase)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("git diff %s: %w", mergeBase, err)
+		return nil, nil, "", "", fmt.Errorf("git diff %s: %w", mergeBase, err)
 	}
 	for _, f := range strings.Split(out, "\n") {
-		if strings.HasSuffix(f, ".tf") {
-			files = append(files, filepath.Join(top, filepath.FromSlash(f)))
+		abs := filepath.Join(top, filepath.FromSlash(f))
+		switch {
+		case strings.HasSuffix(f, ".tf"):
+			files = append(files, abs)
+		case strings.HasSuffix(f, ".tfvars"), strings.HasSuffix(f, ".tfvars.json"), strings.HasSuffix(f, ".tftest.hcl"), path.Base(f) == ".terraform.lock.hcl":
+			related = append(related, abs)
 		}
 	}
-	return files, mergeBase, top, nil
+	return files, related, mergeBase, top, nil
 }
 
 // unknownBase explains a --base that names no commit: most often the
