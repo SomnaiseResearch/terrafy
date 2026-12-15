@@ -343,3 +343,16 @@ findings contains f if {
 	open_policy(r, "policy")
 	f := lib.finding("TFY-AWS-023", r, "high", "baseline", "Resource policy lets anyone access it (Principal * without a condition)", "Name the principals that need access, or add a condition (aws:SourceArn, aws:SourceAccount, aws:PrincipalOrgID). For a public website, serve it through CloudFront with origin access control instead of a public bucket policy.")
 }
+
+# aws_iam_policy_attachment is exclusive: it detaches the policy from every
+# user, role and group it does not list, across the account.
+findings contains f if {
+	some r in lib.resources("aws_iam_policy_attachment")
+	sev := policy_attachment_severity(r)
+	f := lib.finding("TFY-AWS-025", r, sev, "baseline", "aws_iam_policy_attachment detaches the policy from every other user, role and group", "Use aws_iam_role_policy_attachment, aws_iam_user_policy_attachment or aws_iam_group_policy_attachment for each attachment.")
+}
+
+# An AWS managed policy is typically attached elsewhere too.
+policy_attachment_severity(r) := "high" if {
+	startswith(lib.text(r, "policy_arn"), "arn:aws:iam::aws:policy/")
+} else := "medium"

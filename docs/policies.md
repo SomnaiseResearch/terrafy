@@ -77,6 +77,7 @@ The rule IDs are stable. "Pinned version" is the CIS control the finding reports
 | TFY-AWS-022 | critical | baseline | `aws_iam_role` | IAM role can be assumed by any AWS account (Principal * without a condition) | none | none |
 | TFY-AWS-023 | high | baseline | `aws_s3_bucket_policy`<br>`aws_sqs_queue_policy`<br>`aws_sns_topic_policy`<br>`aws_kms_key`<br>`aws_ecr_repository_policy`<br>`aws_secretsmanager_secret_policy` | Resource policy lets anyone access it (Principal * without a condition) | none | none |
 | TFY-AWS-024 | high | baseline | `aws_iam_policy_document`<br>`policy` and `*_policy` arguments of AWS resources | IAM action does not exist (a correctness rule: it grants nothing, and the workload fails with AccessDenied) | none | none |
+| TFY-AWS-025 | high or medium | baseline | `aws_iam_policy_attachment` | The attachment is exclusive: it detaches the policy from every other user, role and group (high for AWS managed policies, which are usually attached elsewhere) | none | none |
 | TFY-GEN-001 | high | baseline | any resource | Secret in code: a password, token, key or secret argument has a literal value (also through a variable default) | none | none |
 | TFY-GEN-002 | critical | baseline | `provider` blocks | Credentials in code: a provider sets access keys, secrets or tokens | none | none |
 | TFY-AZ-001 | high | baseline | `azurerm_storage_account` | Storage account accepts unencrypted HTTP | Azure 2.0.0: 3.1 | Azure 6.0.0: 9.3.4 |
@@ -105,6 +106,8 @@ The rule IDs are stable. "Pinned version" is the CIS control the finding reports
 | TFY-GCP-012 | high | baseline | `google_bigquery_dataset`<br>`google_bigquery_dataset_iam_binding`<br>`google_bigquery_dataset_iam_member` | BigQuery dataset is granted to allUsers or allAuthenticatedUsers | GCP 3.0: 7.1 | GCP 5.0.1: 7.1 |
 | TFY-GCP-013 | low | cis | `google_sql_database_instance` | Cloud SQL instance has a public IP address | GCP 3.0: 6.6 | GCP 5.0.1: 6.7 |
 | TFY-GCP-014 | critical | baseline | `google_project_iam_member`<br>`google_project_iam_binding`<br>`google_folder_iam_*`<br>`google_organization_iam_*`<br>`google_project_iam_policy` | Project, folder or organization role granted to allUsers or allAuthenticatedUsers | none | none |
+| TFY-GCP-015 | high | baseline | `google_project_iam_policy`<br>`google_folder_iam_policy`<br>`google_organization_iam_policy` | IAM policy resource replaces every grant on the project, folder or organization, including Google's service agents | none | none |
+| TFY-GCP-016 | medium | baseline | `google_project_iam_binding`<br>`google_folder_iam_binding`<br>`google_organization_iam_binding` | IAM binding removes every other member of its role | none | none |
 
 Sources and versions:
 

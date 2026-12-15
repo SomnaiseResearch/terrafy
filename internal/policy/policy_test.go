@@ -623,3 +623,83 @@ resource "aws_iam_role" "open" {
 		}
 	}
 }
+
+func TestAuthoritativeIAM(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+resource "google_project_iam_policy" "all" {
+  project     = "p"
+  policy_data = "{}"
+}
+
+resource "google_project_iam_binding" "editors" {
+  project = "p"
+  role    = "roles/editor"
+  members = ["group:ops@example.com"]
+}
+
+resource "google_project_iam_member" "one" {
+  project = "p"
+  role    = "roles/viewer"
+  member  = "group:ops@example.com"
+}
+
+resource "aws_iam_policy_attachment" "managed" {
+  name       = "readonly"
+  roles      = ["app"]
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+
+resource "aws_iam_policy" "own" {
+  name   = "own"
+  policy = "{}"
+}
+
+resource "aws_iam_policy_attachment" "own" {
+  name       = "own"
+  roles      = ["app"]
+  policy_arn = aws_iam_policy.own.arn
+}
+
+resource "aws_iam_role_policy_attachment" "fine" {
+  role       = "app"
+  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range fs {
+		got[f.ID+" "+f.Address] = f.Severity
+	}
+	for want, sev := range map[string]string{
+		"TFY-GCP-015 google_project_iam_policy.all":      "high",
+		"TFY-GCP-016 google_project_iam_binding.editors": "medium",
+		"TFY-AWS-025 aws_iam_policy_attachment.managed":  "high",
+		"TFY-AWS-025 aws_iam_policy_attachment.own":      "medium",
+	} {
+		if got[want] != sev {
+			t.Errorf("%s: severity %q, want %q", want, got[want], sev)
+		}
+	}
+	for _, not := range []string{"google_project_iam_member.one", "aws_iam_role_policy_attachment.fine"} {
+		for k := range got {
+			if strings.HasSuffix(k, " "+not) && (strings.HasPrefix(k, "TFY-GCP-015") || strings.HasPrefix(k, "TFY-GCP-016") || strings.HasPrefix(k, "TFY-AWS-025")) {
+				t.Errorf("%s flagged: %s", not, k)
+			}
+		}
+	}
+}

@@ -204,3 +204,20 @@ findings contains f if {
 	public_member(m)
 	f := lib.finding("TFY-GCP-014", r, "critical", "baseline", "Project, folder or organization role granted to allUsers or allAuthenticatedUsers", "Grant the role to specific principals.")
 }
+
+# An IAM policy resource replaces the whole policy of the project, folder
+# or organization: every grant made elsewhere (the console, other
+# configurations, Google's own service agents) disappears on apply.
+findings contains f if {
+	some t in ["google_project_iam_policy", "google_folder_iam_policy", "google_organization_iam_policy"]
+	some r in lib.resources(t)
+	f := lib.finding("TFY-GCP-015", r, "high", "baseline", "IAM policy resource replaces every grant on the project, folder or organization", "Use google_project_iam_member (or the folder and organization variants) to add single grants. Keep an authoritative policy only for a project this configuration owns completely, and say so in a terrafy:ignore comment.")
+}
+
+# A binding is authoritative for its role: members of that role that are
+# not listed here are removed.
+findings contains f if {
+	some t in ["google_project_iam_binding", "google_folder_iam_binding", "google_organization_iam_binding"]
+	some r in lib.resources(t)
+	f := lib.finding("TFY-GCP-016", r, "medium", "baseline", "IAM binding removes every other member of its role", "Use google_project_iam_member (or the folder and organization variants) unless this configuration should own the full member list of the role.")
+}
