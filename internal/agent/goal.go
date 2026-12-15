@@ -88,6 +88,9 @@ func (a *Agent) checkGoal(ctx context.Context, g *Goal) (GoalVerdict, error) {
 	msgs := append([]llm.Message(nil), a.history...)
 	a.mu.Unlock()
 	prompt := fmt.Sprintf(goalCheckPrompt, g.Text)
+	if opts.GoalProvider != nil {
+		return a.checkGoalWith(ctx, opts, msgs, prompt)
+	}
 	// The check is a user message; merge it into a trailing user message
 	// so roles keep alternating.
 	if n := len(msgs); n > 0 && msgs[n-1].Role == llm.RoleUser {
@@ -112,6 +115,32 @@ func (a *Agent) checkGoal(ctx context.Context, g *Goal) (GoalVerdict, error) {
 		return GoalVerdict{}, err
 	}
 	cost := llm.Cost(opts.Model, resp.Usage)
+	a.mu.Lock()
+	a.total.Add(resp.Usage)
+	a.cost += cost
+	a.mu.Unlock()
+	return parseVerdict(resp.Message.Text()), nil
+}
+
+// checkGoalWith asks the configured goal model. It gets the session as a
+// plain transcript, so any provider can read it, and no tools.
+func (a *Agent) checkGoalWith(ctx context.Context, opts Options, msgs []llm.Message, prompt string) (GoalVerdict, error) {
+	text := transcript(msgs)
+	const max = 400_000 // characters; keep the end, where the evidence is
+	if len(text) > max {
+		text = "[earlier conversation omitted]\n" + text[len(text)-max:]
+	}
+	req := &llm.Request{
+		Model:     opts.GoalModel.ID,
+		Messages:  []llm.Message{llm.UserText("<transcript>\n" + text + "\n</transcript>\n\n" + prompt)},
+		MaxTokens: 4000,
+		SessionID: opts.SessionID,
+	}
+	resp, err := opts.GoalProvider.Stream(ctx, req, func(llm.Event) {})
+	if err != nil {
+		return GoalVerdict{}, err
+	}
+	cost := llm.Cost(opts.GoalModel, resp.Usage)
 	a.mu.Lock()
 	a.total.Add(resp.Usage)
 	a.cost += cost

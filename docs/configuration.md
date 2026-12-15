@@ -39,6 +39,7 @@ It can never switch the quality gate or the policy engine off, disable scanners 
 |---|---|---|
 | `model` | detected | Main model as `provider/model`, e.g. `anthropic/claude-opus-5-5` or `deepseek/deepseek-flash`. Without it, Terrafy picks the first provider with a key in the environment. |
 | `small_model` | none | Cheaper model for explore sub-agents. Reviews and the main conversation always use `model`. |
+| `goal_model` | none | A second model that judges `/goal` and `--goal` from a plain transcript of the session, so the check does not grade its own work. Without it the main model checks, with its prompt cache. |
 | `effort` | `high` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`, clamped to what the model supports |
 | `max_turns` | `200` | Model requests per prompt before Terrafy stops |
 | `max_output_tokens` | `64000` | Cap for one model response (lowered to the model's maximum) |
@@ -227,7 +228,7 @@ The keys are `type` (`stdio` or `http`), `command`, `args`, `env`, `url`, `heade
 | Variable | Overrides |
 |---|---|
 | `TERRAFY_HOME` | the `~/.terrafy` directory |
-| `TERRAFY_MODEL`, `TERRAFY_SMALL_MODEL` | `model`, `small_model` |
+| `TERRAFY_MODEL`, `TERRAFY_SMALL_MODEL`, `TERRAFY_GOAL_MODEL` | `model`, `small_model`, `goal_model` |
 | `TERRAFY_EFFORT` | `effort` |
 | `TERRAFY_MODE` | `permissions.mode` |
 | `TERRAFY_TARGET` | `target` |

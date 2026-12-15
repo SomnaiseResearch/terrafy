@@ -246,9 +246,20 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	if a.Hooks != nil {
 		hk = a.Hooks
 	}
+	var goalProvider llm.Provider
+	var goalModel llm.ModelInfo
+	if cfg.GoalModel != "" {
+		if p, info, _, err := a.ResolveModel(cfg.GoalModel); err == nil {
+			goalProvider, goalModel = p, info
+		} else {
+			emitNotice(emit, "goal_model: "+err.Error()+"; the main model checks goals")
+		}
+	}
 	a.Agent = agent.New(agent.Options{
 		Provider:        a.Provider,
 		Model:           a.Model,
+		GoalProvider:    goalProvider,
+		GoalModel:       goalModel,
 		Tools:           a.Tools,
 		Perms:           a.Perms,
 		Hooks:           hk,

@@ -12,6 +12,9 @@ type Config struct {
 	// SmallModel, when set, runs explore sub-agents (the task tool) more
 	// cheaply. Reviews and the main conversation use Model.
 	SmallModel string `toml:"small_model" json:"small_model"`
+	// GoalModel, when set, judges /goal and --goal instead of the main
+	// model: a second model checks the work independently.
+	GoalModel string `toml:"goal_model" json:"goal_model"`
 	// Effort is the reasoning effort: low, medium, high, xhigh or max.
 	Effort string `toml:"effort" json:"effort"`
 	// MaxTurns bounds the number of model requests per user message.

@@ -51,6 +51,7 @@ type Options struct {
 var untrustedAllowed = map[string]bool{
 	"model":             true,
 	"small_model":       true,
+	"goal_model":        true,
 	"effort":            true,
 	"max_turns":         true,
 	"max_output_tokens": true,
@@ -366,6 +367,9 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv(brand.EnvVar("SMALL_MODEL")); v != "" {
 		cfg.SmallModel = v
+	}
+	if v := os.Getenv(brand.EnvVar("GOAL_MODEL")); v != "" {
+		cfg.GoalModel = v
 	}
 	if v := os.Getenv(brand.EnvVar("EFFORT")); v != "" {
 		cfg.Effort = v

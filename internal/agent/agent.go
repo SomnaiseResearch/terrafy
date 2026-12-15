@@ -21,13 +21,18 @@ import (
 type Options struct {
 	Provider llm.Provider
 	Model    llm.ModelInfo
-	Tools    *tools.Registry
-	Perms    *permission.Engine
-	Approver Approver
-	Hooks    Hooks
-	Gate     Gate
-	Recorder Recorder
-	Env      *tools.Env
+	// GoalProvider and GoalModel, when set, judge goals instead of the main
+	// model: an independent check by a second model, which sees a plain
+	// transcript of the session.
+	GoalProvider llm.Provider
+	GoalModel    llm.ModelInfo
+	Tools        *tools.Registry
+	Perms        *permission.Engine
+	Approver     Approver
+	Hooks        Hooks
+	Gate         Gate
+	Recorder     Recorder
+	Env          *tools.Env
 
 	System          []llm.SystemBlock
 	Effort          string
