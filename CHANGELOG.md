@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 - TFY-AWS-026 flags container images without a fixed version (no tag, `latest`, no digest) in ECS task definitions and
   Lambda functions: the same Terraform can otherwise deploy different code, and a rollback does not return to the old
   image. A registry port (`registry:5000/app`) is not taken for a tag.
+- An install script for macOS and Linux: `curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh`
+  installs the latest release (or `TERRAFY_VERSION`) after checking the archive against the release's checksums.
+- The agent sees images in the project: its read tool shows a PNG, JPEG, GIF or WebP file up to 5 MB to the model, so
+  "implement docs/architecture.png" works without attaching the diagram with `@`.
 
 ## [0.2.0] - 2026-12-15
 

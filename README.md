@@ -45,10 +45,12 @@ General coding agents write Terraform from memory, but provider schemas change w
 ## Install
 
 ```sh
-go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest
+curl -fsSL https://raw.githubusercontent.com/SomnaiseResearch/terrafy/main/scripts/install.sh | sh
 ```
 
-Terrafy needs Go 1.26 to build and `terraform` or `tofu` on the PATH. Docker enables the sandbox. `terrafy doctor` shows what else it found.
+The script installs the latest release for macOS or Linux after checking it against the release's checksums. With Go 1.26: `go install github.com/SomnaiseResearch/terrafy/cmd/terrafy@latest`. Windows archives are on the [releases page](https://github.com/SomnaiseResearch/terrafy/releases).
+
+Terrafy needs `terraform` or `tofu` on the PATH. Docker enables the sandbox. `terrafy doctor` shows what else it found.
 
 ## Quick start
 
