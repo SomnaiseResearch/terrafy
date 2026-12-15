@@ -85,7 +85,8 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - MCP servers, for example the HashiCorp Terraform MCP server.
   - Your own Rego policies.
 - **Safe by default.**
-  - Permission modes, allow and deny rules, and protected paths for state and credentials.
+  - Permission modes, allow and deny rules, and protected paths for state and credentials, also for shell commands that name such a file.
+  - Reaching outside the project asks in every mode, so an agent cannot search your other projects, temporary files or containers on its own.
   - Hidden text in repository files is made visible to the model.
   - Approval is always required for configurations that run programs, such as `data "external"` and `local-exec`.
 
