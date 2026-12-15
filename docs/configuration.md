@@ -149,7 +149,7 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `engine` | `auto` | `aws-emulator`, `floci`, `moto` or `localstack`. `auto` picks the AWS Emulator. An emulator that is already running is reused. |
+| `engine` | `auto` | `floci`, `aws-emulator`, `moto` or `localstack`. `auto` picks Floci. An emulator that is already running is reused. |
 | `image` | engine default | Container image override |
 | `port` | engine default | Host port of the emulator |
 | `endpoint` | none | Use an emulator that is already running at this URL |

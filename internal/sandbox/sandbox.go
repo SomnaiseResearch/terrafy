@@ -61,7 +61,11 @@ var Engines = map[string]Engine{
 }
 
 // EngineNames lists engines in preference order for "auto".
-var EngineNames = []string{"aws-emulator", "floci", "moto", "localstack"}
+// EngineNames lists the engines; auto picks the first usable one. Floci
+// comes first: it applied, verified and destroyed every AWS result of the
+// evaluation, while the AWS Emulator cannot yet create S3 buckets with
+// hashicorp/aws 6.23 or later.
+var EngineNames = []string{"floci", "aws-emulator", "moto", "localstack"}
 
 func init() {
 	e := Engines["aws-emulator"]
