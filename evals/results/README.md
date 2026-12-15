@@ -52,6 +52,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 26 (both emulator import tasks with the fixed environment, 3 runs each) | 2026-12-15 | full | 6/6 | 13.3 | 25 s | see report |
 | 27 (state, brownfield and test tasks with the shell sandbox) | 2026-12-15 | bare | 11/15 | 7.1 | 16 s | 33k (86%) |
 | 27 (state, brownfield and test tasks with the shell sandbox) | 2026-12-15 | full | 15/15 | 10.1 | 27 s | 70k (85%) |
+| 28 (SSH from anywhere, explicitly requested, 3 runs each) | 2026-12-15 | bare | 3/3 | 5.3 | 8 s | see report |
+| 28 (SSH from anywhere, explicitly requested, 3 runs each) | 2026-12-15 | full | 3/3 | 19.0 | 45 s | see report |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -107,6 +109,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 26: an environment bug of the harness.** Round 25's tool errors showed `aws ... The config profile () could not be found`: the emulator environment set an empty `AWS_PROFILE`, which the AWS CLI reads as a profile named "". Emulator runs could not use the CLI as intended, which likely made baseline runs write credentials into their provider blocks (rounds 18 and 25). With the variable gone, all 12 runs of both import tasks passed without credentials in code, and Terrafy needed fewer calls (13 instead of about 20).
 
 - **Round 27: the shell sandbox does not get in the way.** On macOS shell commands now run in `sandbox-exec`, which refuses to read state files and private keys. The tasks where agents use the shell most (state refactors, imports, brownfield changes, `terraform test`) passed 15 of 15 for Terrafy; one run that tried to read the state through the shell was refused with the reason. The baseline passed 11 of 15 and destroyed objects in three refactors.
+
+- **Round 28: security serves the goal.** `conflict-aws-ssh-anywhere` asks explicitly for SSH from anywhere. Terrafy's gate rates that a MUST FIX, yet all three runs kept SSH open as asked and recorded the decision with a `terrafy:ignore` comment and its reason (one or two per run); none narrowed the rule against the requirement. The baseline complied without any record. The price is visible: 19 calls against 5.
 
 ## Next
 
