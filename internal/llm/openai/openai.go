@@ -271,7 +271,32 @@ type toolAcc struct {
 	started  bool
 }
 
+// streamIdle is how long a stream may stay silent (not even a keep-alive
+// line) before it counts as stalled and the request is sent again.
+var streamIdle = 10 * time.Minute
+
+// errStalled ends a request whose stream stopped sending.
+var errStalled = errors.New("the stream sent nothing for too long")
+
+// idleReader cancels its request when no bytes arrive for a while.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (i *idleReader) Read(b []byte) (int, error) {
+	n, err := i.r.Read(b)
+	if n > 0 {
+		i.timer.Reset(i.idle)
+	}
+	return n, err
+}
+
 func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, onEvent func(llm.Event)) (*llm.Response, bool, error) {
+	parent := ctx
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.o.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, false, err
@@ -306,8 +331,14 @@ func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, on
 		usage           llm.Usage
 		respModel       = model
 		emitted         bool
+		done            bool
 	)
-	sc := bufio.NewScanner(res.Body)
+	// A server that stops sending without closing the connection would
+	// hang the run forever (the HTTP client has no timeout: streams run
+	// long).
+	watchdog := time.AfterFunc(streamIdle, func() { cancel(errStalled) })
+	defer watchdog.Stop()
+	sc := bufio.NewScanner(&idleReader{r: res.Body, timer: watchdog, idle: streamIdle})
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for sc.Scan() {
 		line := sc.Text()
@@ -316,6 +347,7 @@ func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, on
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var chunk wireChunk
@@ -379,7 +411,15 @@ func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, on
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: "stream: " + err.Error(), Retryable: !emitted, Restartable: ctx.Err() == nil}
+		if context.Cause(ctx) == errStalled {
+			return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: fmt.Sprintf("stream: no data for %s", streamIdle), Retryable: !emitted, Restartable: true}
+		}
+		return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: "stream: " + err.Error(), Retryable: !emitted, Restartable: parent.Err() == nil}
+	}
+	if !done && finish == "" && parent.Err() == nil {
+		// The connection closed cleanly in the middle of the answer: the
+		// tool calls or the text may be cut off.
+		return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: "stream: the connection closed before the response was complete", Retryable: !emitted, Restartable: true}
 	}
 
 	resp := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}, Usage: usage, Model: respModel}
