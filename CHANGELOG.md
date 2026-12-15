@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
   blocks are warnings, and a breaking change without callers in the repository asks for a new major version.
 - `terrafy review` also checks the modules whose variable files (`.tfvars`), lock file or tests a branch changes; a
   branch that only changed `prod.tfvars` used to report no Terraform change.
+- Mutation testing for Terraform: `tf_test_mutate` breaks a module on purpose in a scratch copy (a CIDR opened to
+  0.0.0.0/0, a security setting turned off, a variable validation removed, other booleans flipped), runs its `terraform
+  test` files on each mutant and reports the mutation score and the mistakes no test noticed. It refuses tests that would
+  create real resources. `/test` has the agent write plan-only tests with mock providers and strengthen them until the
+  score stops improving.
 - The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
   argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
   ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from

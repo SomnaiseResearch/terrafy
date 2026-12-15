@@ -80,6 +80,7 @@ Inside the interface, type `/` for commands. The menu lists the commands that ma
 | `/issue` | Work on a GitHub issue and offer a pull request that closes it |
 | `/ci` | Set up GitHub Actions: checks and plans on pull requests, gated applies with OIDC, actions pinned to commit SHAs |
 | `/shells` | The commands the agent runs in the background: `/shells` lists them, `/shells <id>` shows the output, `/shells stop <id>` stops one |
+| `/test` | Write `terraform test` files for a module that only plan against mock providers, then check with mutants (a CIDR opened, encryption turned off, a validation removed) that they catch real mistakes |
 | `/upgrade` | Upgrade a provider (`/upgrade aws 6`): the report of what breaks, then the constraint, the lock file and the fixes, checked by the gate |
 | `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
 | `/sandbox` | Show, start or stop the local emulator |
