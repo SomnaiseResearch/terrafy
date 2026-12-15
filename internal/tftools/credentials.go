@@ -74,6 +74,8 @@ func credentialHint(output string) string {
 	return "\n\nThis is a credentials problem in this environment, not a problem of the configuration. Do not work around it: " +
 		"no fake or test credentials, no changes to provider arguments, no copies of the module in other directories. " +
 		"Report that the plan could not run here, keep what validate and the quality gate verified, and continue. " +
+		"tf_check already plans the module offline with mocked providers, which catches plan-time errors without credentials; " +
+		"do not write your own mock test files for that. " +
 		strings.TrimSpace("When the deployment target is sandbox, sandbox_apply can prove that AWS code deploys.")
 }
 

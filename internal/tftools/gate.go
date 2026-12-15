@@ -626,8 +626,9 @@ type CheckTool struct{ G *Gate }
 
 func (CheckTool) Name() string { return "tf_check" }
 func (CheckTool) Description() string {
-	return "Run the full quality gate on a module now: syntax and provider schema, terraform validate, tflint, security scanners " +
-		"and a check for unexplained suppression comments. Returns what must be fixed and what passed."
+	return "Run the full quality gate on a module now: syntax and provider schema, terraform validate, structure checks, an offline " +
+		"plan with mocked providers (catches plan-time errors without credentials), objects the change would destroy, tflint, " +
+		"security scanners and a check for unexplained suppression comments. Returns what must be fixed and what passed."
 }
 func (CheckTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"dir":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"description":"Limit to these files (relative to dir)"}},"additionalProperties":false}`)
