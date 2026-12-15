@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy rehearse [dir] --base origin/main` applies the base version of a module in the local AWS sandbox, then plans
+  and applies the working tree on top of that state, plans once more and destroys everything. It shows what a change does
+  to infrastructure that already exists: forced replacements, failures only an apply finds, perpetual diffs. Exit code 2
+  when the change replaces or deletes something critical or fails to apply.
 - The gate finds secrets the state would hold although the provider version in use can keep them out: a sensitive
   argument with a write-only twin (`password` and `password_wo`), a data source that reads secrets and exists as an
   ephemeral resource (`aws_secretsmanager_secret_version`), and a generator such as `random_password`. It reads this from
