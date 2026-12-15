@@ -487,6 +487,14 @@ func (a *Analysis) Summary() string {
 	if !a.Complete {
 		b.WriteString("The plan is incomplete: some changes are deferred until other resources exist.\n")
 	}
+	// Rename hints come before the change list: in a large refactor they are
+	// what matters, and a long list must not push them out of view.
+	if len(a.MoveHints) > 0 {
+		b.WriteString("\nPossible renames. If these resources were renamed, add moved blocks instead of destroying and recreating:\n")
+		for _, h := range a.MoveHints {
+			b.WriteString(h + "\n")
+		}
+	}
 	if len(a.Changes) > 0 {
 		b.WriteString("\nChanges (highest risk first):\n")
 		for i, c := range a.Changes {
@@ -507,18 +515,16 @@ func (a *Analysis) Summary() string {
 			}
 		}
 	}
-	if len(a.MoveHints) > 0 {
-		b.WriteString("\nPossible renames. If these resources were renamed, add moved blocks instead of destroying and recreating:\n")
-		for _, h := range a.MoveHints {
-			b.WriteString(h + "\n")
-		}
-	}
 	if len(a.Drift) > 0 {
 		fmt.Fprintf(&b, "\nDrift: %d resources changed outside Terraform (highest risk first):\n", len(a.Drift))
 		drift := append([]Change(nil), a.Drift...)
 		rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
 		sort.SliceStable(drift, func(i, j int) bool { return rank[drift[i].Risk] < rank[drift[j].Risk] })
-		for _, d := range drift {
+		for i, d := range drift {
+			if i == 40 {
+				fmt.Fprintf(&b, "... and %d more\n", len(drift)-40)
+				break
+			}
 			fmt.Fprintf(&b, "  [%s] %s %s  %s\n", d.Risk, d.Action, d.Address, strings.Join(limit(d.ChangedKeys, 6), ", "))
 			for _, n := range d.Notes {
 				b.WriteString("      " + n + "\n")
