@@ -39,8 +39,12 @@ func (h *headless) emit(e agent.Event) {
 	}
 	t := ui.Current()
 	switch e.Kind {
-	case agent.EvTurnStart:
+	case agent.EvTurnStart, agent.EvStreamReset:
 		h.lastText.Reset()
+		if e.Kind == agent.EvStreamReset && h.format == "text" && h.midLine {
+			fmt.Fprintln(h.out)
+			h.midLine = false
+		}
 	case agent.EvTextDelta:
 		h.lastText.WriteString(e.Text)
 		if h.format == "text" {
@@ -118,6 +122,8 @@ func oneLine(s string) string {
 func (h *headless) streamJSON(e agent.Event) {
 	m := map[string]any{}
 	switch e.Kind {
+	case agent.EvStreamReset:
+		m["type"] = "stream_reset"
 	case agent.EvTextDelta:
 		m["type"], m["text"] = "text_delta", e.Text
 	case agent.EvThinkingDelta:

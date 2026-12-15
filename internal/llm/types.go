@@ -185,6 +185,9 @@ type Event struct {
 	// Attempt and Wait describe a retry after a transient error.
 	Attempt int
 	Wait    string
+	// Restart says that the text streamed so far is discarded and the
+	// response starts over.
+	Restart bool
 }
 
 // Provider streams model responses.
@@ -202,6 +205,10 @@ type APIError struct {
 	Status    int
 	Message   string
 	Retryable bool
+	// Restartable marks a connection that broke during the response: the
+	// request can be sent again even after part of the answer streamed,
+	// if the consumer discards that part (Event.Restart).
+	Restartable bool
 }
 
 func (e *APIError) Error() string {

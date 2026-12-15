@@ -243,15 +243,19 @@ func (p *Provider) Stream(ctx context.Context, req *llm.Request, onEvent func(ll
 		}
 		lastErr = err
 		var apiErr *llm.APIError
-		retry := errors.As(err, &apiErr) && apiErr.Retryable
-		if emitted || !retry || ctx.Err() != nil || attempt == maxAttempts {
+		isAPI := errors.As(err, &apiErr)
+		// A connection that drops mid-answer is repeated from the start;
+		// the consumer discards what streamed (Restart).
+		restart := isAPI && emitted && apiErr.Restartable
+		retry := isAPI && (apiErr.Retryable || restart)
+		if (emitted && !restart) || !retry || ctx.Err() != nil || attempt == maxAttempts {
 			break
 		}
 		wait := time.Duration(attempt*attempt) * time.Second
 		if apiErr != nil && apiErr.Status == 429 {
 			wait *= 2
 		}
-		onEvent(llm.Event{Kind: llm.EventRetry, Attempt: attempt, Wait: wait.String()})
+		onEvent(llm.Event{Kind: llm.EventRetry, Attempt: attempt, Wait: wait.String(), Restart: restart})
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -375,7 +379,7 @@ func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, on
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: "stream: " + err.Error(), Retryable: !emitted}
+		return nil, emitted, &llm.APIError{Provider: p.o.ID, Message: "stream: " + err.Error(), Retryable: !emitted, Restartable: ctx.Err() == nil}
 	}
 
 	resp := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}, Usage: usage, Model: respModel}

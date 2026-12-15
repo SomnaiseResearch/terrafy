@@ -463,6 +463,11 @@ func (a *Agent) request(ctx context.Context) (*llm.Response, error) {
 		case llm.EventToolCallStart:
 			a.emit(Event{Kind: EvToolPending, CallID: ev.ToolCallID, ToolName: ev.ToolName})
 		case llm.EventRetry:
+			if ev.Restart {
+				a.emit(Event{Kind: EvStreamReset})
+				a.emit(Event{Kind: EvRetry, Text: fmt.Sprintf("The connection to the model dropped mid-answer; asking again in %s (attempt %d).", ev.Wait, ev.Attempt)})
+				return
+			}
 			a.emit(Event{Kind: EvRetry, Text: fmt.Sprintf("Model API busy, retrying in %s (attempt %d).", ev.Wait, ev.Attempt)})
 		}
 	})

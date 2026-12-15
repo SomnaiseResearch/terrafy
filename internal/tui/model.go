@@ -503,6 +503,9 @@ func (m model) handleEvent(ev agent.Event) (tea.Model, tea.Cmd) {
 	switch ev.Kind {
 	case agent.EvTurnStart:
 		m.streaming.Reset()
+	case agent.EvStreamReset:
+		m.streaming.Reset()
+		m.thinking.Reset()
 	case agent.EvTextDelta:
 		m.streaming.WriteString(ev.Text)
 	case agent.EvThinkingDelta:

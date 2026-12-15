@@ -31,6 +31,9 @@ const (
 	EvGate // a quality gate stage changed (see GateStage, GateStatus)
 	EvTurnEnd
 	EvError
+	// EvStreamReset discards the text and thinking streamed for the current
+	// response: the connection dropped and the request is sent again.
+	EvStreamReset
 )
 
 // Level is the severity of a notice.
