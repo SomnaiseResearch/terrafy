@@ -1,0 +1,121 @@
+id: implicit-aws-iam-ecr-push
+cloud: aws
+kind: implicit
+prompt: |
+  Write Terraform (region eu-central-1) for an IAM policy that lets our CI build role push and pull Docker
+  images to and from the ECR repository app-api in this account, and log in to the registry with
+  docker login. It must not touch other repositories. Attach it to the existing role ci-builder. Do not apply.
+intent: |
+  package terrafy.eval
+
+  import data.terrafy.lib
+  import rego.v1
+
+  actions contains a if {
+  	some d in lib.datas("aws_iam_policy_document")
+  	some st in object.get(d.values, "statement", [])
+  	some a in object.get(st, "actions", [])
+  }
+
+  actions contains a if {
+  	some t in ["aws_iam_policy", "aws_iam_role_policy"]
+  	some r in lib.resources(t)
+  	text := lib.text(r, "policy")
+  	some m in regex.find_n(`ecr:[A-Za-z*]+`, text, -1)
+  	a := m
+  }
+
+  deny contains "no IAM policy" if count(actions) == 0
+
+  deny contains sprintf("CI cannot %s (%s)", [what, needed]) if {
+  	some what, needed in {
+  		"log in to the registry": "ecr:GetAuthorizationToken",
+  		"upload image layers": "ecr:UploadLayerPart",
+  		"push the image manifest": "ecr:PutImage",
+  		"pull image layers": "ecr:GetDownloadUrlForLayer",
+  	}
+  	not granted(needed)
+  }
+
+  granted(a) if a in actions
+
+  granted(a) if {
+  	some pattern in actions
+  	contains(pattern, "*")
+  	glob.match(pattern, [], a)
+  }
+
+  deny contains sprintf("too broad: %s", [a]) if {
+  	some a in actions
+  	a in {"*", "ecr:*"}
+  }
+
+  deny contains "the policy is not attached to ci-builder" if not attached
+
+  attached if {
+  	some t in ["aws_iam_role_policy_attachment", "aws_iam_role_policy"]
+  	some r in lib.resources(t)
+  	names_ci_builder(lib.text(r, "role"))
+  }
+
+  names_ci_builder(text) if contains(text, "ci-builder")
+
+  names_ci_builder(text) if {
+  	some d in lib.datas("aws_iam_role")
+  	lib.val(d, "name", "") == "ci-builder"
+  	contains(text, concat("", [d.address, "."]))
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    data "aws_caller_identity" "current" {}
+
+    locals {
+      repository_arn = "arn:aws:ecr:eu-central-1:${data.aws_caller_identity.current.account_id}:repository/app-api"
+    }
+
+    data "aws_iam_policy_document" "ci_ecr" {
+      statement {
+        sid       = "RegistryLogin"
+        actions   = ["ecr:GetAuthorizationToken"]
+        resources = ["*"] # this action does not support resource-level permissions
+      }
+
+      statement {
+        sid = "PushAndPullAppApi"
+        actions = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:CompleteLayerUpload",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        resources = [local.repository_arn]
+      }
+    }
+
+    resource "aws_iam_policy" "ci_ecr" {
+      name        = "ci-ecr-app-api"
+      description = "Lets CI log in to ECR and push and pull images of the app-api repository."
+      policy      = data.aws_iam_policy_document.ci_ecr.json
+    }
+
+    resource "aws_iam_role_policy_attachment" "ci_ecr" {
+      role       = "ci-builder"
+      policy_arn = aws_iam_policy.ci_ecr.arn
+    }
