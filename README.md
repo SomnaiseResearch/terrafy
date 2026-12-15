@@ -44,6 +44,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - `tf_docs` fetches the registry documentation for the same version.
 - **A quality gate before every answer.** When a turn changed `.tf` files, Terrafy checks them with:
   - the provider schema and `terraform validate`;
+  - a destroy check: objects the change would destroy or replace, compared with the local state, the last commit or the start of the turn, with the `moved` blocks to add;
   - structure checks: version pins, typed and documented variables and outputs, no providers in child modules, naming;
   - an offline plan with mocked providers, which needs no credentials and works for every cloud;
   - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request);
@@ -53,7 +54,8 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **Security that serves the goal.**
   - 50 Rego policies run in process. Almost all of them implement a CIS Foundations Benchmark control; a few catch configurations the cloud rejects at apply time, such as an S3 ACL on a bucket that disables ACLs, and secrets or credentials written into the code. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
   - Functional errors come first and high findings block. Medium and low findings are suggestions.
-  - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix".
+  - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix". Secrets in code are the exception: they cannot be suppressed.
+  - Scanner ratings that would bend the design are calibrated, such as open egress, which Trivy rates critical.
 - **Honest fixes.** Suppressions need a reason, and findings that appear after a fix are flagged as possible regressions.
 - **Plans you can read.** `tf_plan` saves the plan and computes a rule-based blast radius:
   - deletes, and replacements with the attributes that force them;
@@ -63,10 +65,12 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - the monthly cost change when [Infracost](https://www.infracost.io) is installed.
 
   Without cloud credentials it plans offline against a local state file.
-- **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are the official AWS Emulator, Floci, moto and LocalStack. Real credentials are removed from the environment.
+- **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are Floci (the default), the official AWS Emulator, moto and LocalStack. Real credentials are removed from the environment.
 - **Read-only cloud context.** `cloud_context` uses the aws, az and gcloud CLIs to look up identities, inventories and single resources. This helps with imports and with references to existing infrastructure.
 - **Self-managed context.** After each turn the model sees a meter line. It prunes and summarizes its own history with a `context` tool; whatever it removes is archived and can be recalled by id, and emergency compaction is the fallback.
-- **Goals.** `/goal <what must be true>` or `--goal` keeps Terrafy working across turns until an independent check confirms the goal from evidence in the conversation, within a round budget.
+- **Goals.** `/goal <what must be true>` or `--goal` keeps Terrafy working across turns until an independent check confirms the goal from evidence in the conversation, within a round budget; `goal_model` lets a second model do that check.
+- **Pull request reviews.** `terrafy review` gates the modules a branch changed, warns about objects the branch would destroy, draws each module as a Mermaid graph, and comments on the pull request (`--post`, one comment that it updates).
+- **Terragrunt and HCP Terraform.** Terragrunt units are planned and validated with terragrunt; modules that run in HCP Terraform are marked for the agent.
 - **Sub-agents.** The `task` tool delegates exploration and independent reviews to sub-agents with a fresh context and read-only tools.
 - **A guide for every project.** `terrafy init` collects facts from the files (modules, backends, versions, conventions, tooling) and writes an `AGENTS.md` that Terrafy and other coding agents follow.
 - **Your choice of model.**
@@ -74,7 +78,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq, xAI, Together and Fireworks.
   - Local models through Ollama, LM Studio or vLLM.
 - **Extensible.**
-  - 18 built-in Terraform skills and custom slash commands.
+  - 19 built-in Terraform skills and custom slash commands.
   - Hooks compatible with Claude Code.
   - MCP servers, for example the HashiCorp Terraform MCP server.
   - Your own Rego policies.
