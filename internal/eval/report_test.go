@@ -57,3 +57,15 @@ func TestMarkdownDifferences(t *testing.T) {
 		t.Error("a task both variants passed is listed")
 	}
 }
+
+func TestMarkdownToolErrors(t *testing.T) {
+	rs := []Result{
+		{Task: "a", Variant: "full", Tools: map[string]int{"tf_plan": 2, "edit": 3}, ToolErrors: map[string]int{"tf_plan": 2},
+			ErrorSamples: map[string][]string{"tf_plan": {"Error: No valid credential sources found"}}},
+		{Task: "b", Variant: "full", Tools: map[string]int{"edit": 1}},
+	}
+	md := Markdown(rs, "m", time.Now())
+	if !strings.Contains(md, "## Tool errors") || !strings.Contains(md, "| full | tf_plan | 2 | 2 | Error: No valid credential sources found |") {
+		t.Fatalf("tool errors missing:\n%s", md)
+	}
+}

@@ -501,6 +501,10 @@ type Result struct {
 	AgentError string         `json:"agent_error,omitempty"`
 	Workspace  string         `json:"workspace"`
 	Tools      map[string]int `json:"tools"`
+	// ToolErrors counts failed tool calls per tool; ErrorSamples keeps the
+	// first line of the first few failures of each tool.
+	ToolErrors   map[string]int      `json:"tool_errors,omitempty"`
+	ErrorSamples map[string][]string `json:"error_samples,omitempty"`
 }
 
 // Summary aggregates results per variant.
@@ -634,6 +638,7 @@ func Markdown(results []Result, model string, started time.Time) string {
 			s.Tools/float64(runs), s.Seconds/float64(runs), s.Input/runs/1000, cachedPct, s.Output/runs/1000, cost)
 	}
 	b.WriteString(differences(results))
+	b.WriteString(toolErrors(results))
 	b.WriteString("\n## Per task\n\n| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	sorted := append([]Result(nil), results...)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -796,4 +801,67 @@ func firstReason(c Checks) string {
 		return "security: " + strings.Join(trimList(c.HighFindings, 2), ", ")
 	}
 	return "failed"
+}
+
+// toolErrors summarizes failed tool calls per variant and tool, with a
+// sample message: the cheapest place to find what wastes an agent's turns.
+func toolErrors(results []Result) string {
+	type agg struct {
+		calls, errors int
+		samples       []string
+	}
+	by := map[string]map[string]*agg{}
+	failed := false
+	for _, r := range results {
+		if by[r.Variant] == nil {
+			by[r.Variant] = map[string]*agg{}
+		}
+		for tool, n := range r.Tools {
+			a := by[r.Variant][tool]
+			if a == nil {
+				a = &agg{}
+				by[r.Variant][tool] = a
+			}
+			a.calls += n
+		}
+		for tool, n := range r.ToolErrors {
+			a := by[r.Variant][tool]
+			if a == nil {
+				a = &agg{}
+				by[r.Variant][tool] = a
+			}
+			a.errors += n
+			failed = true
+			for _, s := range r.ErrorSamples[tool] {
+				if len(a.samples) < 2 && s != "" {
+					a.samples = append(a.samples, s)
+				}
+			}
+		}
+	}
+	if !failed {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Tool errors\n\n| Variant | Tool | Errors | Calls | Example |\n|---|---|---|---|---|\n")
+	var variants []string
+	for v := range by {
+		variants = append(variants, v)
+	}
+	sort.Strings(variants)
+	for _, v := range variants {
+		var tools []string
+		for tool, a := range by[v] {
+			if a.errors > 0 {
+				tools = append(tools, tool)
+			}
+		}
+		sort.Slice(tools, func(i, j int) bool { return by[v][tools[i]].errors > by[v][tools[j]].errors })
+		for _, tool := range tools {
+			a := by[v][tool]
+			ex := strings.ReplaceAll(strings.Join(a.samples, " / "), "|", "/")
+			fmt.Fprintf(&b, "| %s | %s | %d | %d | %s |\n", v, tool, a.errors, a.calls, ex)
+		}
+	}
+	return b.String()
 }

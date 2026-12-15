@@ -250,6 +250,16 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		case agent.EvToolStart:
 			res.ToolCalls++
 			res.Tools[ev.ToolName]++
+		case agent.EvToolEnd:
+			if ev.Result != nil && ev.Result.IsError {
+				if res.ToolErrors == nil {
+					res.ToolErrors, res.ErrorSamples = map[string]int{}, map[string][]string{}
+				}
+				res.ToolErrors[ev.ToolName]++
+				if len(res.ErrorSamples[ev.ToolName]) < 3 {
+					res.ErrorSamples[ev.ToolName] = append(res.ErrorSamples[ev.ToolName], errorLine(ev.Result.Content))
+				}
+			}
 		case agent.EvNotice:
 			if strings.HasPrefix(ev.Text, "Quality gate") && strings.Contains(ev.Text, "found") {
 				res.GateRounds++
@@ -437,4 +447,19 @@ func prewarm(ctx context.Context, runner *terraform.Runner, workDir string, prog
 		}
 		_, _ = runner.InitScratch(ctx, dir, nil)
 	}
+}
+
+// errorLine is the first informative line of a tool error, shortened.
+func errorLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Planning failed.") || line == "plan failed:" {
+			continue
+		}
+		if len(line) > 160 {
+			line = line[:157] + "..."
+		}
+		return line
+	}
+	return ""
 }
