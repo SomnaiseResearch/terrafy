@@ -94,9 +94,14 @@ func (WebFetchTool) Describe(env *Env, input json.RawMessage) (Action, error) {
 }
 
 func isPrivateHost(h string) bool {
-	h = strings.ToLower(h)
-	if h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
 		return true
+	}
+	// Literal addresses, IPv6 and IPv4-mapped IPv6 included (::ffff:127.0.0.1).
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+			ip.IsUnspecified() || ip.IsInterfaceLocalMulticast()
 	}
 	for _, p := range []string{"127.", "10.", "192.168.", "169.254.", "0."} {
 		if strings.HasPrefix(h, p) {
@@ -464,8 +469,11 @@ var (
 	ddgMu      sync.Mutex
 	ddgLast    time.Time
 	ddgFailed  time.Time // last refusal or network failure
-	ddgResult  = regexp.MustCompile(`(?s)<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?(?:<a[^>]+class="result__snippet"[^>]*>(.*?)</a>)?`)
-	ddgBlockRE = regexp.MustCompile(`(?s)<div class="result results_links.*?</div>\s*</div>`)
+	ddgResult  = regexp.MustCompile(`(?s)<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>`)
+	ddgSnippet = regexp.MustCompile(`(?s)<(?:a|div)[^>]+class="result__snippet"[^>]*>(.*?)</(?:a|div)>`)
+	// ddgChallenge marks the page DuckDuckGo shows suspected bots.
+	ddgChallenge = regexp.MustCompile(`(?i)anomaly|bots use duckduckgo|captcha`)
+	ddgBlockRE   = regexp.MustCompile(`(?s)<div class="result results_links.*?</div>\s*</div>`)
 )
 
 // searchDuckDuckGo uses the HTML endpoint, which allows automated access in
@@ -494,11 +502,19 @@ func searchDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, err
 		ddgMu.Unlock()
 		return nil, errSearchUnavailable
 	}
-	if wait := time.Second - time.Since(ddgLast); wait > 0 {
-		time.Sleep(wait)
-	}
-	ddgLast = time.Now()
+	// Reserve the next slot (one query per second), then wait outside the
+	// lock, so parallel searches queue without blocking each other and a
+	// cancelled search stops waiting.
+	wait := max(time.Second-time.Since(ddgLast), 0)
+	ddgLast = time.Now().Add(wait)
 	ddgMu.Unlock()
+	if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	rs, err := queryDuckDuckGo(ctx, q, n)
 	if err != nil && ctx.Err() == nil {
 		ddgMu.Lock()
@@ -539,6 +555,10 @@ func queryDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, erro
 		blocks = []string{string(data)}
 	}
 	for _, block := range blocks {
+		snippet := ""
+		if sm := ddgSnippet.FindStringSubmatch(block); sm != nil {
+			snippet = sm[1]
+		}
 		for _, m := range ddgResult.FindAllStringSubmatch(block, -1) {
 			link := html.UnescapeString(m[1])
 			if u, err := url.Parse(link); err == nil {
@@ -552,11 +572,16 @@ func queryDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, erro
 			if strings.Contains(link, "duckduckgo.com/y.js") {
 				continue // ads
 			}
-			rs = append(rs, SearchResult{Title: strings.TrimSpace(stripTags(m[2])), URL: link, Snippet: strings.TrimSpace(stripTags(m[3]))})
+			rs = append(rs, SearchResult{Title: strings.TrimSpace(stripTags(m[2])), URL: link, Snippet: strings.TrimSpace(html.UnescapeString(stripTags(snippet)))})
+			snippet = "" // one snippet per result block
 			if len(rs) == n {
 				return rs, nil
 			}
 		}
+	}
+	if len(rs) == 0 && ddgChallenge.Match(data) {
+		// The challenge page also comes with HTTP 200: a refusal, not "no results".
+		return nil, fmt.Errorf("DuckDuckGo refused the automated query (challenge page)")
 	}
 	return rs, nil
 }
