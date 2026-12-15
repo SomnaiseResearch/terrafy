@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- TFY-AWS-027 notes databases and tables without deletion protection (RDS instances and clusters, DocumentDB,
+  DynamoDB), and TFY-AWS-028 flags an RDS database that nothing protects: no deletion protection and no final
+  snapshot, so a destroy also takes its automated backups.
 - The sandbox plans again after every apply. A configuration that converged plans no changes; whatever the second plan
   still changes is a perpetual diff that every later plan would show, and the agent gets each such resource with the
   changed attributes and the usual causes.
