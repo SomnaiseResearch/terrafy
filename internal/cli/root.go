@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
+	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/app"
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"github.com/SomnaiseResearch/terrafy/internal/buildinfo"
@@ -77,6 +78,9 @@ func newRoot() *cobra.Command {
 		SilenceErrors: true,
 		Version:       buildinfo.Get().String(),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := f.check(); err != nil {
+				return err
+			}
 			f.printSet = cmd.Flags().Changed("print")
 			prompt := strings.Join(args, " ")
 			if f.goal != "" && !f.printSet {
@@ -131,6 +135,22 @@ func newRoot() *cobra.Command {
 	}
 	cmd.SetContext(signalContext())
 	return cmd
+}
+
+// check rejects flag values the session would ignore, before the
+// interface, the trust question or the first-start setup appear.
+func (f *rootFlags) check() error {
+	var errs []error
+	if f.effort != "" {
+		errs = append(errs, oneOf("effort", f.effort, "low", "medium", "high", "xhigh", "max"))
+	}
+	if f.contextMode != "" {
+		errs = append(errs, oneOf("context", f.contextMode, agent.ContextSelf, agent.ContextAuto, agent.ContextOff))
+	}
+	if f.theme != "" {
+		errs = append(errs, oneOf("theme", f.theme, "auto", "dark", "light"))
+	}
+	return firstError(errs...)
 }
 
 // extraCommands are registered by other files of this package.

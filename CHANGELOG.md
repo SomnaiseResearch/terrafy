@@ -81,6 +81,8 @@ All notable changes to this project are documented here. The format follows
 - Flag values the commands do not take fail with the values they do take: `scan --format`, `--min-severity` and
   `--fail-on`, `graph --format`, `policy --profile` (`off` too, which would run nothing), `schema --kind` and
   `docs --section`.
+- `--effort`, `--context` and `--theme` fail with the values they take instead of starting with a value that is
+  ignored.
 
 ## [0.1.0] - 2026-12-15
 
