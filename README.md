@@ -179,6 +179,7 @@ terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
 terrafy plan --from plan.json                 # blast radius of an existing plan
 terrafy graph modules/network                 # dependency tree of a module
+terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
 terrafy init                                  # write AGENTS.md for this repository (uses a model)
 terrafy review --base origin/main             # gate the modules this branch changed, Markdown summary
 terrafy schema aws_s3_bucket_lifecycle_configuration

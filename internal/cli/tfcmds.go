@@ -558,9 +558,10 @@ func newMCPCmd() *cobra.Command {
 }
 
 func newGraphCmd() *cobra.Command {
-	return &cobra.Command{
+	var format string
+	cmd := &cobra.Command{
 		Use:   "graph [dir]",
-		Short: "Show the resources of a module as a dependency tree",
+		Short: "Show the resources of a module as a dependency tree (or as a Mermaid flowchart)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."
@@ -571,10 +572,16 @@ func newGraphCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if format == "mermaid" {
+				fmt.Print(graph.Mermaid(g))
+				return nil
+			}
 			lipgloss.Println(graph.Render(g, terminalWidth()))
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&format, "format", "tree", "tree or mermaid (a flowchart GitHub renders in Markdown)")
+	return cmd
 }
 
 func newInitCmd() *cobra.Command {

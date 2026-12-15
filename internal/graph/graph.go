@@ -189,3 +189,66 @@ func clip(s string, w int) string {
 	}
 	return lipgloss.NewStyle().MaxWidth(w).Render(s)
 }
+
+// Mermaid renders the graph as a Mermaid flowchart, which GitHub renders
+// in Markdown: one subgraph per provider, an edge from each object to what
+// it needs.
+func Mermaid(g *Graph) string {
+	ids := map[string]string{}
+	var addrs []string
+	for a := range g.Nodes {
+		addrs = append(addrs, a)
+	}
+	sort.Strings(addrs)
+	for i, a := range addrs {
+		ids[a] = fmt.Sprintf("n%d", i)
+	}
+	groups := map[string][]string{}
+	var names []string
+	for _, a := range addrs {
+		p := provider(g.Nodes[a])
+		if _, ok := groups[p]; !ok {
+			names = append(names, p)
+		}
+		groups[p] = append(groups[p], a)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString("flowchart LR\n")
+	for _, p := range names {
+		fmt.Fprintf(&b, "  subgraph %s[%q]\n", "g_"+mermaidID(p), p)
+		for _, a := range groups[p] {
+			n := g.Nodes[a]
+			label := a
+			switch n.Mode {
+			case "data":
+				fmt.Fprintf(&b, "    %s[/%q/]\n", ids[a], label)
+			case "module":
+				fmt.Fprintf(&b, "    %s[[%q]]\n", ids[a], label)
+			default:
+				fmt.Fprintf(&b, "    %s[%q]\n", ids[a], label)
+			}
+		}
+		b.WriteString("  end\n")
+	}
+	for _, a := range addrs {
+		for _, need := range g.Nodes[a].Needs {
+			if id, ok := ids[need]; ok {
+				fmt.Fprintf(&b, "  %s --> %s\n", ids[a], id)
+			}
+		}
+	}
+	return b.String()
+}
+
+func mermaidID(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	return b.String()
+}
