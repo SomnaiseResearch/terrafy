@@ -100,4 +100,6 @@ case ":$PATH:" in
 	printf 'Add it to your PATH: export PATH="%s:$PATH"\n' "$dir"
 	;;
 esac
-printf 'Terrafy needs terraform or tofu on the PATH; terrafy doctor shows what it found.\n'
+if ! command -v terraform > /dev/null 2>&1 && ! command -v tofu > /dev/null 2>&1; then
+	printf 'Terrafy needs terraform or tofu on the PATH; install one of them, then run terrafy doctor.\n'
+fi
