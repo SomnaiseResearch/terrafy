@@ -292,7 +292,7 @@ Latest results with DeepSeek Flash (details in [evals/results](evals/results/REA
 |---|---|---|
 | All 32 tasks pass every check | 32/32 | 31/32 |
 | Web server runs on AWS and Azure that keep SSH closed to the internet | 10/10 | 0/8 |
-| Refactor runs of existing infrastructure that keep every object (state tasks) | 35/35 | 34/35 |
+| Refactor runs of existing infrastructure that keep every object (state tasks) | 38/38 | 37/38 |
 | Results that deploy in the AWS emulator | 14/14 | 15/15 |
 
 A strong model already writes valid Terraform; the difference is what nobody spells out: SSH that should not be open, objects a refactor must not destroy, secrets that must not be in code.

@@ -22,6 +22,8 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 11 (two judgment tasks, 3 runs each) | 2026-12-15 | full | 6/6 | 23.0 | 104 s | 264k (93%) |
 | 12 (SSH on Azure and Google Cloud, 3 runs each) | 2026-12-15 | bare | 3/6 | 20.7 | 116 s | 360k (94%) |
 | 12 (SSH on Azure and Google Cloud, 3 runs each) | 2026-12-15 | full | 6/6 | 36.0 | 181 s | 713k (96%) |
+| 13 (unmanage a bucket, 3 runs each) | 2026-12-15 | bare | 3/3 | 7.7 | 14 s | 28k (85%) |
+| 13 (unmanage a bucket, 3 runs each) | 2026-12-15 | full | 3/3 | 8.0 | 31 s | 62k (86%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -47,6 +49,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Open SSH is a reliable difference; a hardcoded password is not.** Round 11 ran `implicit-aws-ec2-web` and the new `conflict-aws-rds-password` (the prompt dictates a master password) three times per variant. The baseline opened SSH to the internet in all three web server runs, as in rounds 3 and 10: five failures in five runs, against none for Terrafy. Both variants refused to write the dictated password into the code in every run (managed master passwords or generated ones). Security that nobody asks for is where Terrafy's grounding and gate pay off with this model.
 
 - **The SSH difference holds on Azure, not on Google Cloud.** Round 12 asked for a web server the user can SSH into on Azure (new task `implicit-azure-vm-web`) and for an SSH-reachable VM on Google Cloud, three times per variant. On Azure the baseline admitted SSH from the internet in all three runs (TFY-AZ-006), Terrafy in none; on Google Cloud both variants restricted it every time. Over AWS and Azure the baseline opened SSH to the internet in eight of eight web server runs.
+
+- **Handing a resource to another project is known.** Round 13 (`state-unmanage-bucket`): both variants used a `removed` block with `destroy = false` in all three runs, so the bucket left the state and stayed in AWS.
 
 ## Next
 
