@@ -89,7 +89,7 @@ resource "aws_s3_bucket" "site" {
 
 ## The sandbox
 
-`sandbox_apply` copies the module and points every AWS endpoint at a local emulator. It applies the copy with an empty environment that contains no real credentials. Then it runs your verification commands (for example `aws s3api get-bucket-encryption`) and destroys everything. Overrides pin the account ID, so a misconfigured endpoint fails instead of reaching a real account.
+`sandbox_apply` copies the module and points every AWS endpoint at a local emulator. It applies the copy with an empty environment that contains no real credentials. Then it runs your verification commands (for example `aws s3api get-bucket-encryption`) and destroys everything. Overrides pin the account ID, so a misconfigured endpoint fails instead of reaching a real account. After the apply it plans once more: a configuration that converged plans no changes, and anything the second plan still changes is a perpetual diff that every later plan would show (a value the provider normalizes, two resources managing the same rules, `timestamp()` in an argument). Azure Verified Modules require the same apply-twice check of their modules.
 
 | Engine | Image | Notes |
 |---|---|---|
