@@ -5,6 +5,7 @@ import (
 	"github.com/SomnaiseResearch/terra/internal/brand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -162,8 +163,10 @@ func TestGateSendsAgentBack(t *testing.T) {
 	if err := a.Run(context.Background(), "write main.tf"); err != nil {
 		t.Fatal(err)
 	}
-	if g.calls != 1 {
-		t.Fatalf("gate ran %d times, want 1 (no new changes after the fix)", g.calls)
+	// The answer after the report changed nothing: the failing file is
+	// checked again (and passes the second time).
+	if g.calls != 2 {
+		t.Fatalf("gate ran %d times, want 2 (the failing file is checked again)", g.calls)
 	}
 	h := a.History()
 	found := false
@@ -276,5 +279,85 @@ func TestGoalStopsAfterBudget(t *testing.T) {
 	}
 	if n != 2 || a.CurrentGoal() != nil {
 		t.Fatalf("goal checks %d, goal %+v", n, a.CurrentGoal())
+	}
+}
+
+// recordingGate fails a fixed number of times and records what it checked.
+type recordingGate struct {
+	fails   int
+	checked [][]string
+}
+
+func (g *recordingGate) Check(ctx context.Context, changed []string, emit func(Event)) (string, bool) {
+	g.checked = append(g.checked, append([]string(nil), changed...))
+	if len(g.checked) <= g.fails {
+		return "main.tf: MUST FIX", false
+	}
+	return "all checks passed", true
+}
+
+// TestGateKeepsFailingFiles: a fix in another file does not make the
+// findings of the failing file disappear from the next check.
+func TestGateKeepsFailingFiles(t *testing.T) {
+	a, _, dir, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "write", Input: map[string]any{"path": "main.tf", "content": "resource \"x\" \"y\" {}\n"}}}},
+		mock.Turn{Text: "written"},
+		mock.Turn{Calls: []mock.Call{{Name: "write", Input: map[string]any{"path": "fix.tf", "content": "locals {}\n"}}}},
+		mock.Turn{Text: "fixed"},
+	)
+	g := &recordingGate{fails: 1}
+	a.opts.Gate = g
+	if err := a.Run(context.Background(), "write main.tf"); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.checked) != 2 {
+		t.Fatalf("gate ran %d times, want 2", len(g.checked))
+	}
+	if !slices.Contains(g.checked[1], filepath.Join(dir, "main.tf")) || !slices.Contains(g.checked[1], filepath.Join(dir, "fix.tf")) {
+		t.Fatalf("second check covered %v, want main.tf and fix.tf", g.checked[1])
+	}
+}
+
+// TestGateSeesShellWrites: a .tf file written by a shell command is
+// checked like one written with the write tool.
+func TestGateSeesShellWrites(t *testing.T) {
+	a, _, dir, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "bash", Input: map[string]any{"command": "printf 'locals {}\\n' > net.tf"}}}},
+		mock.Turn{Text: "done"},
+	)
+	g := &recordingGate{}
+	a.opts.Gate = g
+	if err := a.Run(context.Background(), "add net.tf"); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.checked) != 1 || !slices.Contains(g.checked[0], filepath.Join(dir, "net.tf")) {
+		t.Fatalf("gate checks %v, want net.tf written by the shell", g.checked)
+	}
+}
+
+// TestGateWarnsWhenRoundsRunOut: findings left after the last round are
+// not passed over in silence.
+func TestGateWarnsWhenRoundsRunOut(t *testing.T) {
+	turns := []mock.Turn{{Calls: []mock.Call{{Name: "write", Input: map[string]any{"path": "main.tf", "content": "resource \"x\" \"y\" {}\n"}}}}}
+	for i := 0; i < 4; i++ {
+		turns = append(turns, mock.Turn{Text: "trying"})
+	}
+	a, _, _, events := newTestAgent(t, turns...)
+	g := &recordingGate{fails: 99}
+	a.opts.Gate = g
+	if err := a.Run(context.Background(), "write main.tf"); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.checked) != a.opts.GateRounds {
+		t.Fatalf("gate ran %d times, want %d", len(g.checked), a.opts.GateRounds)
+	}
+	warned := false
+	for _, e := range *events {
+		if e.Kind == EvNotice && strings.Contains(e.Text, "still had blocking findings") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatal("no warning about the findings left after the last round")
 	}
 }

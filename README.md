@@ -54,7 +54,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request);
   - optionally a deployment of AWS root modules in the local sandbox, applied and destroyed again (`gate.deploy`).
 
-  The interface shows the stages live. Terrafy keeps working until blocking findings are fixed, for at most three rounds by default.
+  The interface shows the stages live. Terrafy keeps working until blocking findings are fixed, for at most three rounds by default, and says so when findings remain. Files written by shell commands, sub-agents and MCP tools are checked too, and a file that failed a check is checked again until it passes.
 - **Security that serves the goal.**
   - 53 Rego policies run in process. 42 of them implement a CIS Foundations Benchmark control; the others catch configurations the cloud rejects at apply time (an S3 ACL on a bucket that disables ACLs), secrets or credentials written into the code, roles anyone can assume, and authoritative IAM resources that remove grants made elsewhere. Trivy, Checkov, KICS and TFLint join when installed, and their findings are merged.
   - IAM action names are checked against the AWS service reference, so an invented action such as `s3:DeleteBucketOwnershipControls` (an API operation; the action is `s3:PutBucketOwnershipControls`) is caught before it fails with AccessDenied. `aws_iam_actions` looks actions up while the agent writes the policy.

@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/SomnaiseResearch/terra/internal/brand"
+	"io/fs"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/SomnaiseResearch/terra/internal/brand"
 	"github.com/SomnaiseResearch/terra/internal/llm"
 	"github.com/SomnaiseResearch/terra/internal/permission"
 	"github.com/SomnaiseResearch/terra/internal/tools"
@@ -63,6 +66,9 @@ type Agent struct {
 	running   bool
 	changed   map[string]bool
 	gateRound int
+	// gateFailed holds the files of the last failed gate check of this
+	// turn: they are checked again until the gate passes.
+	gateFailed []string
 	pending   []ContextEdit
 	goal      *Goal
 	archive   map[string]string // pruned outputs and summarized messages, for recall
@@ -202,6 +208,20 @@ func (a *Agent) SetGate(g Gate) {
 	a.opts.Gate = g
 }
 
+// gate returns the current quality gate; /gate may change it while a
+// turn runs.
+func (a *Agent) gate() Gate {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts.Gate
+}
+
+func (a *Agent) contextMode() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts.ContextMode
+}
+
 // Approver returns the current approver.
 func (a *Agent) Approver() Approver {
 	a.mu.Lock()
@@ -276,6 +296,7 @@ func (a *Agent) Run(ctx context.Context, prompt string) error {
 	}
 	a.running = true
 	a.gateRound = 0
+	a.gateFailed = nil
 	a.changed = map[string]bool{}
 	a.mu.Unlock()
 	defer func() {
@@ -387,23 +408,32 @@ func (a *Agent) loop(ctx context.Context) error {
 		}
 
 		if len(calls) == 0 {
-			if a.opts.Gate != nil && a.gateRound < a.opts.GateRounds {
-				if files := a.changedFiles(); len(files) > 0 {
+			if gate := a.gate(); gate != nil {
+				// Files that failed the last check are checked again with
+				// the new changes, also when the answer changed nothing.
+				files := a.gateFiles()
+				switch {
+				case len(files) > 0 && a.gateRound < a.opts.GateRounds:
 					a.gateRound++
-					report, pass := a.opts.Gate.Check(ctx, files, a.emit)
+					report, pass := gate.Check(ctx, files, a.emit)
 					if ctx.Err() != nil {
 						a.emit(Event{Kind: EvTurnEnd, StopReason: llm.StopOther, Text: "interrupted"})
 						return nil
 					}
 					a.clearChanged()
 					if !pass {
+						a.gateFailed = files
 						a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("Quality gate found issues (round %d of %d); "+brand.Name+" keeps working.", a.gateRound, a.opts.GateRounds)})
 						a.append(llm.UserText("<quality-gate>\n" + report + "\n</quality-gate>\nFix these findings before you finish. If a finding is intended or a false positive, add a short justification instead (for scanners, an inline skip comment with the reason)."))
 						continue
 					}
+					a.gateFailed = nil
 					if report != "" {
 						a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: "Quality gate passed."})
 					}
+				case len(a.gateFailed) > 0:
+					a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: fmt.Sprintf("The quality gate still had blocking findings after %d rounds, and the last changes were not checked. Review the findings above before you apply.", a.opts.GateRounds)})
+					a.gateFailed = nil
 				}
 			}
 			if a.opts.Hooks != nil {
@@ -420,7 +450,7 @@ func (a *Agent) loop(ctx context.Context) error {
 		}
 
 		results := a.runTools(ctx, calls)
-		if a.opts.ContextMode == ContextSelf {
+		if a.contextMode() == ContextSelf {
 			results = append(results, llm.Part{Kind: llm.PartText, Text: a.meterLine(results)})
 		}
 		a.append(llm.Message{Role: llm.RoleUser, Parts: results})
@@ -669,9 +699,17 @@ func (a *Agent) execute(ctx context.Context, call llm.Part, tool tools.Tool, inp
 	env := a.opts.Env.WithCall(call.ToolCallID)
 	action, _ := tool.Describe(env, input)
 	a.emit(Event{Kind: EvToolStart, CallID: call.ToolCallID, ToolName: call.ToolName, Input: input, Action: &action})
+	start := time.Now()
 	res := safeRun(ctx, tool, env, input)
 	for _, path := range res.Changed {
 		a.markChanged(path)
+	}
+	// Shell commands, sub-agents and MCP tools report no changes: find the
+	// Terraform files they wrote, so the gate checks those too.
+	if len(res.Changed) == 0 && writesUnreported(call.ToolName) {
+		for _, path := range touchedTerraform(env.Root, start.Add(-2*time.Second)) {
+			a.markChanged(path)
+		}
 	}
 	content := res.Content
 	if a.opts.Hooks != nil {
@@ -718,6 +756,59 @@ func (a *Agent) changedFiles() []string {
 	for p := range a.changed {
 		out = append(out, p)
 	}
+	return out
+}
+
+// gateFiles returns the changed files and those that failed the last
+// gate check.
+func (a *Agent) gateFiles() []string {
+	files := a.changedFiles()
+	for _, f := range a.gateFailed {
+		if !slices.Contains(files, f) {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+// writesUnreported reports whether a tool can change files without
+// listing them in its result.
+func writesUnreported(tool string) bool {
+	return tool == "bash" || tool == "task" || strings.HasPrefix(tool, "mcp__")
+}
+
+// touchedTerraform returns the Terraform files below root modified since
+// a time. It skips hidden directories, .terraform among them, and stops
+// after 50,000 entries.
+func touchedTerraform(root string, since time.Time) []string {
+	if root == "" {
+		return nil
+	}
+	var out []string
+	seen := 0
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > 50000 {
+			return filepath.SkipAll
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if p != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(name, ".tf") && !strings.HasSuffix(name, ".tf.json") && !strings.HasSuffix(name, ".tftest.hcl") {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && !info.ModTime().Before(since) {
+			out = append(out, p)
+		}
+		return nil
+	})
 	return out
 }
 
