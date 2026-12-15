@@ -163,6 +163,11 @@ func (t SandboxTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
 	}
+	switch in.Op {
+	case "status", "start", "stop":
+	default:
+		return tools.Errorf("unknown operation %q: use status, start or stop", in.Op)
+	}
 	name := in.Engine
 	if name == "" {
 		name = t.E.Cfg.Sandbox.Engine

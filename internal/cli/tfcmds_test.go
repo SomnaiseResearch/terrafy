@@ -140,3 +140,12 @@ func TestInvalidFlagValues(t *testing.T) {
 		}
 	}
 }
+
+// TestSandboxRefusesUnknownOperation: an unknown operation is an error
+// that names the valid ones, not the status table.
+func TestSandboxRefusesUnknownOperation(t *testing.T) {
+	_, err := runCmd(t, newSandboxCmd(), "restart")
+	if err == nil || err.Error() != `unknown operation "restart": use status, up or down` {
+		t.Fatalf("got %v", err)
+	}
+}

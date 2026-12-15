@@ -542,6 +542,9 @@ func newSandboxCmd() *cobra.Command {
 			if len(args) > 0 {
 				op = args[0]
 			}
+			if !slices.Contains([]string{"status", "up", "start", "down", "stop"}, op) {
+				return fmt.Errorf("unknown operation %q: use status, up or down", op)
+			}
 			eng, err := sandbox.Resolve(engine)
 			if err != nil {
 				return err

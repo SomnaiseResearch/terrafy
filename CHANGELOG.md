@@ -85,6 +85,8 @@ All notable changes to this project are documented here. The format follows
   ignored.
 - A mistyped command such as `terrafy chek` fails with `unknown command "chek"; did you mean check?` instead of
   starting the interface with it as the prompt. Prompts of several words work as before.
+- `terrafy sandbox <unknown>` and `/sandbox <unknown>` fail with the valid operations instead of showing the status
+  of the emulators.
 
 ## [0.1.0] - 2026-12-15
 
