@@ -51,6 +51,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(SandboxTool{e})
 	a.Tools.Add(CloudTool{e})
 	a.Tools.Add(ImportDiscoverTool{e})
+	a.Tools.Add(IAMActionsTool{e})
 	a.Env.PostWrite = e.PostWrite
 	a.SetGate(gate)
 	a.Facts.Scanners = scan.Installed()

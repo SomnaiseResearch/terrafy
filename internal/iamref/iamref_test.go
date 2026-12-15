@@ -157,3 +157,28 @@ resource "aws_wafv2_web_acl" "acl" {
 		t.Errorf("condition keys or WAF actions taken for IAM actions:\n%s", text)
 	}
 }
+
+func TestLookup(t *testing.T) {
+	srv := fakeReference(t)
+	old := BaseURL
+	BaseURL = srv.URL + "/"
+	defer func() { BaseURL = old }()
+	ref := New(t.TempDir())
+	text, err := ref.Lookup(context.Background(), "s3", "Object$", []string{"DeleteBucketOwnershipControls", "GetObject", "Nope"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"s3: 2 of 4 actions match", "s3:GetObject  Read", "s3:PutObject  Read",
+		"DeleteBucketOwnershipControls -> s3:PutBucketOwnershipControls",
+		"GetObject -> s3:GetObject (an action of the same name)",
+		"Nope -> not an operation of s3",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	if _, err := ref.Lookup(context.Background(), "s4", "", nil); err == nil {
+		t.Error("unknown prefix accepted")
+	}
+}

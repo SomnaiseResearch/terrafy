@@ -44,6 +44,16 @@ type Service struct {
 	Prefix  string
 	actions map[string]string   // lower-case name -> canonical name
 	ops     map[string][]string // lower-case operation -> authorized actions
+	opNames map[string]string   // lower-case operation -> canonical name
+	details map[string]Action   // lower-case name -> details
+}
+
+// Action describes one IAM action.
+type Action struct {
+	Name          string
+	Access        string   // Read, Write, List, Tagging or Permissions management
+	Resources     []string // resource types it applies to; none means "*"
+	ConditionKeys []string
 }
 
 // New returns a Ref that caches under cacheDir.
@@ -131,7 +141,19 @@ func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
 	}
 	var raw struct {
 		Actions []struct {
-			Name string `json:"Name"`
+			Name                string   `json:"Name"`
+			ActionConditionKeys []string `json:"ActionConditionKeys"`
+			Annotations         struct {
+				Properties struct {
+					IsList                 bool `json:"IsList"`
+					IsPermissionManagement bool `json:"IsPermissionManagement"`
+					IsTaggingOnly          bool `json:"IsTaggingOnly"`
+					IsWrite                bool `json:"IsWrite"`
+				} `json:"Properties"`
+			} `json:"Annotations"`
+			Resources []struct {
+				Name string `json:"Name"`
+			} `json:"Resources"`
 		} `json:"Actions"`
 		Operations []struct {
 			Name              string `json:"Name"`
@@ -144,11 +166,29 @@ func (r *Ref) service(ctx context.Context, prefix string) (*Service, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("service reference for %s: %w", prefix, err)
 	}
-	s := &Service{Prefix: prefix, actions: map[string]string{}, ops: map[string][]string{}}
+	s := &Service{Prefix: prefix, actions: map[string]string{}, ops: map[string][]string{}, opNames: map[string]string{}, details: map[string]Action{}}
 	for _, a := range raw.Actions {
 		s.actions[strings.ToLower(a.Name)] = a.Name
+		p := a.Annotations.Properties
+		access := "Read"
+		switch {
+		case p.IsPermissionManagement:
+			access = "Permissions management"
+		case p.IsTaggingOnly:
+			access = "Tagging"
+		case p.IsList:
+			access = "List"
+		case p.IsWrite:
+			access = "Write"
+		}
+		act := Action{Name: a.Name, Access: access, ConditionKeys: a.ActionConditionKeys}
+		for _, r := range a.Resources {
+			act.Resources = append(act.Resources, r.Name)
+		}
+		s.details[strings.ToLower(a.Name)] = act
 	}
 	for _, o := range raw.Operations {
+		s.opNames[strings.ToLower(o.Name)] = o.Name
 		for _, a := range o.AuthorizedActions {
 			s.ops[strings.ToLower(o.Name)] = append(s.ops[strings.ToLower(o.Name)], a.Service+":"+a.Name)
 		}
@@ -299,4 +339,69 @@ func unique(s []string) []string {
 		}
 	}
 	return out
+}
+
+// Lookup describes a service's actions for writing a policy: the actions
+// whose names match (a case-insensitive regular expression; empty lists
+// all), and the actions that authorize the named API operations.
+func (r *Ref) Lookup(ctx context.Context, prefix, match string, operations []string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.loadIndex(ctx); err != nil {
+		return "", err
+	}
+	prefix = strings.ToLower(prefix)
+	svc, err := r.service(ctx, prefix)
+	if err != nil {
+		return "", err
+	}
+	if svc == nil {
+		return "", fmt.Errorf("AWS has no service with the prefix %q", prefix)
+	}
+	var re *regexp.Regexp
+	if match != "" {
+		if re, err = regexp.Compile("(?i)" + match); err != nil {
+			return "", fmt.Errorf("match: %w", err)
+		}
+	}
+	var b strings.Builder
+	var names []string
+	for _, a := range svc.details {
+		if re == nil || re.MatchString(a.Name) {
+			names = append(names, a.Name)
+		}
+	}
+	sort.Strings(names)
+	if len(operations) == 0 || match != "" {
+		fmt.Fprintf(&b, "%s: %d of %d actions", prefix, len(names), len(svc.details))
+		if match != "" {
+			fmt.Fprintf(&b, " match %q", match)
+		}
+		b.WriteString(" (AWS service authorization reference). Action, access level, resource types:\n")
+		for i, n := range names {
+			if i == 200 {
+				fmt.Fprintf(&b, "... and %d more; narrow the match\n", len(names)-200)
+				break
+			}
+			a := svc.details[strings.ToLower(n)]
+			res := strings.Join(a.Resources, ", ")
+			if res == "" {
+				res = "* (no resource-level permissions)"
+			}
+			fmt.Fprintf(&b, "  %s:%s  %s  %s\n", prefix, a.Name, a.Access, res)
+		}
+	}
+	if len(operations) > 0 {
+		b.WriteString("API operations and the actions that authorize them:\n")
+		for _, op := range operations {
+			if auth := svc.ops[strings.ToLower(op)]; len(auth) > 0 {
+				fmt.Fprintf(&b, "  %s -> %s\n", svc.opNames[strings.ToLower(op)], strings.Join(unique(auth), ", "))
+			} else if a, ok := svc.details[strings.ToLower(op)]; ok {
+				fmt.Fprintf(&b, "  %s -> %s:%s (an action of the same name)\n", op, prefix, a.Name)
+			} else {
+				fmt.Fprintf(&b, "  %s -> not an operation of %s\n", op, prefix)
+			}
+		}
+	}
+	return b.String(), nil
 }
