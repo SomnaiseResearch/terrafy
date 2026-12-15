@@ -226,6 +226,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		tools.GlobTool{}, tools.GrepTool{}, tools.LsTool{},
 		tools.BashTool{AllowApply: cfg.Target == "cloud"},
 		tools.TodoTool{},
+		tools.GitHubTool{},
 	)
 	a.RefreshWebTools()
 	if o.Interactive {

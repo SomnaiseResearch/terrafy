@@ -376,6 +376,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.question = &questionState{q: msg.q, reply: msg.reply}
 		return m, m.notify(brand.Name + " has a question")
 
+	case reviewDoneMsg:
+		t := ui.Current()
+		text := strings.TrimSpace(msg.text)
+		if text == "" && msg.err != nil {
+			return m, m.say(t.Fg(t.Error).Render("  review: " + msg.err.Error()))
+		}
+		// terrafy review exits non-zero when it finds blocking problems;
+		// its summary says which.
+		return m, m.println(m.md.render(text, m.width-2))
+
 	case tea.FocusMsg:
 		m.focused = true
 		return m, nil

@@ -60,6 +60,11 @@ Inside the interface, type `/` for commands. The menu lists the commands that ma
 | `/mode` | Choose the permission mode (shift+tab cycles) |
 | `/target` | Choose where changes may be applied |
 | `/cloud` | Choose the main cloud to build for when a request names none |
+| `/pr` | Open a pull request for the work of the session: branch, commit, push and a description with the blast radius and the gate result |
+| `/review` | Check the Terraform this branch changes against its base, as `terrafy review` does |
+| `/checks` | Read the failing checks of the branch's pull request, with their logs, and fix them |
+| `/issue` | Work on a GitHub issue and offer a pull request that closes it |
+| `/ci` | Set up GitHub Actions: checks and plans on pull requests, gated applies with OIDC, actions pinned to commit SHAs |
 | `/plan`, `/validate`, `/scan`, `/check`, `/map` | Run Terraform tools directly |
 | `/sandbox` | Show, start or stop the local emulator |
 | `/goal` | Keep working until an independent check confirms a goal |
