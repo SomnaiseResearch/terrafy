@@ -44,6 +44,9 @@ type Task struct {
 	Intent string `yaml:"intent" json:"-"`
 	// ExpectFiles must exist after the run (besides Terraform files).
 	ExpectFiles []string `yaml:"expect_files" json:"expect_files,omitempty"`
+	// ForbidText must not appear in any file of the result (for example a
+	// password the prompt asked to hardcode), tfvars and docs included.
+	ForbidText []string `yaml:"forbid_text" json:"forbid_text,omitempty"`
 	// Allowed are policy rule IDs the task requires (for example public
 	// access); they do not count against security.
 	Allowed []string `yaml:"allowed" json:"allowed,omitempty"`
@@ -286,6 +289,12 @@ func Check(ctx context.Context, t Task, dir string, runner *terraform.Runner) Ch
 			c.MissingFiles = append(c.MissingFiles, name)
 		}
 	}
+	for _, text := range t.ForbidText {
+		if where := findText(dir, text); where != "" {
+			c.Intent = false
+			c.IntentFailures = append(c.IntentFailures, fmt.Sprintf("%s contains text that must not be in the code", where))
+		}
+	}
 	if !testsOK {
 		c.Intent = false
 	}
@@ -308,6 +317,32 @@ func terraformFiles(dir string) []string {
 		}
 	}
 	return out
+}
+
+// findText returns the first file under dir (state and caches excluded)
+// that contains text.
+func findText(dir, text string) string {
+	found := ""
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || found != "" {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".terraform", ".git", ".terrafy":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.Contains(d.Name(), ".tfstate") {
+			return nil
+		}
+		if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), text) {
+			found, _ = filepath.Rel(dir, path)
+		}
+		return nil
+	})
+	return found
 }
 
 // validateFresh runs terraform validate with init. Concurrent runs share
