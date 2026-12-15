@@ -55,6 +55,7 @@ Every tool call becomes an `Action` before it runs. `bash` commands are parsed w
 | Safe | `terraform validate`, `ls`, `git diff`, `aws s3 ls` | Runs without asking |
 | Normal | file edits, `terraform init`, `terraform plan`, network fetches | Asks in `default` mode, allowed by rules or `auto` mode |
 | Outside the project | files outside the project root, commands that name such paths | Always asks, also in `auto` mode, unless a rule allows it |
+| Secrets in shell commands | `cat terraform.tfstate`, `terraform state pull`, `terraform output -json` | Always asks, also in `auto` mode; allow rules do not lift it (file tools refuse protected files outright) |
 | Dangerous | `terraform state rm`, cloud deletes, a plan that runs `data "external"` programs | Always asks, also in `auto` mode |
 | Forbidden | `terraform apply` outside the `cloud` target, `rm -rf /`, writes to protected paths | Refused |
 
