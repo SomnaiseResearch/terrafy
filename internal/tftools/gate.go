@@ -327,6 +327,13 @@ func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Even
 		}
 		report.WriteString(text)
 	}
+	// The root modules that use a changed module: where the change lands.
+	if text, ok := g.checkCallers(ctx, dirs, emit); text != "" {
+		report.WriteString(text)
+		if !ok {
+			pass = false
+		}
+	}
 	return report.String(), pass
 }
 
