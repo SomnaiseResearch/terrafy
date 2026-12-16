@@ -199,3 +199,34 @@ func orAny(t string) string {
 	}
 	return strings.Join(strings.Fields(t), " ")
 }
+
+// AffectedRoots returns the root modules that are among dirs or call one
+// of them, directly or through other modules of the workspace, sorted.
+// Root modules without any resource, module call or data source are left
+// out.
+func (ws *Workspace) AffectedRoots(dirs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	var visit func(dir string)
+	visit = func(dir string) {
+		if seen[dir] {
+			return
+		}
+		seen[dir] = true
+		m := ws.Find(dir)
+		if m == nil {
+			return
+		}
+		if m.Root && len(m.Resources)+len(m.ModuleCalls)+len(m.DataSources) > 0 {
+			out = append(out, dir)
+		}
+		for _, c := range ws.CallersOf(dir) {
+			visit(c.Module.Dir)
+		}
+	}
+	for _, d := range dirs {
+		visit(filepath.Clean(d))
+	}
+	sort.Strings(out)
+	return out
+}

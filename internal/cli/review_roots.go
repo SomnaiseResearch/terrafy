@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/SomnaiseResearch/terrafy/internal/gitrev"
@@ -19,32 +18,13 @@ import (
 // modules that are roots, and the roots that call a changed module,
 // directly or through other modules of the repository.
 func affectedRoots(ws *terraform.Workspace, dirs []string, deleted map[string][]string) []string {
-	seen := map[string]bool{}
-	var out []string
-	var visit func(dir string)
-	visit = func(dir string) {
-		if seen[dir] {
-			return
-		}
-		seen[dir] = true
-		m := ws.Find(dir)
-		if m == nil {
-			return
-		}
-		if m.Root && len(m.Resources)+len(m.ModuleCalls)+len(m.DataSources) > 0 {
-			out = append(out, dir)
-		}
-		for _, c := range ws.CallersOf(dir) {
-			visit(c.Module.Dir)
-		}
-	}
+	var kept []string
 	for _, d := range dirs {
 		if _, gone := deleted[d]; !gone {
-			visit(d)
+			kept = append(kept, d)
 		}
 	}
-	sort.Strings(out)
-	return out
+	return ws.AffectedRoots(kept)
 }
 
 // rootSections writes, for each root module the branch changes, what it
