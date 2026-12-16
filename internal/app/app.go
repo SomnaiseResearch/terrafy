@@ -150,11 +150,15 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	}
 
 	// Model and provider.
+	// Models listed in earlier runs: their context windows and prices.
+	providers.LoadModelCache(a.Home)
 	modelKey := o.Model
 	if modelKey == "" {
-		if modelKey, err = providers.DefaultModel(cfg); err != nil {
-			return nil, err
-		}
+		modelKey = cfg.Model
+	}
+	if modelKey == "" {
+		// No default model: the user chooses (the interface asks first).
+		return nil, providers.NoModelError(ctx, cfg)
 	}
 	if err := a.SetModel(modelKey); err != nil {
 		return nil, err
@@ -386,7 +390,7 @@ func (a *App) ResolveModel(key string) (llm.Provider, llm.ModelInfo, string, err
 		if p, ok := llm.Presets[provID]; ok && p.DefaultModel != "" {
 			modelID = p.DefaultModel
 		} else {
-			return nil, llm.ModelInfo{}, "", fmt.Errorf("model %q: missing model id", key)
+			return nil, llm.ModelInfo{}, "", fmt.Errorf("model %q: name the model too, as %s/<model>; terrafy models %s lists them", key, provID, provID)
 		}
 	}
 	prov, err := providers.Build(a.Cfg, provID)

@@ -5,8 +5,8 @@ inputs:
     description: The model provider's API key, from a repository secret
     required: true
   model:
-    description: The model as provider/model
-    default: anthropic/claude-opus-5-5
+    description: The model as provider/model, for example anthropic/claude-opus-5-5 or openrouter/qwen/qwen3-coder (Terrafy has no default model)
+    required: true
   trigger:
     description: The phrase in a comment that calls Terrafy
     default: "@terrafy"

@@ -39,7 +39,7 @@ It can never switch the quality gate or the policy engine off, disable scanners 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `model` | detected | Main model as `provider/model`, e.g. `anthropic/claude-opus-5-5` or `deepseek/deepseek-flash`. Without it, Terrafy picks the first provider with a key in the environment. |
+| `model` | none | Main model as `provider/model`, e.g. `anthropic/claude-opus-5-5`, `openrouter/qwen/qwen3-coder` or `ollama/<name>`. There is no default model: the interface asks on first start, from the models your keys and local servers offer, and saves the choice here; `terrafy -p` and the other commands need this key or `--model`. `terrafy models` lists what is available. |
 | `small_model` | none | Cheaper model for explore sub-agents. Reviews and the main conversation always use `model`. |
 | `goal_model` | none | A second model that judges `/goal` and `--goal` from a plain transcript of the session, so the check does not grade its own work. Without it the main model checks, with its prompt cache. |
 | `effort` | `high` | Reasoning effort: `low`, `medium`, `high`, `xhigh` or `max`, clamped to what the model supports |
@@ -49,7 +49,7 @@ It can never switch the quality gate or the policy engine off, disable scanners 
 
 ## `[providers.<id>]`
 
-Built-in providers are `anthropic`, `openai`, `deepseek`, `openrouter`, `gemini`, `mistral`, `groq`, `xai`, `together`, `fireworks`, `ollama`, `lmstudio` and `vllm`. They work with their usual environment variable, for example `ANTHROPIC_API_KEY` or `DEEPSEEK_API_KEY`. Anthropic also accepts `ANTHROPIC_AUTH_TOKEN` and profiles created with `ant auth login`. Add a section only to change a provider or to add a new one:
+Built-in providers are `anthropic`, `openai`, `deepseek`, `openrouter`, `gemini`, `mistral`, `groq`, `xai`, `together`, `fireworks`, `cerebras`, `moonshot`, `zai`, `qwen` (Alibaba Cloud Model Studio), `minimax`, `huggingface`, `deepinfra`, `sambanova`, `vercel` (AI Gateway), `nvidia`, `ollama`, `lmstudio` and `vllm`. They work with their usual environment variable, for example `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `HF_TOKEN`, `DASHSCOPE_API_KEY` or `AI_GATEWAY_API_KEY`. Models the provider lists bring their context window and price into Terrafy, so a model this build does not know still gets the right limits. Anthropic also accepts `ANTHROPIC_AUTH_TOKEN` and profiles created with `ant auth login`. Add a section only to change a provider or to add a new one:
 
 ```toml
 [providers.corp]
