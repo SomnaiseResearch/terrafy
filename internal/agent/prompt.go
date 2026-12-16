@@ -26,6 +26,11 @@ type PromptInput struct {
 	Memory []string
 	// Standards are the team's rules the gate enforces.
 	Standards []string
+	// Conventions are the project's habits, learned from its code.
+	Conventions []string
+	// Decisions are the project's recorded decisions (ADRs): title and
+	// path, for the agent to read before a change they concern.
+	Decisions []string
 	// WorkspaceMap is a compact overview of the Terraform code.
 	WorkspaceMap string
 	// Skills lists available skills as "name: description".
@@ -215,6 +220,18 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 		b.WriteString("\n# Team standards\nThe team set these rules; the quality gate blocks code that breaks them. Follow them in everything you write:\n")
 		for _, l := range in.Standards {
 			b.WriteString("- " + l + "\n")
+		}
+	}
+	if len(in.Conventions) > 0 {
+		b.WriteString("\n# Conventions of this project\nLearned from its code. Follow them in new code without being told; when one does not fit a change, say why in your answer:\n")
+		for _, l := range in.Conventions {
+			b.WriteString("- " + l + "\n")
+		}
+	}
+	if len(in.Decisions) > 0 {
+		b.WriteString("\n# Recorded decisions\nThe project's architecture decision records. Read the ones a change concerns before making it, and follow them or tell the user which one the change departs from:\n")
+		for _, d := range in.Decisions {
+			b.WriteString("- " + SanitizeInstructions(d) + "\n")
 		}
 	}
 	if in.Extra != "" {
