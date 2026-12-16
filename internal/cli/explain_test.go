@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
 
 // TestExplainGroupsAPlanByCause: on a real repository and a plan in JSON,
@@ -58,5 +62,28 @@ func TestChangedLines(t *testing.T) {
 	}
 	if !dirs[filepath.Join("modules", "net")] || changed[filepath.Join("modules", "net", "main.tf")] != nil {
 		t.Fatalf("dirs %v, changed %v", dirs, changed)
+	}
+}
+
+// TestExplainVirtual explains a branch without a plan file: the virtual
+// plan's change is attributed to the variable default the branch changed.
+func TestExplainVirtual(t *testing.T) {
+	if _, err := exec.LookPath("terraform"); err != nil {
+		t.Skip("terraform not installed")
+	}
+	if bin, err := terraform.Detect(context.Background(), "terraform"); err != nil || !atLeast111(bin.Version) {
+		t.Skip("needs terraform 1.11 or later")
+	}
+	r := newReviewRepo(t)
+	r.write("stack/variables.tf", "variable \"size\" {\n  type    = string\n  default = \"small\"\n}\n")
+	r.write("stack/main.tf", "resource \"terraform_data\" \"app\" {\n  input = var.size\n}\n\nresource \"terraform_data\" \"other\" {\n  input = \"fixed\"\n}\n")
+	r.commit("base")
+	r.write("stack/variables.tf", "variable \"size\" {\n  type    = string\n  default = \"large\"\n}\n")
+	out, err := runCmd(t, newRoot(), "explain", "--virtual", filepath.Join(r.dir, "stack"), "--base", "HEAD")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "## What causes the plan's 1 change") || !strings.Contains(out, "var.size") || !strings.Contains(out, "update `terraform_data.app`") || strings.Contains(out, "terraform_data.other") {
+		t.Fatalf("output:\n%s", out)
 	}
 }
