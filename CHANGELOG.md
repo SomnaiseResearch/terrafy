@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
+  needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
+  and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
 - `tf_mocks` writes mock data for `terraform test`: `tests/mocks/<provider>/terrafy.tfmock.hcl` with plausible values
   for every attribute the module reads (ARNs of the right service, valid policy JSON, CIDR blocks, Cognito pool ids,
   EC2 ids, domain names, endpoints), and the `mock_provider` blocks that use it. A Lambda module's test that fails
