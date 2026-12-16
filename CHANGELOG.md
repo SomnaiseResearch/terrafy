@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The agent remembers what you teach it: a `memory` tool saves conventions, preferences and corrections in one
+  sentence each, in the project's `.terrafy/memory.md` (shared with the team when committed) or in the user's
+  memory across projects, and every later session starts with them. Entries that look like credentials are refused.
 - The quality gate checks a changed module where it lands: every root module that uses it, directly or through other
   modules, is validated and planned virtually against the start of the turn (three at most, the others are named).
   A variable removed that a caller passes, a new required one it does not, or an output removed that it reads blocks
