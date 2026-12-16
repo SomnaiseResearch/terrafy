@@ -38,6 +38,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix". Secrets in code are the exception: they cannot be suppressed.
   - Scanner ratings that would bend the design are calibrated, such as open egress, which Trivy rates critical.
 - **Honest fixes.** Suppressions need a reason, and findings that appear after a fix are flagged as possible regressions.
+- **Workspaces.** In a root module with several CLI workspaces, `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one stays), every plan names the workspace it planned, and `tf_apply` applies a plan in the workspace it was made for.
 - **Plans you can read.** `tf_plan` saves the plan and computes a rule-based blast radius:
   - deletes, and replacements with the attributes that force them;
   - changes to IAM, network and data resources;

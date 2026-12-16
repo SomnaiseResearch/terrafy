@@ -305,6 +305,7 @@ func (PlanTool) Schema() json.RawMessage {
 "destroy":{"type":"boolean","description":"plan a full destroy (only to show what it would remove)"},
 "refresh_only":{"type":"boolean","description":"detect drift without proposing changes"},
 "refresh":{"type":"boolean","description":"false skips refreshing state (faster, offline-friendly)"},
+"workspace":{"type":"string","description":"CLI workspace to plan (terraform workspace); default the selected one, which the result names"},
 "generate_config_out":{"type":"string","description":"With import blocks: file name (in the module dir) where Terraform writes generated configuration for the imported resources"}},
 "additionalProperties":false}`)
 }
@@ -320,6 +321,7 @@ type planInput struct {
 	RefreshOnly bool              `json:"refresh_only"`
 	Refresh     *bool             `json:"refresh"`
 	GenConfig   string            `json:"generate_config_out"`
+	Workspace   string            `json:"workspace"`
 }
 
 func (t PlanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
@@ -385,15 +387,22 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		}
 		targets, targeting = tg.Targets, tg.Summary()+" A targeted plan is partial: plan everything before an apply.\n\n"
 	}
+	var wsEnv []string
+	workspace := terraform.CurrentWorkspace(dir)
+	if in.Workspace != "" {
+		workspace = in.Workspace
+		wsEnv = []string{"TF_WORKSPACE=" + in.Workspace}
+		outDir = filepath.Join(outDir, "workspace-"+sanitize(in.Workspace))
+	}
 	res, err := t.E.Runner.Plan(ctx, dir, outDir, terraform.PlanOptions{
 		Vars: in.Vars, VarFiles: in.VarFiles, Targets: targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
-		OnOutput: progressFn(env),
+		OnOutput: progressFn(env), Env: wsEnv,
 	})
 	if err != nil {
 		msg := tools.StripANSI(err.Error())
 		// Without credentials but with local state, compare the
 		// configuration with the recorded state offline.
-		if credentialErrRE.MatchString(msg) && !in.Destroy && !in.RefreshOnly && in.GenConfig == "" {
+		if credentialErrRE.MatchString(msg) && !in.Destroy && !in.RefreshOnly && in.GenConfig == "" && workspace == "default" {
 			if _, ok := terraform.LocalState(dir); ok {
 				if m, merr := terraform.ScanModule(dir); merr == nil {
 					off, oerr := t.E.Runner.OfflineStatePlan(ctx, t.E.Root, dir, outDir+"-offline", m, terraform.PlanOptions{
@@ -417,10 +426,16 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
 	}
 	res.StateWarnings = stateWarnings
+	res.Workspace = in.Workspace
 	t.E.RememberPlan(dir, res)
 	t.E.RecordState(dir)
 	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
 	summary := targeting + res.Analysis.Summary() + costText
+	// Name the workspace when there are several: planning the wrong one
+	// is the mistake it prevents.
+	if others := terraform.LocalWorkspaces(dir); workspace != "default" || len(others) > 0 || in.Workspace != "" {
+		summary = "Workspace: " + workspace + "\n\n" + summary
+	}
 	if len(stateWarnings) > 0 {
 		summary = "STATE WARNING: " + strings.Join(stateWarnings, " ") + " Tell the user before anything else; do not apply this plan.\n\n" + summary
 	}
@@ -454,10 +469,10 @@ func tail(s string, n int) string {
 // secrets lists the sensitive values the module's state holds: the local
 // state file, or the remote state pulled into a private temporary file
 // that is removed again. Values never leave this function.
-func (t StateTool) secrets(ctx context.Context, env *tools.Env, dir string, m *terraform.Module) *tools.Result {
+func (t StateTool) secrets(ctx context.Context, env *tools.Env, dir string, m *terraform.Module, wsEnv []string) *tools.Result {
 	path, ok := terraform.LocalState(dir)
-	if !ok || remoteBackend(dir) {
-		out, err := t.E.Runner.Run(ctx, dir, []string{"state", "pull"}, terraform.RunOptions{})
+	if !ok || remoteBackend(dir) || wsEnv != nil {
+		out, err := t.E.Runner.Run(ctx, dir, []string{"state", "pull"}, terraform.RunOptions{Env: wsEnv})
 		if err != nil || out.ExitCode != 0 || strings.TrimSpace(out.Stdout) == "" {
 			return &tools.Result{Content: "The state could not be read (no state, or no access to the backend).", Summary: "no state"}
 		}
@@ -506,7 +521,8 @@ func (StateTool) Description() string {
 }
 func (StateTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
-"dir":{"type":"string"},"op":{"type":"string","enum":["list","show","secrets"]},"address":{"type":"string"}},
+"dir":{"type":"string"},"op":{"type":"string","enum":["list","show","secrets"]},"address":{"type":"string"},
+"workspace":{"type":"string","description":"CLI workspace whose state to read; default the selected one"}},
 "required":["op"],"additionalProperties":false}`)
 }
 func (StateTool) Kind() tools.Kind { return tools.KindExecute }
@@ -526,19 +542,24 @@ func (t StateTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 
 func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage) *tools.Result {
 	var in struct {
-		Dir     string `json:"dir"`
-		Op      string `json:"op"`
-		Address string `json:"address"`
+		Dir       string `json:"dir"`
+		Op        string `json:"op"`
+		Address   string `json:"address"`
+		Workspace string `json:"workspace"`
 	}
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
 	}
-	if in.Op == "secrets" {
+	var wsEnv []string
+	if in.Workspace != "" && in.Workspace != "default" {
+		wsEnv = []string{"TF_WORKSPACE=" + in.Workspace}
+	}
+	if in.Op == "secrets" && wsEnv == nil {
 		// A local state is read as a file; only a remote one needs
 		// terraform to pull it.
 		if dir, m, err := t.E.ModuleDir(env, in.Dir); err == nil {
 			if _, ok := terraform.LocalState(dir); ok && !remoteBackend(dir) {
-				return t.secrets(ctx, env, dir, m)
+				return t.secrets(ctx, env, dir, m, nil)
 			}
 		}
 	}
@@ -562,7 +583,7 @@ func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		}
 	}
 	if in.Op == "secrets" {
-		return t.secrets(ctx, env, dir, m)
+		return t.secrets(ctx, env, dir, m, wsEnv)
 	}
 	args := []string{"state", "list"}
 	if in.Op == "show" {
@@ -571,7 +592,7 @@ func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		}
 		args = []string{"state", "show", "-no-color", in.Address}
 	}
-	out, err := t.E.Runner.Run(ctx, dir, args, terraform.RunOptions{})
+	out, err := t.E.Runner.Run(ctx, dir, args, terraform.RunOptions{Env: wsEnv})
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
@@ -861,7 +882,11 @@ func (t ApplyTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	if _, err := os.Stat(p.PlanFile); err != nil {
 		return tools.Errorf("the saved plan is gone; run tf_plan again")
 	}
-	out, err := t.E.Runner.Run(ctx, dir, []string{"apply", "-input=false", "-no-color", p.PlanFile}, terraform.RunOptions{OnOutput: progressFn(env)})
+	var applyEnv []string
+	if p.Workspace != "" {
+		applyEnv = []string{"TF_WORKSPACE=" + p.Workspace}
+	}
+	out, err := t.E.Runner.Run(ctx, dir, []string{"apply", "-input=false", "-no-color", p.PlanFile}, terraform.RunOptions{OnOutput: progressFn(env), Env: applyEnv})
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}

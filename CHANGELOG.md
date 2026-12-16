@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   takes them, with AWS `default_tags` and Google `default_labels` counted (for a child module those of every root
   module that calls it), and `allowed_regions` for providers and resources. The quality gate blocks violations, and
   the agent's instructions list the standards, so it writes compliant code from the start.
+- CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
+  stays as it is), a plan in a root module with several workspaces names the one it planned, and `tf_apply` applies
+  a plan in the workspace it was made for.
 - `tf_pin` completes lock files that hold checksums for one platform only, as a plugin cache or a mirror writes them:
   it runs `terraform providers lock` for linux and darwin, amd64 and arm64, instead of naming the command, so CI on
   another platform does not fail. `check=true` still only reports.
