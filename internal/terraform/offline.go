@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 )
 
 // offlineHelpers are providers that need no cloud and plan anywhere.
@@ -35,6 +37,18 @@ const offlineProvider = `  skip_credentials_validation = true
   skip_region_validation      = true
 `
 
+// localRemoteStates names the module's terraform_remote_state data
+// sources whose backend is the literal "local".
+func localRemoteStates(m *Module) map[string]bool {
+	out := map[string]bool{}
+	eachBlock(m, func(b *hclsyntax.Block, _ []byte) {
+		if b.Type == "data" && len(b.Labels) == 2 && b.Labels[0] == "terraform_remote_state" && literalString(b.Body.Attributes["backend"]) == "local" {
+			out[b.Labels[1]] = true
+		}
+	})
+	return out
+}
+
 // LocalState returns the module's local state file, if there is one.
 func LocalState(moduleDir string) (string, bool) {
 	p := filepath.Join(moduleDir, "terraform.tfstate")
@@ -59,11 +73,13 @@ func (r *Runner) OfflineStatePlan(ctx context.Context, projectRoot, moduleDir, o
 		return nil, fmt.Errorf("the module uses the %s backend: its state is not local", m.Backend)
 	}
 	var other []string
+	localStates := localRemoteStates(m)
 	for _, b := range append(append([]Block{}, m.Resources...), m.DataSources...) {
 		_, src := m.ProviderFor(b.Type, b.Provider)
-		// The built-in provider (terraform_data, terraform_remote_state)
-		// needs no cloud.
-		helper := src == "hashicorp/aws" || IsBuiltinProvider(src)
+		// Of the built-in provider, terraform_data needs nothing, and
+		// terraform_remote_state only reading a local file: another
+		// backend would be read with whatever credentials the machine has.
+		helper := src == "hashicorp/aws" || (IsBuiltinProvider(src) && (b.Type != "terraform_remote_state" || localStates[b.Name]))
 		for _, h := range offlineHelpers {
 			if strings.HasPrefix(src, h) {
 				helper = true

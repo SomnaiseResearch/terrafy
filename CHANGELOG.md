@@ -66,6 +66,21 @@ All notable changes to this project are documented here. The format follows
 
 - Error samples in evaluation results show the home directory as `~`: the results are published, and the path named
   the person who ran them.
+- `terrafy split` after a review of its code:
+  - its proof no longer plans a module that reads other states through `terraform_remote_state`, which could have
+    reached a real backend; offline plans read only local remote states;
+  - a new root whose state key would equal the old one's, or a backend whose key is not in the configuration, is
+    refused;
+  - variables and locals that provider blocks and moved outputs read come along;
+  - `[count.index]` and `[each.key]` references cross the cut;
+  - `depends_on` entries to the other side are dropped;
+  - import blocks for moved objects move along;
+  - local module sources point at the same directory from the new root;
+  - outputs of values the state marks sensitive are sensitive;
+  - provider blocks configured from objects and `replace_triggered_by` across the cut are refused with why.
+- Virtual plans: `terraform_remote_state` defaults take the shape the module reads (lists, maps, objects); a module
+  call named `test` is planned like any other; a file that does not parse no longer stops the plan; a missing lock
+  file after init stops it, since the providers to mock would be unknown.
 
 - `tf_diff` with the turn as base, and the gate's destroy check, now compare with a snapshot of the project's
   Terraform files taken when the turn begins. Files the agent moved or deleted through the shell were missing from

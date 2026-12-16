@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // backendInfo is the old root's backend: its type and literal settings.
@@ -191,7 +192,8 @@ func (p *Plan) render(m *module, moved, copied, movedOutputs map[string]bool, ba
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var movedText, copiedText strings.Builder
+	var movedText, copiedText, movedImportText strings.Builder
+	movedImportTo := map[string]bool{}
 	var localsText []string
 	for _, name := range names {
 		f, diags := hclwrite.ParseConfig(m.src[name], name, hcl.InitialPos)
@@ -203,8 +205,24 @@ func (p *Plan) render(m *module, moved, copied, movedOutputs map[string]bool, ba
 			addr := blockAddr(b)
 			switch {
 			case moved[addr]:
+				// Inside the new root, a dependency on what stays cannot be
+				// named, and a local module source is relative to the new
+				// directory.
+				dropDependsOn(b.Body(), func(root string) bool { return !moved[root] && isObjectAddr(root) })
+				if b.Type() == "module" {
+					p.relocateSource(b.Body(), m.dir)
+				}
 				movedText.Write(b.BuildTokens(nil).Bytes())
 				movedText.WriteString("\n")
+				f.Body().RemoveBlock(b)
+				changed = true
+				continue
+			case b.Type() == "import" && importMoves(b, moved):
+				movedImportText.Write(b.BuildTokens(nil).Bytes())
+				movedImportText.WriteString("\n")
+				if a := b.Body().GetAttribute("to"); a != nil {
+					movedImportTo[strings.TrimSpace(string(a.Expr().BuildTokens(nil).Bytes()))] = true
+				}
 				f.Body().RemoveBlock(b)
 				changed = true
 				continue
@@ -224,6 +242,9 @@ func (p *Plan) render(m *module, moved, copied, movedOutputs map[string]bool, ba
 						localsText = append(localsText, "  "+lname+" = "+strings.TrimSpace(string(a.Expr().BuildTokens(nil).Bytes())))
 					}
 				}
+			}
+			if dropDependsOn(b.Body(), func(root string) bool { return moved[root] }) {
+				changed = true
 			}
 			if len(toNew) > 0 && rewriteBody(b.Body(), toNew, newName) {
 				changed = true
@@ -248,7 +269,7 @@ func (p *Plan) render(m *module, moved, copied, movedOutputs map[string]bool, ba
 	}
 	for _, l := range sortedLinks(toOld) {
 		root, attr := splitRef(l.Ref)
-		oldExtra.WriteString("\n" + outputBlock(l.Output, valueExpr(m.byKey[root], root, attr), attr))
+		oldExtra.WriteString("\n" + outputBlock(l.Output, valueExpr(m.byKey[root], root, attr), p.sensitiveAttr(root, attr)))
 	}
 	p.Files[filepath.Join(m.dir, "split_"+newName+".tf")] = hclwrite.Format([]byte(oldExtra.String()))
 
@@ -302,7 +323,7 @@ func (p *Plan) render(m *module, moved, copied, movedOutputs map[string]bool, ba
 	}
 	for _, l := range sortedLinks(toNew) {
 		root, attr := splitRef(l.Ref)
-		newOutputs.WriteString("\n" + outputBlock(l.Output, valueExpr(m.byKey[root], root, attr), attr))
+		newOutputs.WriteString("\n" + outputBlock(l.Output, valueExpr(m.byKey[root], root, attr), p.sensitiveAttr(root, attr)))
 	}
 	write := func(name, text string) {
 		if strings.TrimSpace(text) != "" {
@@ -320,10 +341,19 @@ func (p *Plan) render(m *module, moved, copied, movedOutputs map[string]bool, ba
 		}
 	}
 	write("variables.tf", vars.String())
-	if len(p.Imports) > 0 {
+	if strings.Contains(movedText.String()+copiedText.String(), "path.module") {
+		p.Notes = append(p.Notes, "moved blocks use path.module: copy the files they read (templates, policies, archives) into the new root")
+	}
+	if len(p.Imports) > 0 || movedImportText.Len() > 0 {
 		var imp strings.Builder
 		imp.WriteString("# Written by terrafy split: adopt the objects the old root forgets.\n")
+		if movedImportText.Len() > 0 {
+			imp.WriteString("\n" + movedImportText.String())
+		}
 		for _, i := range p.Imports {
+			if movedImportTo[i.To] {
+				continue // the old root's own import block came along
+			}
 			if len(i.Identity) > 0 {
 				keys := make([]string, 0, len(i.Identity))
 				for k := range i.Identity {
@@ -402,13 +432,110 @@ func sortedLinks(m map[string]Link) []Link {
 
 var secretAttr = regexp.MustCompile(`(?i)password|secret|token|private_key|credential`)
 
-// outputBlock renders an output; values that look secret are sensitive.
-func outputBlock(name, value, attr string) string {
+// outputBlock renders an output.
+func outputBlock(name, value string, sensitive bool) string {
 	s := fmt.Sprintf("output %q {\n  value = %s\n", name, value)
-	if secretAttr.MatchString(attr) {
+	if sensitive {
 		s += "  sensitive = true\n"
 	}
 	return s + "}\n"
+}
+
+// sensitiveAttr says whether an output carrying root.attr must be
+// sensitive: the state marks it so, or its name says it is a secret.
+func (p *Plan) sensitiveAttr(root, attr string) bool {
+	return p.sensitive[root][attr] || secretAttr.MatchString(attr) || (strings.HasPrefix(root, "random_") && attr == "result")
+}
+
+// isObjectAddr reports whether an address names a resource or module call.
+func isObjectAddr(addr string) bool {
+	return strings.HasPrefix(addr, "module.") || (!strings.HasPrefix(addr, "data.") && !strings.HasPrefix(addr, "var.") && !strings.HasPrefix(addr, "local."))
+}
+
+// importMoves reports whether an import block adopts a moved object.
+func importMoves(b *hclwrite.Block, moved map[string]bool) bool {
+	a := b.Body().GetAttribute("to")
+	if a == nil {
+		return false
+	}
+	to := strings.TrimSpace(string(a.Expr().BuildTokens(nil).Bytes()))
+	to = regexp.MustCompile(`\[[^\]]*\]`).ReplaceAllString(to, "")
+	parts := strings.Split(to, ".")
+	if len(parts) >= 2 && parts[0] == "module" {
+		return moved["module."+parts[1]]
+	}
+	return len(parts) >= 2 && moved[parts[0]+"."+parts[1]]
+}
+
+// dropDependsOn removes the entries of depends_on that drop names: a
+// dependency on an object of the other state cannot be written. It
+// reports whether anything changed.
+func dropDependsOn(body *hclwrite.Body, drop func(root string) bool) bool {
+	a := body.GetAttribute("depends_on")
+	if a == nil {
+		return false
+	}
+	src := a.Expr().BuildTokens(nil).Bytes()
+	expr, diags := hclsyntax.ParseExpression(src, "depends_on", hcl.InitialPos)
+	if diags.HasErrors() {
+		return false
+	}
+	tuple, ok := expr.(*hclsyntax.TupleConsExpr)
+	if !ok {
+		return false
+	}
+	var keep []string
+	for _, e := range tuple.Exprs {
+		text := strings.TrimSpace(string(src[e.Range().Start.Byte:e.Range().End.Byte]))
+		root := text
+		if r, ok := e.(*hclsyntax.ScopeTraversalExpr); ok {
+			if ref, ok := traversalRef(r.Traversal); ok {
+				root = ref.root
+			}
+		}
+		if !drop(root) {
+			keep = append(keep, text)
+		}
+	}
+	if len(keep) == len(tuple.Exprs) {
+		return false
+	}
+	if len(keep) == 0 {
+		body.RemoveAttribute("depends_on")
+	} else {
+		body.SetAttributeRaw("depends_on", exprTokens("["+strings.Join(keep, ", ")+"]"))
+	}
+	return true
+}
+
+// relocateSource rewrites a local module source so it points at the same
+// directory from the new root.
+func (p *Plan) relocateSource(body *hclwrite.Body, oldDir string) {
+	a := body.GetAttribute("source")
+	if a == nil {
+		return
+	}
+	expr, diags := hclsyntax.ParseExpression(a.Expr().BuildTokens(nil).Bytes(), "source", hcl.InitialPos)
+	if diags.HasErrors() {
+		return
+	}
+	v, d := expr.Value(nil)
+	if d.HasErrors() || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		return
+	}
+	src := v.AsString()
+	if !strings.HasPrefix(src, "./") && !strings.HasPrefix(src, "../") {
+		return
+	}
+	rel, err := filepath.Rel(p.To, filepath.Join(oldDir, src))
+	if err != nil {
+		return
+	}
+	rel = filepath.ToSlash(rel)
+	if !strings.HasPrefix(rel, "../") {
+		rel = "./" + rel
+	}
+	body.SetAttributeValue("source", cty.StringVal(rel))
 }
 
 // valueExpr is what an output carries for a referenced attribute: one

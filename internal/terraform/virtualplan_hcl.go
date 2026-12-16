@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ func sanitizeTree(dir, emptyState string, out *sanitized) error {
 	if out.imports == nil {
 		out.imports, out.protected = map[string][]string{}, map[string][]string{}
 	}
-	keys := map[string]map[string]map[string]bool{}
+	keys := map[string]map[string]map[string]*keyUse{}
 	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -84,7 +85,9 @@ func sanitizeTree(dir, emptyState string, out *sanitized) error {
 		}
 		res, imp, protected, err := sanitizeFile(path, src, keys[moduleDir], emptyState)
 		if err != nil {
-			return err
+			// A file that does not parse is no configuration Terraform
+			// loads (a template, say), and if it were, Terraform would stop.
+			return nil
 		}
 		out.imports[moduleDir] = append(out.imports[moduleDir], imp...)
 		out.protected[moduleDir] = append(out.protected[moduleDir], protected...)
@@ -108,7 +111,7 @@ func relOrBase(dir, path string) string {
 // terraform_remote_state data source of the module, the outputs the module
 // reads and whether it indexes them like a list. It returns the import
 // targets it took out and the resources that had prevent_destroy = true.
-func sanitizeFile(name string, src []byte, keys map[string]map[string]bool, emptyState string) ([]byte, []string, []string, error) {
+func sanitizeFile(name string, src []byte, keys map[string]map[string]*keyUse, emptyState string) ([]byte, []string, []string, error) {
 	f, diags := hclwrite.ParseConfig(src, name, hcl.InitialPos)
 	if diags.HasErrors() {
 		return nil, nil, nil, fmt.Errorf("%s", diags.Error())
@@ -155,9 +158,10 @@ func sanitizeFile(name string, src []byte, keys map[string]map[string]bool, empt
 // rewriteRemoteState points a terraform_remote_state data source at an
 // empty local state and gives every output the module reads a default
 // that names it: data.terraform_remote_state.network.outputs.vpc_id reads
-// "terraform_remote_state.network.vpc_id". Outputs indexed like a list get
-// a list. Defaults the block sets itself win.
-func rewriteRemoteState(body *hclwrite.Body, keys map[string]bool, emptyState, name string) {
+// "terraform_remote_state.network.vpc_id". An output read like a list
+// gets a list, one read by key a map, one read by attribute an object.
+// Defaults the block sets itself win.
+func rewriteRemoteState(body *hclwrite.Body, keys map[string]*keyUse, emptyState, name string) {
 	var orig string
 	if a := body.GetAttribute("defaults"); a != nil {
 		orig = strings.TrimSpace(string(a.Expr().BuildTokens(nil).Bytes()))
@@ -178,11 +182,7 @@ func rewriteRemoteState(body *hclwrite.Body, keys map[string]bool, emptyState, n
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		v := hclString("terraform_remote_state." + name + "." + k)
-		if keys[k] {
-			v = "[" + v + "]"
-		}
-		fmt.Fprintf(&b, "%s = %s", hclString(k), v)
+		fmt.Fprintf(&b, "%s = %s", hclString(k), keys[k].literal("terraform_remote_state."+name+"."+k, k))
 	}
 	b.WriteString("}")
 	defaults := b.String()
@@ -190,6 +190,37 @@ func rewriteRemoteState(body *hclwrite.Body, keys map[string]bool, emptyState, n
 		defaults = "merge(" + defaults + ", " + orig + ")"
 	}
 	body.SetAttributeRaw("defaults", exprTokens(defaults))
+}
+
+// keyUse is how a module reads one output of a remote state.
+type keyUse struct {
+	list  bool     // by a number, with a splat, or named like a list
+	keys  []string // by these string keys: a map
+	attrs []string // by these attributes: an object
+}
+
+// literal is a default of the shape the module reads, values naming the
+// output.
+func (u *keyUse) literal(token, key string) string {
+	switch {
+	case u == nil:
+		return hclString(token)
+	case len(u.attrs) > 0:
+		parts := make([]string, 0, len(u.attrs))
+		for _, a := range u.attrs {
+			parts = append(parts, hclString(a)+" = "+hclString(token+"."+a))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case len(u.keys) > 0:
+		parts := make([]string, 0, len(u.keys))
+		for _, k := range u.keys {
+			parts = append(parts, hclString(k)+" = "+hclString(token+"."+k))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case u.list || listName(key):
+		return "[" + hclString(token) + "]"
+	}
+	return hclString(token)
 }
 
 // exprTokens returns the tokens of an HCL expression.
@@ -202,10 +233,10 @@ func exprTokens(expr string) hclwrite.Tokens {
 }
 
 // remoteStateKeys reads which outputs of each terraform_remote_state data
-// source the module in dir uses, and whether a use indexes the output like
-// a list (outputs.subnet_ids[0]) or the name says it is one.
-func remoteStateKeys(dir string) map[string]map[string]bool {
-	out := map[string]map[string]bool{}
+// source the module in dir uses, and how: indexed like a list, by key like
+// a map, or by attribute like an object.
+func remoteStateKeys(dir string) map[string]map[string]*keyUse {
+	out := map[string]map[string]*keyUse{}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return out
@@ -227,14 +258,34 @@ func remoteStateKeys(dir string) map[string]map[string]bool {
 			if !ok {
 				return nil
 			}
-			name, key, list := remoteStateUse(ste.Traversal)
+			name, key, next := remoteStateUse(ste.Traversal)
 			if name == "" {
 				return nil
 			}
 			if out[name] == nil {
-				out[name] = map[string]bool{}
+				out[name] = map[string]*keyUse{}
 			}
-			out[name][key] = out[name][key] || list || listName(key)
+			u := out[name][key]
+			if u == nil {
+				u = &keyUse{}
+				out[name][key] = u
+			}
+			switch st := next.(type) {
+			case hcl.TraverseSplat:
+				u.list = true
+			case hcl.TraverseIndex:
+				if st.Key.Type() == cty.String && st.Key.IsKnown() {
+					if k := st.Key.AsString(); !slices.Contains(u.keys, k) {
+						u.keys = append(u.keys, k)
+					}
+				} else {
+					u.list = true
+				}
+			case hcl.TraverseAttr:
+				if !slices.Contains(u.attrs, st.Name) {
+					u.attrs = append(u.attrs, st.Name)
+				}
+			}
 			return nil
 		})
 	}
@@ -242,23 +293,22 @@ func remoteStateKeys(dir string) map[string]map[string]bool {
 }
 
 // remoteStateUse reads data.terraform_remote_state.<name>[i].outputs.<key>
-// with what follows it.
-func remoteStateUse(t hcl.Traversal) (name, key string, list bool) {
-	var steps []hcl.Traverser
-	steps = append(steps, t...)
+// and the step that follows it.
+func remoteStateUse(t hcl.Traversal) (name, key string, next hcl.Traverser) {
+	steps := append([]hcl.Traverser{}, t...)
 	if len(steps) < 4 {
-		return "", "", false
+		return "", "", nil
 	}
 	root, ok := steps[0].(hcl.TraverseRoot)
 	if !ok || root.Name != "data" {
-		return "", "", false
+		return "", "", nil
 	}
 	if a, ok := steps[1].(hcl.TraverseAttr); !ok || a.Name != "terraform_remote_state" {
-		return "", "", false
+		return "", "", nil
 	}
 	a, ok := steps[2].(hcl.TraverseAttr)
 	if !ok {
-		return "", "", false
+		return "", "", nil
 	}
 	name = a.Name
 	i := 3
@@ -266,14 +316,14 @@ func remoteStateUse(t hcl.Traversal) (name, key string, list bool) {
 		i++
 	}
 	if i >= len(steps) {
-		return "", "", false
+		return "", "", nil
 	}
 	if o, ok := steps[i].(hcl.TraverseAttr); !ok || o.Name != "outputs" {
-		return "", "", false
+		return "", "", nil
 	}
 	i++
 	if i >= len(steps) {
-		return "", "", false
+		return "", "", nil
 	}
 	switch s := steps[i].(type) {
 	case hcl.TraverseAttr:
@@ -284,15 +334,12 @@ func remoteStateUse(t hcl.Traversal) (name, key string, list bool) {
 		}
 	}
 	if key == "" {
-		return "", "", false
+		return "", "", nil
 	}
 	if i+1 < len(steps) {
-		switch steps[i+1].(type) {
-		case hcl.TraverseIndex, hcl.TraverseSplat:
-			list = true
-		}
+		next = steps[i+1]
 	}
-	return name, key, list
+	return name, key, next
 }
 
 // listName says whether an output's name reads like a list: subnet_ids,

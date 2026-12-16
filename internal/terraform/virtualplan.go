@@ -438,6 +438,18 @@ func (s *vplanSpec) render() string {
 // computed attributes of every data source that name it.
 func (s *vplanSpec) complete(ctx context.Context, r *Runner, headDir string) error {
 	locked := ReadLockFile(filepath.Join(headDir, ".terraform.lock.hcl"))
+	if len(locked) == 0 {
+		// Every provider must be mocked, and the lock file names them all
+		// after init; without it one (external, local-exec in a module)
+		// could run for real.
+		for _, sd := range s.sides {
+			for _, src := range moduleProviders(sd.m) {
+				if !IsBuiltinProvider(src) {
+					return fmt.Errorf("init wrote no lock file, so the providers to mock are unknown")
+				}
+			}
+		}
+	}
 	trees, err := moduleTrees(headDir)
 	if err != nil {
 		return err
@@ -693,9 +705,11 @@ func moduleTrees(headDir string) (map[string]*vplanTree, error) {
 		switch {
 		case key == basePrefix || strings.HasPrefix(key, basePrefix+"."):
 			side, key = "base", strings.TrimPrefix(strings.TrimPrefix(key, basePrefix), ".")
-		case strings.HasPrefix(key, "test."):
-			continue
+		case strings.HasPrefix(key, "test."+strings.TrimSuffix(vplanTestFile, ".tftest.hcl")+"."):
+			continue // another run block of the generated test (there is none)
 		}
+		// The module's own tests were removed from the copy, so any other
+		// key starting with "test." is a module call named test.
 		dir := e.Dir
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(headDir, dir)

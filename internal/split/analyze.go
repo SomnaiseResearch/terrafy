@@ -70,8 +70,69 @@ func Analyze(o Options) (*Plan, error) {
 			}
 		}
 	}
+	isObject := func(kind string) bool { return kind == "resource" || kind == "module" }
+	// Outputs that only read moved objects move along, with what they use.
+	movedOutputs := map[string]bool{}
+	for _, it := range m.items {
+		if it.kind != "output" {
+			continue
+		}
+		readsMoved, readsOther := false, false
+		for _, r := range it.refs {
+			if dep := m.byKey[r.root]; dep != nil && isObject(dep.kind) {
+				if moved[r.root] {
+					readsMoved = true
+				} else {
+					readsOther = true
+				}
+			}
+		}
+		if readsMoved && !readsOther {
+			movedOutputs[it.addr] = true
+			p.MovedOutputs = append(p.MovedOutputs, it.addr)
+		}
+	}
 	for addr := range moved {
 		need(m.byKey[addr])
+	}
+	for addr := range movedOutputs {
+		need(m.byKey[addr])
+	}
+	// The new root gets every provider block, so what they use comes too.
+	// A provider configured from an object cannot follow it across states.
+	for _, it := range m.items {
+		switch it.kind {
+		case "provider":
+			need(it)
+			for _, r := range it.refs {
+				if dep := m.byKey[r.root]; dep != nil && isObject(dep.kind) {
+					where := "stays, and the new root gets a copy of the provider"
+					if moved[r.root] {
+						where = "moves"
+					}
+					p.Problems = append(p.Problems, fmt.Sprintf("a %s provider block reads %s, which %s: providers are configured from variables, not from objects of another state", it.block.Labels[0], r.root, where))
+				}
+			}
+		case "other":
+			if it.block == nil {
+				continue
+			}
+			switch it.block.Type {
+			case "moved":
+				for _, r := range it.refs {
+					if moved[r.root] {
+						p.Problems = append(p.Problems, fmt.Sprintf("a moved block in %s names %s: apply the pending moves before the split", it.file, r.root))
+					}
+				}
+			case "import":
+				for _, r := range it.refs {
+					if moved[r.root] {
+						p.movedImports = append(p.movedImports, it)
+						break
+					}
+				}
+			}
+		}
 	}
 	for addr := range copied {
 		p.Copied = append(p.Copied, addr)
@@ -81,7 +142,6 @@ func Analyze(o Options) (*Plan, error) {
 	// Values that cross: a remaining block reading a moved object goes
 	// through an output of the new root; a moved (or copied) block reading
 	// a remaining object through an output of the old root.
-	isObject := func(kind string) bool { return kind == "resource" || kind == "module" }
 	links := map[string]*Link{}
 	addLink := func(toNew bool, r ref, by string) {
 		key := fmt.Sprintf("%v|%s|%s", toNew, r.root, r.attr)
@@ -94,25 +154,10 @@ func Analyze(o Options) (*Plan, error) {
 			l.By = append(l.By, by)
 		}
 	}
-	movedOutputs := map[string]bool{}
 	for _, it := range m.items {
 		switch {
-		case it.kind == "output":
-			readsMoved, readsOther := false, false
-			for _, r := range it.refs {
-				if dep := m.byKey[r.root]; dep != nil && isObject(dep.kind) {
-					if moved[r.root] {
-						readsMoved = true
-					} else {
-						readsOther = true
-					}
-				}
-			}
-			if readsMoved && !readsOther {
-				movedOutputs[it.addr] = true
-				p.MovedOutputs = append(p.MovedOutputs, it.addr)
-				continue
-			}
+		case movedOutputs[it.addr]:
+			continue
 		case moved[it.addr] || copied[it.addr]:
 			for _, r := range it.refs {
 				dep := m.byKey[r.root]
@@ -120,7 +165,11 @@ func Analyze(o Options) (*Plan, error) {
 					continue
 				}
 				if r.inDependsOn {
-					p.Notes = append(p.Notes, fmt.Sprintf("%s depends_on %s, which stays: the order between two states is the order you apply them in", it.addr, r.root))
+					p.Notes = append(p.Notes, fmt.Sprintf("%s depended on %s, which stays; the entry is dropped: between two states, the order is the order you apply them in", it.addr, r.root))
+					continue
+				}
+				if r.inTrigger {
+					p.Problems = append(p.Problems, fmt.Sprintf("%s is replaced when %s changes (replace_triggered_by), which stays; that only works within one state", it.addr, r.root))
 					continue
 				}
 				if r.attr == "" {
@@ -139,7 +188,11 @@ func Analyze(o Options) (*Plan, error) {
 				continue
 			}
 			if r.inDependsOn {
-				p.Notes = append(p.Notes, fmt.Sprintf("%s depends_on %s, which moves: the order between two states is the order you apply them in", labelOf(it), r.root))
+				p.Notes = append(p.Notes, fmt.Sprintf("%s depended on %s, which moves; the entry is dropped: between two states, the order is the order you apply them in", labelOf(it), r.root))
+				continue
+			}
+			if r.inTrigger {
+				p.Problems = append(p.Problems, fmt.Sprintf("%s is replaced when %s changes (replace_triggered_by), which moves; that only works within one state", labelOf(it), r.root))
 				continue
 			}
 			if r.attr == "" {
@@ -184,6 +237,18 @@ func Analyze(o Options) (*Plan, error) {
 	backend, err := readBackend(m)
 	if err != nil {
 		p.Problems = append(p.Problems, err.Error())
+	} else {
+		keyField := map[string]string{"s3": "key", "azurerm": "key", "gcs": "prefix"}[backend.kind]
+		if keyField != "" {
+			oldKey := backend.fields[keyField]
+			newKey := backend.newBackend(dir, to).fields[keyField]
+			switch {
+			case oldKey == "":
+				p.Problems = append(p.Problems, fmt.Sprintf("the %s backend's %s is not in the configuration (partial configuration), so Terrafy cannot give the new root its own state: write the old root's %s into its backend block, or split with a local backend", backend.kind, keyField, keyField))
+			case newKey == oldKey:
+				p.Problems = append(p.Problems, fmt.Sprintf("the new root's state would be %s, the old root's own (both directories are named %s): choose a --to directory with another name", oldKey, filepath.Base(dir)))
+			}
+		}
 	}
 	if err := p.loadImports(o, m, moved); err != nil {
 		p.Notes = append(p.Notes, err.Error())
