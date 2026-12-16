@@ -204,3 +204,14 @@ func TestGateDestroyRisksInCallers(t *testing.T) {
 		t.Fatalf("the replacement in the root module that uses the change passed:\n%s", text)
 	}
 }
+
+func TestWhyNoVirtualPlan(t *testing.T) {
+	for err, want := range map[string]string{
+		"init failed: Failed to query available provider packages: locked provider registry.terraform.io/hashicorp/aws 6.75.0 does not match configured version constraint ~> 5.0": "the change moves a provider to a version the code at the turn's start does not allow",
+		"Error: Unsupported argument on main.tf line 3": "the module as the turn found it did not plan: Error: Unsupported argument on main.tf line 3",
+	} {
+		if got := whyNoVirtualPlan(err); got != want {
+			t.Errorf("%q: %q, want %q", err, got, want)
+		}
+	}
+}
