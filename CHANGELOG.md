@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `sandbox_rehearse` lets the agent rehearse a change to a deployed AWS root module in the local sandbox, as
+  `terrafy rehearse` does: the module as it was (the start of the turn, a git revision, or HEAD) is deployed, the
+  change applied on top, planned again and destroyed, which shows forced replacements and failures only an apply on
+  existing infrastructure finds.
 - The quality gate checks a changed module where it lands: every root module that uses it, directly or through other
   modules, is validated and planned virtually against the start of the turn (three at most, the others are named).
   A variable removed that a caller passes, a new required one it does not, or an output removed that it reads blocks

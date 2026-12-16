@@ -56,6 +56,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(CheckTool{gate})
 	a.Tools.Add(ApplyTool{e})
 	a.Tools.Add(SandboxApplyTool{e})
+	a.Tools.Add(RehearseTool{e})
 	a.Tools.Add(SandboxTool{e})
 	a.Tools.Add(CloudTool{e})
 	a.Tools.Add(ImportDiscoverTool{e})
