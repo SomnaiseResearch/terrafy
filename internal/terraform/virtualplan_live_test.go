@@ -353,3 +353,76 @@ func readFile(t *testing.T, p string) string {
 	}
 	return string(data)
 }
+
+// TestVirtualPlanLiveReplacements: the real AWS provider, planning
+// offline against the mocked state, says which updates replace an
+// object: a new bucket or queue name does, a new timeout does not.
+func TestVirtualPlanLiveReplacements(t *testing.T) {
+	if os.Getenv("TERRAFY_VPLAN_IT") == "" {
+		t.Skip("set TERRAFY_VPLAN_IT to run a virtual plan with terraform and the AWS provider")
+	}
+	bin, err := Detect(context.Background(), "")
+	if err != nil {
+		t.Skip("terraform not found")
+	}
+	r := &Runner{Bin: bin, PluginCacheDir: os.Getenv("TF_PLUGIN_CACHE_DIR")}
+	write := func(root, name, body string) {
+		p := filepath.Join(root, name)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const versions = `terraform {
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~> 6.0" }
+  }
+}
+data "aws_caller_identity" "me" {}
+`
+	base, head := t.TempDir(), t.TempDir()
+	write(base, "versions.tf", versions)
+	write(head, "versions.tf", versions)
+	write(base, "main.tf", `resource "aws_s3_bucket" "data" {
+  bucket = "acme-data"
+  tags   = { Owner = data.aws_caller_identity.me.account_id }
+}
+resource "aws_sqs_queue" "jobs" {
+  name                       = "jobs"
+  visibility_timeout_seconds = 30
+}
+resource "aws_sqs_queue" "events" {
+  name = "events"
+}
+`)
+	write(head, "main.tf", `resource "aws_s3_bucket" "data" {
+  bucket = "acme-data-v2"
+  tags   = { Owner = data.aws_caller_identity.me.account_id }
+}
+resource "aws_sqs_queue" "jobs" {
+  name                       = "jobs"
+  visibility_timeout_seconds = 60
+}
+resource "aws_sqs_queue" "events" {
+  name = "events-v2"
+}
+`)
+	vp, err := r.VirtualPlan(context.Background(), VirtualPlanOptions{HeadRoot: head, BaseRoot: base, Module: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("\n" + vp.Render())
+	if vp.Replacements != "checked with the AWS provider" {
+		t.Fatalf("replacements: %q", vp.Replacements)
+	}
+	got := map[string]string{}
+	for _, o := range vp.Objects {
+		got[o.Address] = o.Action
+	}
+	want := map[string]string{"aws_s3_bucket.data": "replace", "aws_sqs_queue.events": "replace", "aws_sqs_queue.jobs": "update"}
+	for addr, act := range want {
+		if got[addr] != act {
+			t.Errorf("%s: %s, want %s", addr, got[addr], act)
+		}
+	}
+}
