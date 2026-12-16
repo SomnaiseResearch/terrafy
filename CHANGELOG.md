@@ -21,6 +21,12 @@ All notable changes to this project are documented here. The format follows
   are masked and never match.
 - Read-only sub-agents may use `tf_eval`, `tf_query` and `tf_module_upgrade`; `terrafy mcp` serves `tf_query` and
   `tf_module_upgrade`.
+- Terrafy Desktop (beta), a native app (Wails, the system web view) around the same agent, next to the terminal
+  interface, which stays as it is: projects and conversations in a sidebar, search over them (⌘K), the agent's steps
+  folded under *Worked for…* with diffs, plans and gate stages inside, chips for the files a turn changed and the
+  gate's verdict, a side panel with changes, gate, tasks and session, approvals and questions as sheets, the model
+  picker without a default, and dark and light appearance. Conversations started in one interface continue in the
+  other. Nothing listens on the network: the window calls the session in process.
 - `tf_module_upgrade` for registry module upgrades: an overview of the module calls that are behind (and by how many
   major versions), and for one call a comparison of the module's interface in the version in use and the target
   version against the calling code, with file and line: removed or retyped inputs the call sets, new required inputs,
