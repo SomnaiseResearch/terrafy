@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
   the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
   shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
   argument the change changed count, so placeholder values in the mocked state cause none.
+- `terrafy doctor` lists the features that depend on the Terraform version (virtual plans, write-only arguments,
+  imports by resource identity, removed blocks) and what each needs.
 
 - `terrafy explain --virtual [dir]` explains a virtual plan of the branch by cause: no plan file, credentials or state
   needed.
