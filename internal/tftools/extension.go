@@ -42,6 +42,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(UpgradeTool{e})
 	a.Tools.Add(PinTool{e})
 	a.Tools.Add(EvalTool{e})
+	a.Tools.Add(QueryTool{e})
 	a.Tools.Add(DocsTool{e})
 	a.Tools.Add(RegistryTool{e})
 	a.Tools.Add(InitTool{e})
