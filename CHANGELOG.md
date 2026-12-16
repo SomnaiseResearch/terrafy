@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_search` finds which resources, data sources and ephemeral resources fit a need, across a provider's whole
+  documentation for the locked version: it ranks pages by name and subcategory, reads the best thirty in parallel,
+  and names the example sections that match with the types they combine. "cloudfront logging v2" finds the
+  distribution's V2 logging example and `aws_cloudwatch_log_delivery`, which the agent had to discover by trial.
+  `terrafy mcp` serves it.
 - `tf_extract_module` moves resources and module calls of a module into a new child module without destroying
   anything: data sources and locals only they use move along, what they read from the rest becomes variables the
   call passes, what the rest reads from them becomes outputs (a list for count, a map for for_each), `depends_on`
