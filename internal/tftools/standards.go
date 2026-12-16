@@ -20,7 +20,7 @@ import (
 // are not judged.
 func (g *Gate) standardsFindings(ctx context.Context, dir string, m *terraform.Module, files []string) []gateFinding {
 	std := g.E.Cfg.Standards
-	if len(std.RequiredTags) == 0 && len(std.AllowedRegions) == 0 {
+	if len(std.RequiredTags) == 0 && len(std.AllowedRegions) == 0 && !std.RequireCMK && len(std.AllowedModuleSources) == 0 {
 		return nil
 	}
 	in, err := policy.FromConfig(dir)
@@ -200,8 +200,139 @@ func checkStandards(in *policy.Input, std config.Standards, hasAttr func(string,
 			out = append(out, fmt.Sprintf("%s:%d: %s lacks the %s %s that the team standards require; add them to %s.", r.File, r.Line, r.Address, attr, strings.Join(missing, ", "), where))
 		}
 	}
+	if std.RequireCMK {
+		out = append(out, cmkFindings(in, scope)...)
+	}
+	if len(std.AllowedModuleSources) > 0 {
+		for _, mc := range in.Modules {
+			if strings.HasPrefix(mc.Source, "./") || strings.HasPrefix(mc.Source, "../") || moduleSourceAllowed(mc.Source, std.AllowedModuleSources) {
+				continue
+			}
+			out = append(out, fmt.Sprintf("module %q comes from %s, which the team standards do not allow (allowed: %s).", mc.Name, mc.Source, strings.Join(std.AllowedModuleSources, ", ")))
+		}
+	}
 	sort.Strings(out)
 	return out
+}
+
+// moduleSourceAllowed matches a module source against glob patterns; *
+// matches any characters, slashes too.
+func moduleSourceAllowed(src string, patterns []string) bool {
+	for _, p := range patterns {
+		re := "^" + strings.ReplaceAll(regexp.QuoteMeta(p), `\*`, ".*") + "$"
+		if ok, _ := regexp.MatchString(re, src); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// cmkAttrs are the arguments that choose a customer managed key, by AWS
+// data store type: a dotted path goes through nested blocks.
+var cmkAttrs = map[string]string{
+	"aws_db_instance":                      "kms_key_id",
+	"aws_rds_cluster":                      "kms_key_id",
+	"aws_dynamodb_table":                   "server_side_encryption.kms_key_arn",
+	"aws_sqs_queue":                        "kms_master_key_id",
+	"aws_sns_topic":                        "kms_master_key_id",
+	"aws_ebs_volume":                       "kms_key_id",
+	"aws_efs_file_system":                  "kms_key_id",
+	"aws_cloudwatch_log_group":             "kms_key_id",
+	"aws_secretsmanager_secret":            "kms_key_id",
+	"aws_kinesis_stream":                   "kms_key_id",
+	"aws_ecr_repository":                   "encryption_configuration.kms_key",
+	"aws_elasticache_replication_group":    "kms_key_id",
+	"aws_redshift_cluster":                 "kms_key_id",
+	"aws_opensearch_domain":                "encrypt_at_rest.kms_key_id",
+	"aws_docdb_cluster":                    "kms_key_id",
+	"aws_neptune_cluster":                  "kms_key_arn",
+	"aws_kinesis_firehose_delivery_stream": "server_side_encryption.key_arn",
+}
+
+// cmkFindings names the AWS data stores without a customer managed key.
+// A bucket counts when an encryption configuration that references it
+// sets kms_master_key_id; values not known statically are not judged.
+func cmkFindings(in *policy.Input, scope map[string]bool) []string {
+	bucketKey := map[string]bool{}
+	for _, r := range in.Resources {
+		if r.Type != "aws_s3_bucket_server_side_encryption_configuration" {
+			continue
+		}
+		set := slicesContains(r.Unknown, "rule")
+		for _, rule := range blocks(r.Values["rule"]) {
+			for _, d := range blocks(rule["apply_server_side_encryption_by_default"]) {
+				if k, ok := d["kms_master_key_id"]; ok && k != nil && k != "" {
+					set = true
+				}
+			}
+		}
+		if set {
+			for _, b := range r.Refs["bucket"] {
+				bucketKey[b] = true
+			}
+		}
+	}
+	var out []string
+	for _, r := range in.Resources {
+		if r.Mode != "managed" || (len(scope) > 0 && !scope[r.File]) {
+			continue
+		}
+		if r.Type == "aws_s3_bucket" {
+			if !bucketKey[r.Address] {
+				out = append(out, fmt.Sprintf("%s:%d: %s has no customer managed KMS key, which the team standards require; add an aws_s3_bucket_server_side_encryption_configuration with sse_algorithm aws:kms and kms_master_key_id.", r.File, r.Line, r.Address))
+			}
+			continue
+		}
+		path, ok := cmkAttrs[r.Type]
+		if !ok {
+			continue
+		}
+		top := strings.SplitN(path, ".", 2)[0]
+		if slicesContains(r.Unknown, top) {
+			continue
+		}
+		if !hasValueAt(r.Values, strings.Split(path, ".")) {
+			out = append(out, fmt.Sprintf("%s:%d: %s has no customer managed KMS key (%s), which the team standards require.", r.File, r.Line, r.Address, path))
+		}
+	}
+	return out
+}
+
+// hasValueAt says whether a dotted path through attributes and nested
+// blocks holds a value.
+func hasValueAt(values map[string]any, path []string) bool {
+	v, ok := values[path[0]]
+	if !ok || v == nil || v == "" {
+		return false
+	}
+	if len(path) == 1 {
+		return true
+	}
+	for _, b := range blocks(v) {
+		if hasValueAt(b, path[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// protectedEnv says whether the team standards protect a root module (rel
+// to the project) in a workspace.
+func protectedEnv(std config.Standards, rel, workspace string) (string, bool) {
+	rel = filepath.ToSlash(rel)
+	for _, p := range std.Protected {
+		dirPat, wsPat, hasWS := strings.Cut(p, ":")
+		if ok, _ := filepath.Match(dirPat, rel); !ok && dirPat != rel {
+			continue
+		}
+		if !hasWS {
+			return p, true
+		}
+		if ok, _ := filepath.Match(wsPat, workspace); ok {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // zoneRE matches the zone suffix of a Google Cloud zone (europe-west3-a).
@@ -253,6 +384,15 @@ func StandardsLines(std config.Standards) []string {
 	}
 	if len(std.AllowedRegions) > 0 {
 		out = append(out, "Only these regions and locations are allowed: "+strings.Join(std.AllowedRegions, ", ")+".")
+	}
+	if std.RequireCMK {
+		out = append(out, "Every AWS data store (buckets, databases, tables, queues, topics, volumes, file systems, log groups, secrets, streams, repositories) is encrypted with a customer managed KMS key.")
+	}
+	if len(std.AllowedModuleSources) > 0 {
+		out = append(out, "Modules come only from these sources, besides local modules: "+strings.Join(std.AllowedModuleSources, ", ")+"; do not add others.")
+	}
+	if len(std.Protected) > 0 {
+		out = append(out, "These environments are protected: "+strings.Join(std.Protected, ", ")+". Never apply them (tf_apply refuses); plan them and hand the plan to the team's pipeline.")
 	}
 	return out
 }
