@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- `sandbox_rehearse` lets the agent rehearse a change to a deployed AWS root module in the local sandbox, as
+  `terrafy rehearse` does: the module as it was (the start of the turn, a git revision, or HEAD) is deployed, the
+  change applied on top, planned again and destroyed, which shows forced replacements and failures only an apply on
+  existing infrastructure finds.
 - `tf_eval` evaluates expressions in a module's context, offline: each becomes an output of a copy of the project that
   is planned with every provider mocked, with variable values the agent chooses (others get placeholders). Values
   that depend on variables, locals, mocked data sources and functions come back; what needs a resource's attributes
