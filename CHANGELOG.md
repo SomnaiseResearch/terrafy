@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- `tf_eval` evaluates expressions in a module's context, offline: each becomes an output of a copy of the project that
+  is planned with every provider mocked, with variable values the agent chooses (others get placeholders). Values
+  that depend on variables, locals, mocked data sources and functions come back; what needs a resource's attributes
+  is known after apply; an expression that fails reports its error without stopping the others. The agent checks
+  nested `for` expressions, `for_each` keys and `cidrsubnet` layouts instead of working them out. Also offered over
+  `terrafy mcp serve`.
 - The agent remembers what you teach it: a `memory` tool saves conventions, preferences and corrections in one
   sentence each, in the project's `.terrafy/memory.md` (shared with the team when committed) or in the user's
   memory across projects, and every later session starts with them. Entries that look like credentials are refused.
@@ -40,7 +46,6 @@ All notable changes to this project are documented here. The format follows
   their limits into Terrafy, so a model this build does not know still gets the right context window.
 - Built-in providers for Cerebras, Moonshot AI, Z.ai, Alibaba Cloud Model Studio (Qwen), MiniMax, Hugging Face,
   DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, each with its usual key variable.
-
 - The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
   it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
   use these and `sandbox_apply` with `iam: true` for the pipeline's role.
