@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Drift with its author: `terrafy drift` names who changed each drifted object last outside Terraform, when, with
+  which operation and through which client (console, CLI, SDK), read-only from AWS CloudTrail, the Azure Activity Log
+  or Google Cloud's Admin Activity audit logs through the cloud CLIs; Terraform's own changes are recognized and
+  skipped. `--who=false` leaves it out. The agent's `cloud_context` gets op=history for the same lookup, and the
+  drift-remediation skill asks for it before deciding what to keep.
 - `terrafy pin` pins the git module sources of root modules to commits (`git ls-remote`, annotated tags to their
   commit) and their registry modules to exact versions (the version `init` installed, or the newest match), with a
   comment that says what each followed; child modules keep their ranges. It lists lock files whose providers have
