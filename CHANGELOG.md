@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Virtual plans name replacements for AWS: after the mocked plan, the real AWS provider plans the change offline against
+  the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
+  shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
+  argument the change changed count, so placeholder values in the mocked state cause none.
+
 - `terrafy explain --virtual [dir]` explains a virtual plan of the branch by cause: no plan file, credentials or state
   needed.
 - State splits: `terrafy split [dir] --move <resources> --to <dir>` and the agent's `tf_split` move resources and module
