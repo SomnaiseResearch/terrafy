@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_names` checks globally unique names before an apply fails on them: S3 and Cloud Storage buckets through their
+  public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
+  through DNS, without credentials. Names come out of the environment's variable files; names the project's local
+  state holds are its own. `terrafy mcp` serves it.
 - `tf_module_docs` writes a module's reference into its README.md: requirements, providers, module calls, resources,
   inputs, outputs and a Mermaid dependency diagram, between terraform-docs' markers so the rest of the README stays.
   The module-authoring skill runs it before a module is done.
