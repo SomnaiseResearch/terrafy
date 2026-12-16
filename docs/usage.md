@@ -185,6 +185,7 @@ Also left out because they depend on an excluded resource: aws_route53_record.ap
 ```
 
 Exclusions name resources or modules and take globs (`aws_instance.*`, `module.*.aws_s3_bucket.logs`); `--target` takes globs too. Objects only the state has, whose configuration was removed, stay in the plan unless an exclusion names them. A targeted plan is partial, so plan everything before an apply.
+`terrafy review` adds a virtual plan for every root module the branch changes, directly or through a module it calls (at most three by default, `--virtual-plans` changes that), and names the root modules that read a changed module's state through `terraform_remote_state` or `tfe_outputs`: a branch that removes an output they read blocks the review, and a changed value is pointed out.
 
 ## Explain a plan
 

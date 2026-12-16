@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
   everything else with `-target` flags from Terraform's dependency graph and the state, and leave out what depends on
   an excluded resource too, since a target would pull it back in; both are named. Targets take globs
   (`module.*.aws_s3_bucket.logs`), and `terrafy plan` has `--target`.
+- `terrafy review` shows a virtual plan of every root module the branch changes, directly or through a module it
+  calls (`--virtual-plans`, three by default), and names the root modules that read a changed one's state through
+  `terraform_remote_state` or `tfe_outputs` (S3, GCS, Azure, HCP Terraform and local states). A branch that removes an
+  output they read blocks the review; a changed value is pointed out.
 
 - Virtual plans: `terrafy diff --base origin/main` and the agent's `tf_diff` show what a change does to every object of
   a root module without credentials, state or cloud, for every provider. The base version is applied with mocked

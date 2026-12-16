@@ -31,12 +31,17 @@ type reviewStage struct{ name, status, detail string }
 func newReviewCmd() *cobra.Command {
 	var base, pr, model string
 	var post, ai bool
+	var virtualPlans int
 	cmd := &cobra.Command{
 		Use:   "review",
 		Short: "Check the Terraform modules a branch changes and write a pull request summary (no model needed)",
 		Long: "Finds the modules with .tf files changed since --base, runs the quality gate on them (schema, validate,\n" +
-			"offline plan, structure, policies and scanners) and prints a Markdown summary. With --post it is added to\n" +
-			"the pull request as a comment through the gh CLI. Exit code 2 when something blocks.",
+			"offline plan, structure, policies and scanners) and prints a Markdown summary. For every root module the\n" +
+			"branch changes (directly or through a module it calls) it adds a virtual plan: what the branch does to each\n" +
+			"object, without credentials or state (Terraform 1.11 or later). It names the root modules that read a changed\n" +
+			"module's state through terraform_remote_state or tfe_outputs, and blocks when the branch removes an output\n" +
+			"they read. With --post it is added to the pull request as a comment through the gh CLI. Exit code 2 when\n" +
+			"something blocks.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			files, related, mergeBase, top, err := changedTerraformFiles(ctx, base)
@@ -178,6 +183,11 @@ func newReviewCmd() *cobra.Command {
 					fmt.Fprintf(&b, "<details><summary>Resource graph (%d objects)</summary>\n\n```mermaid\n%s```\n\n</details>\n\n", len(g.Nodes), graph.Mermaid(g))
 				}
 			}
+			roots, rootsBroken := rootSections(ctx, e, env, top, mergeBase, affectedRoots(e.Workspace(), dirs, deleted), virtualPlans, cmd.ErrOrStderr())
+			b.WriteString(roots)
+			if rootsBroken {
+				blocking = true
+			}
 			if ai && len(dirs) > 0 {
 				summary, err := aiReview(ctx, base, model, b.String())
 				if err != nil {
@@ -186,7 +196,7 @@ func newReviewCmd() *cobra.Command {
 					b.WriteString("### Reviewer notes\n\n" + summary + "\n\n")
 				}
 			}
-			fmt.Fprintf(&b, "<sub>%s checks: provider schema, terraform validate, offline plan with mocked providers, structure, built-in policies and installed scanners.</sub>\n", brand.Name)
+			fmt.Fprintf(&b, "<sub>%s checks: provider schema, terraform validate, offline plan with mocked providers, structure, built-in policies and installed scanners. Virtual plans apply the base version with mocked providers and plan the branch against it: no credentials, no state, and no knowledge of which updates replace an object.</sub>\n", brand.Name)
 			report := b.String()
 			fmt.Fprint(cmd.OutOrStdout(), report)
 			if post {
@@ -205,6 +215,7 @@ func newReviewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&pr, "pr", "", "pull request number for --post (default: the current branch's)")
 	cmd.Flags().BoolVar(&ai, "ai", false, "add reviewer notes written by the model (read-only; costs model tokens)")
 	cmd.Flags().StringVarP(&model, "model", "m", "", "model for --ai as provider/model")
+	cmd.Flags().IntVar(&virtualPlans, "virtual-plans", 3, "plan at most this many changed root modules virtually (0 turns virtual plans off)")
 	return cmd
 }
 
