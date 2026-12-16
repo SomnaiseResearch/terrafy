@@ -20,7 +20,7 @@ import (
 // are not judged.
 func (g *Gate) standardsFindings(ctx context.Context, dir string, m *terraform.Module, files []string) []gateFinding {
 	std := g.E.Cfg.Standards
-	if len(std.RequiredTags) == 0 && len(std.AllowedRegions) == 0 && !std.RequireCMK && len(std.AllowedModuleSources) == 0 {
+	if !std.Checked() {
 		return nil
 	}
 	in, err := policy.FromConfig(dir)
