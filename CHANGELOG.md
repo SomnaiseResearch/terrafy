@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- The quality gate names the outputs a change removes from a root module: other root modules' remote state, CI jobs
+  and scripts read them, so the agent says so or keeps them when the user did not ask to remove them.
 - CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
   stays as it is), a plan in a root module with several workspaces names the one it planned, and `tf_apply` applies
   a plan in the workspace it was made for.
