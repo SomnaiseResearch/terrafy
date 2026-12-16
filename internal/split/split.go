@@ -62,6 +62,13 @@ type Plan struct {
 	Files map[string][]byte `json:"-"`
 	// StateFile is the state the imports came from, empty without one.
 	StateFile string `json:"state_file,omitempty"`
+
+	// movedImports are import blocks of the old root for moved objects:
+	// they move to the new root.
+	movedImports []*item
+	// sensitive names, per object, the attributes the state marks
+	// sensitive: outputs that carry them must be sensitive too.
+	sensitive map[string]map[string]bool
 }
 
 // Link is one value one root module reads from the other's state.
@@ -100,6 +107,9 @@ type ref struct {
 	attr        string // the attribute after the object and its index: id, vpc_id; "" for the whole object
 	splat       bool
 	inDependsOn bool
+	// inTrigger is a reference in lifecycle.replace_triggered_by, which
+	// can only name objects of the same state.
+	inTrigger bool
 }
 
 // module is the parsed root module.
@@ -178,7 +188,19 @@ func blockRefs(body *hclsyntax.Body) []ref {
 		out = append(out, refsOf(a.Expr, name == "depends_on")...)
 	}
 	for _, b := range body.Blocks {
-		out = append(out, blockRefs(b.Body)...)
+		inner := blockRefs(b.Body)
+		if b.Type == "lifecycle" {
+			if a := b.Body.Attributes["replace_triggered_by"]; a != nil {
+				for _, r := range refsOf(a.Expr, false) {
+					for i := range inner {
+						if inner[i].root == r.root && inner[i].attr == r.attr {
+							inner[i].inTrigger = true
+						}
+					}
+				}
+			}
+		}
+		out = append(out, inner...)
 	}
 	return out
 }
@@ -192,6 +214,25 @@ func refsOf(expr hclsyntax.Expression, dependsOn bool) []ref {
 			return nil
 		}
 		switch e := n.(type) {
+		case *hclsyntax.RelativeTraversalExpr:
+			// aws_subnet.private[count.index].id: an index that is not a
+			// literal makes the object an IndexExpr, with the attribute in
+			// the traversal that follows.
+			if idx, ok := e.Source.(*hclsyntax.IndexExpr); ok {
+				if src, ok := idx.Collection.(*hclsyntax.ScopeTraversalExpr); ok {
+					if r, ok := traversalRef(src.Traversal); ok && r.attr == "" {
+						for _, step := range e.Traversal {
+							if a, ok := step.(hcl.TraverseAttr); ok {
+								r.attr = a.Name
+								break
+							}
+						}
+						r.inDependsOn = dependsOn
+						skip[src] = true
+						out = append(out, r)
+					}
+				}
+			}
 		case *hclsyntax.SplatExpr:
 			if src, ok := e.Source.(*hclsyntax.ScopeTraversalExpr); ok {
 				if r, ok := traversalRef(src.Traversal); ok && r.attr == "" {
@@ -329,7 +370,7 @@ func literal(v any) string {
 		sort.Strings(keys)
 		parts := make([]string, len(keys))
 		for i, k := range keys {
-			parts[i] = k + " = " + literal(t[k])
+			parts[i] = quote(k) + " = " + literal(t[k])
 		}
 		return "{ " + strings.Join(parts, ", ") + " }"
 	}
