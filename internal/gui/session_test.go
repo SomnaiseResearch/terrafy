@@ -50,7 +50,8 @@ func TestSessionRunsATurn(t *testing.T) {
 	mu.Lock()
 	got := strings.Join(kinds, ",")
 	mu.Unlock()
-	if !strings.HasPrefix(got, "user,") || !strings.Contains(got, "turnStart") {
+	// Notices may come first (a Terraform installed for the project).
+	if !strings.Contains(got, "user,turnStart") || !strings.HasSuffix(got, "idle") {
 		t.Errorf("events %s", got)
 	}
 	if status, _ := s.Call("POST", "/api/prompt", []byte(`{"text":"  "}`)); status != 400 {
