@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   comment that says what each followed; child modules keep their ranges. It lists lock files whose providers have
   checksums for one platform only, and `--check` exits with 2 for CI. The quality gate notes root modules that follow a
   git tag, which can move.
+- `terrafy review` shows a virtual plan of every root module the branch changes, directly or through a module it
+  calls (`--virtual-plans`, three by default), and names the root modules that read a changed one's state through
+  `terraform_remote_state` or `tfe_outputs` (S3, GCS, Azure, HCP Terraform and local states). A branch that removes an
+  output they read blocks the review; a changed value is pointed out.
 
 - Virtual plans: `terrafy diff --base origin/main` and the agent's `tf_diff` show what a change does to every object of
   a root module without credentials, state or cloud, for every provider. The base version is applied with mocked

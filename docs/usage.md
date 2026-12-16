@@ -191,6 +191,7 @@ module "label" {
 ```
 
 Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. `terrafy pin --check` changes nothing and exits with 2 when something is not pinned, for CI; the quality gate notes root modules that follow a git tag.
+`terrafy review` adds a virtual plan for every root module the branch changes, directly or through a module it calls (at most three by default, `--virtual-plans` changes that), and names the root modules that read a changed module's state through `terraform_remote_state` or `tfe_outputs`: a branch that removes an output they read blocks the review, and a changed value is pointed out.
 
 ## Explain a plan
 
