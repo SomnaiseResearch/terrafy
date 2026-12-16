@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   `tfe_outputs`): an output they still use that the change removes blocks, and a new output they read comes with the
   order to apply the two in. `terrafy secrets` and `tf_state` op=secrets word a `String` SSM parameter as most likely
   configuration (the provider marks every parameter value sensitive) instead of advising a write-only argument.
+- `tf_pin` completes lock files that hold checksums for one platform only, as a plugin cache or a mirror writes them:
+  it runs `terraform providers lock` for linux and darwin, amd64 and arm64, instead of naming the command, so CI on
+  another platform does not fail. `check=true` still only reports.
 - `sandbox_rehearse` lets the agent rehearse a change to a deployed AWS root module in the local sandbox, as
   `terrafy rehearse` does: the module as it was (the start of the turn, a git revision, or HEAD) is deployed, the
   change applied on top, planned again and destroyed, which shows forced replacements and failures only an apply on
