@@ -219,7 +219,7 @@ A plan lists what changes, not why. `terrafy explain plan.json --base origin/mai
 - update `aws_instance.app[0]` (instance_type)
 ```
 
-It exits with 2 when some changes are not explained, so a CI job can flag them; `--json` gives the causes as data.
+It exits with 2 when some changes are not explained, so a CI job can flag them; `--json` gives the causes as data. Without a plan, `terrafy explain --virtual envs/prod --base origin/main` explains a virtual plan of the branch: no credentials, state or plan file needed.
 
 ## Rehearse a change
 

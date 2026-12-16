@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy explain --virtual [dir]` explains a virtual plan of the branch by cause: no plan file, credentials or state
+  needed.
+
 - Deployment roles from the sandbox: `terrafy iam [dir]` and `sandbox_apply` with `iam: true` record the AWS
   provider's requests while the module is applied, planned again and destroyed in the local emulator, and write a
   read-only plan role, an apply role and a destroy role. The AWS service reference names the actions that authorize
