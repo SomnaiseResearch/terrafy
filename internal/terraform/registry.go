@@ -538,3 +538,16 @@ func DocOutline(content string, exampleMax int) string {
 	}
 	return b.String()
 }
+
+// ProviderRepo is the source repository of a provider (its GitHub URL),
+// as the registry lists it.
+func (r *Registry) ProviderRepo(ctx context.Context, source string) (string, error) {
+	ns, name := SplitSource(source)
+	var resp struct {
+		Source string `json:"source"`
+	}
+	if err := r.get(ctx, fmt.Sprintf("/v1/providers/%s/%s", url.PathEscape(ns), url.PathEscape(name)), 24*time.Hour, &resp); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(resp.Source, ".git"), nil
+}
