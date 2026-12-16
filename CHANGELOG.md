@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
+  module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
+  files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
+  get a `moved` block; a virtual plan must show only moves before anything is written.
 - `tf_search` finds which resources, data sources and ephemeral resources fit a need, across a provider's whole
   documentation for the locked version: it ranks pages by name and subcategory, reads the best thirty in parallel,
   and names the example sections that match with the types they combine. "cloudfront logging v2" finds the

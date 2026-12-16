@@ -159,22 +159,29 @@ func (t ExtractTool) Run(ctx context.Context, env *tools.Env, input json.RawMess
 // prove applies the extraction to a scratch copy of the project and plans
 // it virtually against the project as it is.
 func (t ExtractTool) prove(ctx context.Context, dir string, x *split.Extraction) (*terraform.VirtualPlan, string) {
-	rel, err := filepath.Rel(t.E.Root, dir)
+	return virtualPlanWith(ctx, t.E, dir, x.Files)
+}
+
+// virtualPlanWith plans the root module dir of a scratch copy of the
+// project with files written over it (nil removes a file) against the
+// project as it is: what a refactor does before it is written.
+func virtualPlanWith(ctx context.Context, e *Engine, dir string, files map[string][]byte) (*terraform.VirtualPlan, string) {
+	rel, err := filepath.Rel(e.Root, dir)
 	if err != nil || strings.HasPrefix(rel, "..") {
 		return nil, "the module is outside the project"
 	}
-	head, err := os.MkdirTemp("", "terrafy-extract-")
+	head, err := os.MkdirTemp("", "terrafy-refactor-")
 	if err != nil {
 		return nil, err.Error()
 	}
 	defer os.RemoveAll(head)
-	if err := copyProject(t.E.Root, head); err != nil {
+	if err := copyProject(e.Root, head); err != nil {
 		return nil, err.Error()
 	}
-	for p, data := range x.Files {
-		r, err := filepath.Rel(t.E.Root, p)
+	for p, data := range files {
+		r, err := filepath.Rel(e.Root, p)
 		if err != nil || strings.HasPrefix(r, "..") {
-			return nil, "a file of the extraction is outside the project"
+			return nil, "a file of the change is outside the project"
 		}
 		target := filepath.Join(head, r)
 		if data == nil {
@@ -188,15 +195,15 @@ func (t ExtractTool) prove(ctx context.Context, dir string, x *split.Extraction)
 			return nil, err.Error()
 		}
 	}
-	base, err := os.MkdirTemp("", "terrafy-extract-base-")
+	base, err := os.MkdirTemp("", "terrafy-refactor-base-")
 	if err != nil {
 		return nil, err.Error()
 	}
 	defer os.RemoveAll(base)
-	if err := copyProject(t.E.Root, base); err != nil {
+	if err := copyProject(e.Root, base); err != nil {
 		return nil, err.Error()
 	}
-	vp, err := t.E.Runner.VirtualPlan(ctx, terraform.VirtualPlanOptions{HeadRoot: head, BaseRoot: base, Module: rel})
+	vp, err := e.Runner.VirtualPlan(ctx, terraform.VirtualPlanOptions{HeadRoot: head, BaseRoot: base, Module: rel})
 	if err != nil {
 		return nil, "the virtual plan did not run: " + oneLine(err.Error(), 200)
 	}
