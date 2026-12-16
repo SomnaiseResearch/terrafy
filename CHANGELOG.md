@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format follows
   is known after apply; an expression that fails reports its error without stopping the others. The agent checks
   nested `for` expressions, `for_each` keys and `cidrsubnet` layouts instead of working them out. Also offered over
   `terrafy mcp serve`.
+- The quality gate checks a changed module where it lands: every root module that uses it, directly or through other
+  modules, is validated and planned virtually against the start of the turn (three at most, the others are named).
+  A variable removed that a caller passes, a new required one it does not, or an output removed that it reads blocks
+  in that root module, and the agent hears what the change does to the objects of each environment.
 - `terrafy models [provider]` lists the chat models of every provider with a key and every local server that runs,
   with context window and price where the provider says; `/model` offers them too. Models a provider lists bring
   their limits into Terrafy, so a model this build does not know still gets the right context window.
