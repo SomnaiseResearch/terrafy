@@ -110,7 +110,7 @@ func expandTargets(nodes []string, edges map[string][]string, stateOnly, targets
 	for _, pat := range excludes {
 		n := 0
 		for _, a := range universe {
-			if matchAddress(pat, stripKeys(a)) {
+			if MatchAddress(pat, stripKeys(a)) {
 				excluded[a] = true
 				n++
 			}
@@ -169,7 +169,7 @@ func expandTargets(nodes []string, edges map[string][]string, stateOnly, targets
 		}
 		n := 0
 		for _, a := range universe {
-			if matchAddress(pat, stripKeys(a)) {
+			if MatchAddress(pat, stripKeys(a)) {
 				add(a)
 				n++
 			}
@@ -221,11 +221,11 @@ func parseGraph(dot string) ([]string, map[string][]string) {
 	return nodes, edges
 }
 
-// matchAddress matches a resource address against a pattern, segment by
+// MatchAddress matches a resource address against a pattern, segment by
 // segment, with * and ? inside a segment. A pattern that ends in a module
 // (module.app) or in * covers everything below it: module.app.*,
 // module.*.aws_s3_bucket.logs and aws_instance.* work as expected.
-func matchAddress(pattern, addr string) bool {
+func MatchAddress(pattern, addr string) bool {
 	ps := strings.Split(stripKeys(pattern), ".")
 	as := strings.Split(addr, ".")
 	prefix := ps[len(ps)-1] == "*" || (len(ps) >= 2 && ps[len(ps)-2] == "module")

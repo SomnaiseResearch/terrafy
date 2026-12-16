@@ -9,6 +9,12 @@ All notable changes to this project are documented here. The format follows
 
 - `terrafy explain --virtual [dir]` explains a virtual plan of the branch by cause: no plan file, credentials or state
   needed.
+- State splits: `terrafy split [dir] --move <resources> --to <dir>` and the agent's `tf_split` move resources and module
+  calls into a new root module. What they use comes along; values that cross become outputs and
+  `terraform_remote_state` reads, one way only (a split where each side reads the other is refused); the old root gets
+  `removed` blocks with `destroy = false`, the new one `import` blocks for every instance in the state, by resource
+  identity where the provider records one, and a backend with its own key. The split is proven in a scratch copy: both
+  modules validate, and the state split in two plans offline with no change on either side.
 
 - Deployment roles from the sandbox: `terrafy iam [dir]` and `sandbox_apply` with `iam: true` record the AWS
   provider's requests while the module is applied, planned again and destroyed in the local emulator, and write a
