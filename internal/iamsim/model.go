@@ -10,7 +10,7 @@ import (
 // model links what the evaluation found: principals with their policies,
 // objects with their resource policies.
 func (l *loader) model() *Model {
-	m := &Model{Dir: l.dir, Region: l.region, Account: l.account, Principals: map[string]*Principal{}, Objects: map[string]*Object{}, Notes: l.notes}
+	m := &Model{Dir: l.dir, Region: l.region, Account: l.account, Principals: map[string]*Principal{}, Objects: map[string]*Object{}, Notes: l.notes, l: l}
 	byType := map[string][]*instance{}
 	for _, in := range l.insts {
 		if in.b.mode == "resource" {
@@ -52,7 +52,7 @@ func (l *loader) model() *Model {
 	for _, typ := range []string{"aws_iam_role", "aws_iam_user", "aws_iam_group"} {
 		for _, in := range byType[typ] {
 			kind := strings.TrimPrefix(typ, "aws_iam_")
-			p := &Principal{Address: in.addr, Kind: kind, ARN: l.arn(in), Account: l.account}
+			p := &Principal{Address: in.addr, Kind: kind, ARN: l.arn(in), Name: l.name(in), File: in.b.file, Account: l.account}
 			if typ == "aws_iam_role" {
 				if sts, note := l.statementsOf(in, "assume_role_policy", in.addr+" trust policy"); note != "" {
 					p.TrustUnknown = true
@@ -60,7 +60,7 @@ func (l *loader) model() *Model {
 				} else {
 					p.Trust = sts
 				}
-				blocks, _ := blocksOf(in.b.body, "inline_policy", l.instanceCtx(in, l.ctx()))
+				blocks, _ := blocksOf(in.b.body, "inline_policy", l.instanceCtx(in, l.finalCtx()))
 				for _, ib := range blocks {
 					name, _ := attrString(ib, "name")
 					text, ok := attrString(ib, "policy")
