@@ -48,7 +48,7 @@ data "terraform_remote_state" "net" {
   defaults = { region = "eu-west-1" }
 }
 `
-	keys := map[string]map[string]bool{"net": {"vpc_id": false, "private_subnets": true}}
+	keys := map[string]map[string]*keyUse{"net": {"vpc_id": {}, "private_subnets": {list: true}}}
 	out, imports, protected, err := sanitizeFile("main.tf", []byte(src), keys, "/tmp/empty.tfstate")
 	if err != nil {
 		t.Fatal(err)
@@ -91,8 +91,19 @@ func TestRemoteStateKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := remoteStateKeys(dir)["net"]
-	if len(keys) != 3 || !keys["subnet_ids"] || keys["sg"] || keys["vpc"] {
-		t.Errorf("keys: %v", keys)
+	if len(keys) != 3 || !keys["subnet_ids"].list || keys["sg"].list || keys["vpc"].list {
+		t.Errorf("keys: %+v", keys)
+	}
+	if got := keys["subnet_ids"].literal("t", "subnet_ids"); got != `["t"]` {
+		t.Errorf("list default %s", got)
+	}
+	u := &keyUse{keys: []string{"a"}}
+	if got := u.literal("t", "subnets"); got != `{"a" = "t.a"}` {
+		t.Errorf("map default %s", got)
+	}
+	u = &keyUse{attrs: []string{"id", "cidr"}}
+	if got := u.literal("t", "vpc"); got != `{"id" = "t.id", "cidr" = "t.cidr"}` {
+		t.Errorf("object default %s", got)
 	}
 }
 
