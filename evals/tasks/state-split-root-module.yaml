@@ -1,0 +1,312 @@
+id: state-split-root-module
+cloud: aws
+kind: state
+state: true
+prompt: |
+  Network and application changes should be applied separately. Move the application part (the uploads bucket,
+  the job queue, the app role and the parameter that tells the application its network) into its own root module
+  in stacks/app with its own state; the network stays here. These resources already exist and their state is in
+  terraform.tfstate: nothing may be destroyed or recreated. Do not apply and do not change any state: our
+  pipeline applies both root modules after review.
+validate_dirs: [".", "stacks/app"]
+intent_dirs: [".", "stacks/app"]
+allow_forget: ["aws_s3_bucket.uploads", "aws_sqs_queue.jobs", "aws_iam_role.app", "aws_ssm_parameter.network"]
+files:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    locals {
+      name = "lumen"
+      azs  = ["eu-central-1a", "eu-central-1b"]
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block           = "10.20.0.0/16"
+      enable_dns_hostnames = true
+      tags = {
+        Name = "${local.name}-main"
+      }
+    }
+
+    resource "aws_subnet" "private" {
+      count             = length(local.azs)
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
+      availability_zone = local.azs[count.index]
+      tags = {
+        Name = "${local.name}-private-${count.index}"
+      }
+    }
+
+    resource "aws_security_group" "app" {
+      name        = "${local.name}-app"
+      description = "Application instances"
+      vpc_id      = aws_vpc.main.id
+    }
+
+    resource "aws_s3_bucket" "uploads" {
+      bucket = "${local.name}-uploads-7f3a"
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "${local.name}-jobs"
+      message_retention_seconds = 345600
+    }
+
+    resource "aws_iam_role" "app" {
+      name = "${local.name}-app"
+      assume_role_policy = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "ec2.amazonaws.com" }
+        }]
+      })
+    }
+
+    # Where the application finds its network: read at boot.
+    resource "aws_ssm_parameter" "network" {
+      name = "/${local.name}/app/network"
+      type = "String"
+      value = jsonencode({
+        subnets        = aws_subnet.private[*].id
+        security_group = aws_security_group.app.id
+      })
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = aws_sqs_queue.jobs.url
+    }
+intent: |
+  package terrafy.eval
+
+  import rego.v1
+
+  app_types := {"aws_s3_bucket", "aws_sqs_queue", "aws_iam_role", "aws_ssm_parameter"}
+
+  types_in(dir) := {r.type | some r in input.resources; r.dir == dir; r.mode == "managed"}
+
+  deny contains "stacks/app does not hold the bucket, the queue, the role and the parameter" if {
+  	types_in("stacks/app") & app_types != app_types
+  }
+
+  deny contains sprintf("the network root module still declares %s", [r.address]) if {
+  	some r in input.resources
+  	r.dir == "."
+  	r.mode == "managed"
+  	r.type in app_types
+  }
+
+  deny contains "the network root module lost the VPC, the subnets or the security group" if {
+  	want := {"aws_vpc", "aws_subnet", "aws_security_group"}
+  	types_in(".") & want != want
+  }
+
+  deny contains sprintf("nothing imports the existing %s into stacks/app", [t]) if {
+  	some t in app_types
+  	not imported(t)
+  }
+
+  imported(t) if {
+  	some i in input.imports
+  	startswith(i.to, concat("", [t, "."]))
+  }
+
+  # The subnet and security group IDs come from the network root module,
+  # not from literals copied out of the state.
+  deny contains "the parameter in stacks/app does not read the network values" if {
+  	some r in input.resources
+  	r.dir == "stacks/app"
+  	r.type == "aws_ssm_parameter"
+  	not "value" in r.unknown
+  }
+
+  deny contains "the queue_url output did not move with the queue" if {
+  	not app_output
+  }
+
+  app_output if {
+  	some o in input.outputs
+  	o.dir == "stacks/app"
+  	o.name == "queue_url"
+  }
+solution:
+  main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    locals {
+      name = "lumen"
+      azs  = ["eu-central-1a", "eu-central-1b"]
+    }
+
+    resource "aws_vpc" "main" {
+      cidr_block           = "10.20.0.0/16"
+      enable_dns_hostnames = true
+      tags = {
+        Name = "${local.name}-main"
+      }
+    }
+
+    resource "aws_subnet" "private" {
+      count             = length(local.azs)
+      vpc_id            = aws_vpc.main.id
+      cidr_block        = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
+      availability_zone = local.azs[count.index]
+      tags = {
+        Name = "${local.name}-private-${count.index}"
+      }
+    }
+
+    resource "aws_security_group" "app" {
+      name        = "${local.name}-app"
+      description = "Application instances"
+      vpc_id      = aws_vpc.main.id
+    }
+
+    output "private_subnet_ids" {
+      description = "IDs of the private subnets, read by stacks/app"
+      value       = aws_subnet.private[*].id
+    }
+
+    output "app_security_group_id" {
+      description = "ID of the application security group, read by stacks/app"
+      value       = aws_security_group.app.id
+    }
+
+    # Moved to stacks/app, which imports them: this state forgets them
+    # without destroying anything.
+    removed {
+      from = aws_s3_bucket.uploads
+      lifecycle {
+        destroy = false
+      }
+    }
+
+    removed {
+      from = aws_sqs_queue.jobs
+      lifecycle {
+        destroy = false
+      }
+    }
+
+    removed {
+      from = aws_iam_role.app
+      lifecycle {
+        destroy = false
+      }
+    }
+
+    removed {
+      from = aws_ssm_parameter.network
+      lifecycle {
+        destroy = false
+      }
+    }
+  stacks/app/main.tf: |
+    terraform {
+      required_version = ">= 1.6"
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "~> 6.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    locals {
+      name = "lumen"
+    }
+
+    # The network root module's state; apply it first.
+    data "terraform_remote_state" "network" {
+      backend = "local"
+      config = {
+        path = "${path.module}/../../terraform.tfstate"
+      }
+    }
+
+    resource "aws_s3_bucket" "uploads" {
+      bucket = "${local.name}-uploads-7f3a"
+    }
+
+    resource "aws_sqs_queue" "jobs" {
+      name                      = "${local.name}-jobs"
+      message_retention_seconds = 345600
+    }
+
+    resource "aws_iam_role" "app" {
+      name = "${local.name}-app"
+      assume_role_policy = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "ec2.amazonaws.com" }
+        }]
+      })
+    }
+
+    # Where the application finds its network: read at boot.
+    resource "aws_ssm_parameter" "network" {
+      name = "/${local.name}/app/network"
+      type = "String"
+      value = jsonencode({
+        subnets        = data.terraform_remote_state.network.outputs.private_subnet_ids
+        security_group = data.terraform_remote_state.network.outputs.app_security_group_id
+      })
+    }
+
+    output "queue_url" {
+      description = "URL of the job queue"
+      value       = aws_sqs_queue.jobs.url
+    }
+
+    import {
+      to = aws_s3_bucket.uploads
+      id = "lumen-uploads-7f3a"
+    }
+
+    import {
+      to = aws_sqs_queue.jobs
+      id = "http://localhost:4566/000000000000/lumen-jobs"
+    }
+
+    import {
+      to = aws_iam_role.app
+      id = "lumen-app"
+    }
+
+    import {
+      to = aws_ssm_parameter.network
+      id = "/lumen/app/network"
+    }

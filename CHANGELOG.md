@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - The agent remembers what you teach it: a `memory` tool saves conventions, preferences and corrections in one
   sentence each, in the project's `.terrafy/memory.md` (shared with the team when committed) or in the user's
   memory across projects, and every later session starts with them. Entries that look like credentials are refused.
+- Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
+  object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
+  the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
+  constraint of module calls (`input.modules[].version`).
 - Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
   trailing commas, Python's `True`/`False`/`None`, a code fence, an object encoded twice) is repaired before the tool
   runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
