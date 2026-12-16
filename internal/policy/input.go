@@ -149,6 +149,27 @@ func expiredOn(rest string) (string, bool) {
 
 // FromConfig builds the input from the .tf files of one module directory.
 func FromConfig(dir string) (*Input, error) {
+	return fromConfig(dir, nil)
+}
+
+// FromConfigWithValues is FromConfig with the values variables get from
+// an environment's variable files (HCL source text by name), so names
+// built from them are known.
+func FromConfigWithValues(dir string, values map[string]string) (*Input, error) {
+	vals := map[string]cty.Value{}
+	for name, text := range values {
+		expr, diags := hclsyntax.ParseExpression([]byte(text), name, hcl.InitialPos)
+		if diags.HasErrors() {
+			continue
+		}
+		if v, d := expr.Value(nil); !d.HasErrors() && v.IsWhollyKnown() {
+			vals[name] = v
+		}
+	}
+	return fromConfig(dir, vals)
+}
+
+func fromConfig(dir string, values map[string]cty.Value) (*Input, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -177,7 +198,8 @@ func FromConfig(dir string) (*Input, error) {
 			files = append(files, fileBody{e.Name(), src, b})
 		}
 	}
-	// Evaluation context: variable defaults and literal locals.
+	// Evaluation context: variable defaults (or the values given) and
+	// literal locals.
 	vars := map[string]cty.Value{}
 	locals := map[string]cty.Value{}
 	pendingLocals := map[string]hclsyntax.Expression{}
@@ -188,6 +210,10 @@ func FromConfig(dir string) (*Input, error) {
 			switch b.Type {
 			case "variable":
 				if len(b.Labels) == 1 {
+					if v, ok := values[b.Labels[0]]; ok {
+						vars[b.Labels[0]] = v
+						continue
+					}
 					if a, ok := b.Body.Attributes["default"]; ok {
 						if v, d := a.Expr.Value(nil); !d.HasErrors() && v.IsWhollyKnown() {
 							vars[b.Labels[0]] = v

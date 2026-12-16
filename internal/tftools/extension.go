@@ -38,12 +38,14 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	x.e = e
 	gate := &Gate{E: e, Env: a.Env}
 	a.Tools.Add(MapTool{e})
+	a.Tools.Add(ModuleDocsTool{e})
 	a.Tools.Add(SchemaTool{e})
 	a.Tools.Add(UpgradeTool{e})
 	a.Tools.Add(PinTool{e})
 	a.Tools.Add(EvalTool{e})
 	a.Tools.Add(ModuleUpgradeTool{e})
 	a.Tools.Add(QueryTool{e})
+	a.Tools.Add(NamesTool{e})
 	a.Tools.Add(EnvsTool{e})
 	a.Tools.Add(DocsTool{e})
 	a.Tools.Add(SearchTool{e})
@@ -58,6 +60,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(ExtractTool{e})
 	a.Tools.Add(RenameTool{e})
 	a.Tools.Add(StateTool{e})
+	a.Tools.Add(WriteOnlyTool{e})
 	a.Tools.Add(TestTool{e})
 	a.Tools.Add(MocksTool{e})
 	a.Tools.Add(MutateTool{e})
