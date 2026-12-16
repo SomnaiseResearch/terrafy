@@ -43,6 +43,8 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - drift rated by what the next apply would undo;
   - the monthly cost change when [Infracost](https://www.infracost.io) is installed.
 
+  `exclude` plans everything except some resources or modules (globs allowed), with `-target` flags from Terraform's dependency graph: what depends on an excluded resource is left out too and named. Targets take globs.
+
   Without cloud credentials it plans offline against a local state file.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are Floci (the default), the official AWS Emulator, moto and LocalStack. Real credentials are removed from the environment.
 - **Web search without a key.** Parallel, Exa and Keenable are asked in turn, the way Hermes Agent does it, with a 20-minute cache; keys for Brave Search, Tavily or Exa raise the limits. Pages that block direct requests or need JavaScript are read through the same services.

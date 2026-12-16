@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Exclusions and globs for targeted plans: `terrafy plan --exclude module.legacy` and `tf_plan` with `exclude` plan
+  everything else with `-target` flags from Terraform's dependency graph and the state, and leave out what depends on
+  an excluded resource too, since a target would pull it back in; both are named. Targets take globs
+  (`module.*.aws_s3_bucket.logs`), and `terrafy plan` has `--target`.
 - `terrafy review` shows a virtual plan of every root module the branch changes, directly or through a module it
   calls (`--virtual-plans`, three by default), and names the root modules that read a changed one's state through
   `terraform_remote_state` or `tfe_outputs` (S3, GCS, Azure, HCP Terraform and local states). A branch that removes an
