@@ -70,6 +70,12 @@ type Report struct {
 	// Note says why the report could not compare two versions.
 	Note    string   `json:"note,omitempty"`
 	Changes []Change `json:"changes"`
+	// Existing are deprecations the module has already, which the target
+	// still accepts: the time to replace them is while upgrading.
+	Existing []Change `json:"existing,omitempty"`
+	// Changelog is what the provider's changelog says between the
+	// versions about the types the module uses.
+	Changelog *Changelog `json:"changelog,omitempty"`
 }
 
 // Breaking counts the changes that make validate fail.
@@ -116,6 +122,16 @@ func (r *Report) Text() string {
 			where += " " + c.Address
 		}
 		fmt.Fprintf(&b, "  %s: %s: %s\n", mark, where, c.Message)
+	}
+	if len(r.Existing) > 0 {
+		fmt.Fprintf(&b, "Deprecated already, and still accepted by %s: replace them while upgrading:\n", r.To)
+		for _, c := range r.Existing {
+			where := fmt.Sprintf("%s:%d", c.File, c.Line)
+			if c.Address != "" {
+				where += " " + c.Address
+			}
+			fmt.Fprintf(&b, "  deprecated: %s: %s\n", where, c.Message)
+		}
 	}
 	if r.Note != "" {
 		b.WriteString(r.Note + "\n")
@@ -169,6 +185,10 @@ func Compare(m *terraform.Module, read func(string) ([]byte, error), current map
 			}
 		}
 		for _, i := range terraform.CheckFile(f, src, m, next) {
+			if before[key(i)] && i.Severity != "error" && i.Address != "" {
+				r.Existing = append(r.Existing, Change{File: f, Line: i.Line, Address: i.Address, Message: i.Message})
+				continue
+			}
 			if before[key(i)] || i.Address == "" {
 				// Not new with the target, or a syntax problem the
 				// upgrade does not cause.
