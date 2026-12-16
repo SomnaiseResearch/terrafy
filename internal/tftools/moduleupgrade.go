@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
@@ -154,7 +155,9 @@ func (t ModuleUpgradeTool) Run(ctx context.Context, env *tools.Env, input json.R
 	} else {
 		b.WriteString("\nFix the items that break, raise the version, then check the gate's virtual plan for replacements and destroys.")
 	}
-	return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("%s → %s: %d breaking, %d changes", up.From, up.To, len(up.Breaking), len(up.Changes))}
+	// Input descriptions and the changelog are the module authors' text.
+	shown, _ := textsafe.Reveal(textsafe.StripHidden(b.String()))
+	return &tools.Result{Content: env.Limit(shown), Summary: fmt.Sprintf("%s → %s: %d breaking, %d changes", up.From, up.To, len(up.Breaking), len(up.Changes))}
 }
 
 func orRoot(rel string) string {
