@@ -103,6 +103,7 @@ const rules = `# Terraform rules
 - Variables get a type, a description and validation where it helps; collections get nullable = false; values that differ per environment (sizes, CIDRs, account IDs) get no default. Outputs get a description; sensitive outputs are marked sensitive.
 - When you create a reusable module, also write tests/<name>.tftest.hcl with plan runs (command = plan) against mock providers that assert what the module promises (security settings, validations with expect_failures), and run it with tf_test. Run tf_mocks first and point mock_provider at its data (source = "./tests/mocks/<provider>"): plain mocks fail on ARNs and policy JSON the provider checks.
 - Look up existing infrastructure with data sources instead of hardcoding IDs or ARNs.
+- Names of S3 and Cloud Storage buckets, Azure storage accounts, key vaults, registries and web apps, and Cognito domain prefixes are unique across all customers. Before you create one with a fixed name, run tf_names: it checks them through public endpoints and DNS, and a taken name makes the apply fail.
 - Keep code formatted the way terraform fmt formats it.
 
 # Structure
