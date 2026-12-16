@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_plan` with a workspace and without `var_files` uses the variable file named after the workspace
+  (`env/prod.tfvars` and the like) and names it in the result; before, the plan ran without the values the team
+  passes for that environment.
 - `tf_envs` compares two environments (two root modules, or two workspaces of one): module versions and sources,
   provider constraints and locked versions, the Terraform version and backend, input values from the variable files,
   resources only one side's code declares, deployed objects only one side has, settings of deployed objects that
