@@ -22,6 +22,11 @@ All notable changes to this project are documented here. The format follows
 - Findings the configuration meets in a way the scanner does not know are left out and named: a CloudFront
   distribution with standard logging v2 (`aws_cloudwatch_log_delivery_source`) is no longer reported as without
   logging.
+- `tf_mocks` writes mock data for `terraform test`: `tests/mocks/<provider>/terrafy.tfmock.hcl` with plausible values
+  for every attribute the module reads (ARNs of the right service, valid policy JSON, CIDR blocks, Cognito pool ids,
+  EC2 ids, domain names, endpoints), and the `mock_provider` blocks that use it. A Lambda module's test that fails
+  with plain mocks on the random role ARN and policy JSON passes with it. Mocked and virtual plans now give each
+  service its own ARN format instead of one IAM role ARN for every attribute.
 - `tf_search` finds which resources, data sources and ephemeral resources fit a need, across a provider's whole
   documentation for the locked version: it ranks pages by name and subcategory, reads the best thirty in parallel,
   and names the example sections that match with the types they combine. "cloudfront logging v2" finds the

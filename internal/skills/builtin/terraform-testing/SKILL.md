@@ -11,6 +11,15 @@ A `run` block executes `command = apply` by default, which creates real resource
 - `command = plan` for logic and validation tests, and
 - `mock_provider "<name>" {}` so applies run against generated fake values.
 
+## Mock data first
+A mock provider fills computed values with random strings, but the provider still checks formats during plan: a role ARN read from `aws_iam_role`, the JSON of `aws_iam_policy_document`, a CIDR block or a Cognito pool id then fails as "invalid ARN" or "invalid JSON policy". Run `tf_mocks` on the module before writing tests: it writes `tests/mocks/<provider>/terrafy.tfmock.hcl` with plausible values for every attribute the module reads, and the test files point at it:
+```hcl
+mock_provider "aws" {
+  source = "./tests/mocks/aws"
+}
+```
+Set values a test asserts on per run with `override_resource` or `override_data`.
+
 ## Example
 ```hcl
 # tests/bucket.tftest.hcl
