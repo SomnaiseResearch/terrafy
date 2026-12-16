@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
+  stays as it is), a plan in a root module with several workspaces names the one it planned, and `tf_apply` applies
+  a plan in the workspace it was made for.
 - `sandbox_rehearse` lets the agent rehearse a change to a deployed AWS root module in the local sandbox, as
   `terrafy rehearse` does: the module as it was (the start of the turn, a git revision, or HEAD) is deployed, the
   change applied on top, planned again and destroyed, which shows forced replacements and failures only an apply on
