@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,17 +58,63 @@ func startup(ctx context.Context, opts app.Options) (app.Options, error) {
 	}
 	model := opts.Model
 	if model == "" {
-		var err error
-		if model, err = providers.DefaultModel(loaded.Config); err != nil {
-			key, err := setupModel(ctx, home, loaded.Config)
-			if err != nil {
-				return opts, err
-			}
-			opts.Model = key
-			return opts, nil
+		model = loaded.Config.Model
+	}
+	if model == "" {
+		// No default model: the user chooses from what the keys and
+		// local servers offer, once; the choice is saved.
+		key, err := chooseModel(ctx, home, loaded.Config)
+		if err != nil {
+			return opts, err
 		}
+		opts.Model = key
+		return opts, nil
 	}
 	return opts, askMissingKey(ctx, home, loaded.Config, model)
+}
+
+// setupAnother is the choice that leads to the provider and key setup.
+const setupAnother = "\x00setup"
+
+// chooseModel offers every model of the providers that have a key and of
+// the local servers that run, and saves the one chosen. Without any, or
+// on request, it sets up a provider first.
+func chooseModel(ctx context.Context, home string, cfg *config.Config) (string, error) {
+	fmt.Fprintln(os.Stderr, "Looking for the models your keys and local servers offer...")
+	listings := providers.AvailableModels(ctx, cfg)
+	_ = providers.SaveModelCache(home, listings)
+	var opts []pickOption
+	for _, l := range listings {
+		for _, m := range l.Models {
+			opts = append(opts, pickOption{label: m.Key(), value: m.Key()})
+		}
+	}
+	if len(opts) == 0 {
+		return setupModel(ctx, home, cfg)
+	}
+	opts = append(opts, pickOption{label: "Another provider or key", value: setupAnother})
+	for {
+		p := newPicker("Welcome to "+brand.Name, "", []string{
+			"Choose the model " + brand.Name + " works with. Every model that can call tools works: these are the ones your keys and local servers offer. Type to filter.",
+			"The choice is saved; /model switches at any time.",
+		}, opts)
+		p.filterable = true
+		v, err := runPicker(ctx, p)
+		if err != nil {
+			return "", err
+		}
+		if v == setupAnother {
+			key, err := setupModel(ctx, home, cfg)
+			if errors.Is(err, errBack) {
+				continue
+			}
+			return key, err
+		}
+		if err := config.SetUserValue(home, "model", v); err != nil {
+			return "", err
+		}
+		return v, nil
+	}
 }
 
 // askMissingKey asks for the API key when the model's provider has none,
@@ -145,6 +192,19 @@ var providerChoices = []struct{ id, name, keyURL string }{
 	{"xai", "xAI (Grok)", "https://console.x.ai"},
 	{"ollama", "Ollama (local models, no key)", ""},
 	{"lmstudio", "LM Studio (local models, no key)", ""},
+	{"vllm", "vLLM (local server, no key)", ""},
+	{"together", "Together AI", "https://api.together.xyz/settings/api-keys"},
+	{"fireworks", "Fireworks AI", "https://fireworks.ai/account/api-keys"},
+	{"cerebras", "Cerebras", "https://cloud.cerebras.ai"},
+	{"moonshot", "Moonshot AI (Kimi)", "https://platform.moonshot.ai"},
+	{"zai", "Z.ai (GLM)", "https://z.ai/manage-apikey/apikey-list"},
+	{"qwen", "Alibaba Cloud Model Studio (Qwen)", "https://modelstudio.console.alibabacloud.com"},
+	{"minimax", "MiniMax", "https://platform.minimax.io"},
+	{"huggingface", "Hugging Face Inference Providers", "https://huggingface.co/settings/tokens"},
+	{"deepinfra", "DeepInfra", "https://deepinfra.com/dash/api_keys"},
+	{"sambanova", "SambaNova", "https://cloud.sambanova.ai"},
+	{"vercel", "Vercel AI Gateway", "https://vercel.com/ai-gateway"},
+	{"nvidia", "NVIDIA (build.nvidia.com)", "https://build.nvidia.com"},
 }
 
 // setupModel lets the user pick a provider, enter its key and pick a model,
@@ -212,9 +272,6 @@ func pickModel(ctx context.Context, cfg *config.Config, provider string) (string
 		}
 	}
 	sort.Strings(ids)
-	if def := llm.Presets[provider].DefaultModel; def != "" {
-		ids = append([]string{def}, without(ids, def)...)
-	}
 	var opts []pickOption
 	for _, id := range ids {
 		opts = append(opts, pickOption{label: id, value: id})

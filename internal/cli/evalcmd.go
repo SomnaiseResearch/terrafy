@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/llm/providers"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +49,16 @@ func newEvalCmd() *cobra.Command {
 			if len(tasks) == 0 {
 				return fmt.Errorf("no tasks selected")
 			}
+			if model == "" {
+				cwd, _ := os.Getwd()
+				loaded, err := config.Load(config.Options{Cwd: cwd})
+				if err != nil {
+					return err
+				}
+				if model = loaded.Config.Model; model == "" {
+					return providers.NoModelError(cmd.Context(), loaded.Config)
+				}
+			}
 			started := time.Now()
 			if out == "" {
 				out = filepath.Join("evals", "results", started.Format("20060102-150405"))
@@ -77,7 +89,7 @@ func newEvalCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&tasksDir, "tasks", filepath.Join("evals", "tasks"), "directory with task YAML files")
 	cmd.Flags().StringVar(&only, "only", "", "comma-separated task ids, clouds (aws, azure, gcp) or kinds")
-	cmd.Flags().StringVarP(&model, "model", "m", "deepseek/deepseek-flash", "model as provider/model")
+	cmd.Flags().StringVarP(&model, "model", "m", "", "model as provider/model (default: model from the configuration)")
 	cmd.Flags().StringVar(&effort, "effort", "", "reasoning effort")
 	cmd.Flags().StringSliceVar(&variants, "variant", []string{"full", "bare"}, "variants: full, bare")
 	cmd.Flags().IntVar(&runs, "runs", 1, "runs per task and variant")

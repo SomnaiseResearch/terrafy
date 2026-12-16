@@ -368,3 +368,19 @@ func (p *Provider) wrapError(err error) error {
 	}
 	return &llm.APIError{Provider: p.id, Message: err.Error(), Retryable: retryable(err)}
 }
+
+// Models lists the Claude models the account can use, with their context
+// window and output limit, through the Models API.
+func (p *Provider) Models(ctx context.Context) ([]llm.ModelInfo, error) {
+	var out []llm.ModelInfo
+	iter := p.client.Models.ListAutoPaging(ctx, sdk.ModelListParams{})
+	for iter.Next() {
+		m := iter.Current()
+		out = append(out, llm.ModelInfo{Provider: p.id, ID: m.ID, Name: m.DisplayName,
+			ContextWindow: int(m.MaxInputTokens), MaxOutput: int(m.MaxTokens)})
+	}
+	if err := iter.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
