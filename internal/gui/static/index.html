@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrafy</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-top drag"></div>
+    <div class="brand-row">
+      <div class="brand"><img src="mark.svg" alt=""><span>Terrafy</span></div>
+      <button class="icon-btn no-drag" id="sidebar-hide" title="Hide the sidebar" data-icon="sidebar"></button>
+    </div>
+    <nav class="nav">
+      <button class="nav-item" id="nav-new"><i data-icon="plus"></i><span>New conversation</span><kbd>⌘N</kbd></button>
+      <button class="nav-item" id="nav-search"><i data-icon="search"></i><span>Search</span><kbd>⌘K</kbd></button>
+      <button class="nav-item" id="nav-open"><i data-icon="folder"></i><span>Open project</span><kbd>⌘O</kbd></button>
+    </nav>
+    <div class="section-head"><span>Projects</span><button class="icon-btn small" id="projects-add" title="Open project" data-icon="plus"></button></div>
+    <div class="tree" id="tree"></div>
+    <div class="sidebar-foot">
+      <button class="nav-item" id="nav-settings"><i data-icon="settings"></i><span>Settings</span><kbd>⌘,</kbd></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="bar drag" id="bar">
+      <button class="icon-btn no-drag hidden" id="sidebar-show" title="Show the sidebar" data-icon="sidebar"></button>
+      <div class="titles">
+        <div class="bar-project" id="bar-project"></div>
+        <div class="bar-title" id="bar-title">New conversation</div>
+      </div>
+      <div class="bar-actions no-drag">
+        <button class="icon-btn" id="menu-btn" title="Conversation" data-icon="more"></button>
+        <button class="icon-btn" id="panel-btn" title="Changes, gate and tasks" data-icon="panel"></button>
+      </div>
+    </header>
+
+    <section class="content">
+      <div class="scroller" id="scroller">
+        <div class="thread" id="thread">
+          <div class="start" id="start">
+            <div class="start-logo"><img src="mark.svg" alt=""><span>Terrafy</span></div>
+            <p class="tagline">Infrastructure, checked before it ships.</p>
+            <button class="workin" id="workin"><i data-icon="folder"></i><span>Work in</span><b id="workin-name">a project</b><i data-icon="chevron-down"></i></button>
+            <div class="ideas" id="ideas"></div>
+          </div>
+          <div id="turns"></div>
+        </div>
+      </div>
+      <button class="latest hidden" id="latest">Back to latest <i data-icon="arrow-down"></i></button>
+      <form class="composer" id="composer" autocomplete="off">
+        <div class="cbox">
+          <textarea id="input" rows="1" placeholder="Ask anything, or describe a change to your infrastructure"></textarea>
+          <div class="crow">
+            <div class="cleft">
+              <button type="button" class="icon-btn" id="attach-btn" title="Attach files (diagrams, plans, policies)" data-icon="plus"></button>
+              <span class="pill-btn" id="branch-chip" title="Git branch"><i data-icon="branch"></i><span id="branch-name">no git</span></span>
+              <span class="pill-btn quiet" id="target-chip" title="Where applies go"></span>
+            </div>
+            <div class="cright">
+              <button type="button" class="pill-btn" id="model-btn" title="Choose the model"><i data-icon="cpu"></i><span id="model-name">Choose a model</span><i data-icon="chevron-down"></i></button>
+              <button type="submit" class="send" id="send" title="Send" data-icon="arrow-up"></button>
+            </div>
+          </div>
+        </div>
+        <div class="chint" id="chint">Enter sends · Shift+Enter new line</div>
+      </form>
+      <div class="terminal hidden" id="terminal">
+        <div class="term-grip" id="term-grip"></div>
+        <div class="term-bar">
+          <div class="term-tabs" id="term-tabs"></div>
+          <button class="icon-btn small" id="term-new" title="New terminal" data-icon="plus"></button>
+          <span class="term-note">Not sent to the model</span>
+          <button class="icon-btn small" id="term-hide" title="Hide (⌘J)" data-icon="chevron-down"></button>
+        </div>
+        <div class="term-views" id="term-views"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="panel hidden" id="panel">
+    <div class="panel-head drag">
+      <div class="seg no-drag" id="seg">
+        <button data-tab="changes" class="on">Changes<span id="n-changes"></span></button>
+        <button data-tab="gate">Gate<span id="n-gate"></span></button>
+        <button data-tab="files">Files</button>
+        <button data-tab="git">Git<span id="n-git"></span></button>
+        <button data-tab="tasks">Tasks<span id="n-tasks"></span></button>
+        <button data-tab="session">Session</button>
+      </div>
+      <button class="icon-btn no-drag" id="panel-close" title="Close" data-icon="x"></button>
+    </div>
+    <div class="panel-body" data-body="changes" id="p-changes"></div>
+    <div class="panel-body hidden" data-body="gate" id="p-gate"></div>
+    <div class="panel-body hidden" data-body="files" id="p-files"></div>
+    <div class="panel-body hidden" data-body="git" id="p-git"></div>
+    <div class="panel-body hidden" data-body="tasks" id="p-tasks"></div>
+    <div class="panel-body hidden" data-body="session" id="p-session"></div>
+  </aside>
+</div>
+
+<div class="popover hidden" id="menu"></div>
+<div class="toast hidden" id="toast"></div>
+
+<dialog id="approval" class="sheet-dialog">
+  <form method="dialog" class="sheet">
+    <div class="sheet-title"><span class="risk" id="approval-risk"></span><h2 id="approval-title">Allow this action?</h2></div>
+    <ul class="reasons" id="approval-reasons"></ul>
+    <pre class="code" id="approval-preview"></pre>
+    <textarea id="approval-feedback" rows="2" placeholder="Or tell the agent what to do instead"></textarea>
+    <div class="sheet-actions">
+      <button value="deny" class="btn">Deny <kbd>N</kbd></button>
+      <button value="always" class="btn" id="approval-always">Always allow <kbd>A</kbd></button>
+      <button value="allow" class="btn primary">Allow <kbd>Y</kbd></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="question" class="sheet-dialog">
+  <form method="dialog" class="sheet">
+    <h2 id="question-text"></h2>
+    <div class="choices" id="question-options"></div>
+    <input type="text" id="question-free" placeholder="Or type an answer">
+    <div class="sheet-actions">
+      <button value="dismiss" class="btn">Dismiss</button>
+      <button value="answer" class="btn primary">Answer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="models" class="sheet-dialog">
+  <form method="dialog" class="sheet wide">
+    <h2>Choose a model</h2>
+    <p class="sub">Every model your keys and local servers offer. Terrafy has no default; your choice is kept.</p>
+    <div class="search-field"><i data-icon="search"></i><input type="text" id="models-filter" placeholder="Search, or type provider/model"></div>
+    <div class="model-list" id="models-list"></div>
+    <div class="sheet-actions">
+      <button value="cancel" class="btn">Cancel</button>
+      <button value="use" class="btn primary" id="models-use">Use typed model</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="trust" class="sheet-dialog">
+  <form method="dialog" class="sheet">
+    <h2>Do you trust this folder?</h2>
+    <p class="mono" id="trust-path"></p>
+    <p class="sub">Terrafy will read, edit and run files there, and run Terraform. Open projects you created or trust,
+      like your own code or your team's.</p>
+    <div class="sheet-actions">
+      <button value="cancel" class="btn">Cancel</button>
+      <button value="trust" class="btn primary">Trust and open</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="search" class="sheet-dialog top">
+  <form method="dialog" class="sheet wide">
+    <div class="search-field big"><i data-icon="search"></i><input type="text" id="search-input" placeholder="Search conversations, projects and actions"></div>
+    <div class="results" id="search-results"></div>
+  </form>
+</dialog>
+
+<dialog id="settings" class="sheet-dialog">
+  <form method="dialog" class="sheet wide">
+    <h2>Settings</h2>
+    <div class="setting"><div><b>Model</b><p class="sub">Used for every conversation; change it any time.</p></div><button type="button" class="btn" id="set-model"></button></div>
+    <div class="setting"><div><b>Appearance</b><p class="sub">Dark, light, or as the system is set.</p></div>
+      <div class="seg" id="set-theme"><button type="button" data-theme="dark">Dark</button><button type="button" data-theme="light">Light</button><button type="button" data-theme="system">System</button></div></div>
+    <div class="setting"><div><b>Terminal</b><p class="sub">The same agent works in the terminal: run <code>terrafy</code> in a project.</p></div></div>
+    <div class="setting"><div><b>Version</b><p class="sub" id="set-version"></p></div></div>
+    <div class="sheet-actions"><button value="close" class="btn primary">Done</button></div>
+  </form>
+</dialog>
+</body>
+</html>
