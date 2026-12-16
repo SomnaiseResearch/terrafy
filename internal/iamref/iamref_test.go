@@ -272,3 +272,21 @@ func TestExtractionSkipsConditionKeysAndComments(t *testing.T) {
 		t.Errorf("actions %v", got)
 	}
 }
+
+func TestExpand(t *testing.T) {
+	srv := fakeReference(t)
+	old := BaseURL
+	BaseURL = srv.URL + "/"
+	defer func() { BaseURL = old }()
+	ref := New(t.TempDir())
+	acts, err := ref.Expand(context.Background(), "s3:Get*")
+	if err != nil || len(acts) != 1 || acts[0].Name != "s3:GetObject" {
+		t.Fatalf("s3:Get*: %+v %v", acts, err)
+	}
+	if acts, _ := ref.Expand(context.Background(), "s3:*"); len(acts) != 4 {
+		t.Errorf("s3:*: %+v", acts)
+	}
+	if acts, _ := ref.Expand(context.Background(), "*"); len(acts) != 0 {
+		t.Errorf("*: %+v", acts)
+	}
+}
