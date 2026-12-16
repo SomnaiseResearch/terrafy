@@ -734,26 +734,40 @@ func queryDuckDuckGo(ctx context.Context, q string, n int) ([]SearchResult, erro
 	return rs, nil
 }
 
-// AskTool lets the model ask the user a question.
+// AskTool lets the model ask the user a question, or several at once.
 type AskTool struct{}
 
 func (AskTool) Name() string { return "ask_user" }
 func (AskTool) Description() string {
-	return "Ask the user a question and wait for the answer. Use it when the request leaves out something that changes the result " +
-		"(region, account, naming, sizes, network layout, public or private access, compliance), or to choose between real alternatives. " +
-		"Offer 2 to 4 concrete options when possible; the user can always answer freely."
+	return "Ask the user and wait for the answer. Use it when the request leaves out something that changes the result " +
+		"(region, account, naming, sizes, network layout, public or private access, compliance, budget, serverless or " +
+		"containers), or to choose between real alternatives. Ask everything a task needs at once with questions, each with " +
+		"2 to 4 concrete options and the one you recommend as default: one round trip instead of one per decision. Without a " +
+		"user (a headless run), the defaults are taken and you state them as assumptions."
 }
 func (AskTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
+"question":{"type":"string","description":"One question; use questions for several"},
+"options":{"type":"array","items":{"type":"string"},"description":"Suggested answers"},
+"questions":{"type":"array","items":{"type":"object","properties":{
 "question":{"type":"string"},
-"options":{"type":"array","items":{"type":"string"},"description":"Suggested answers"}},
-"required":["question"],"additionalProperties":false}`)
+"options":{"type":"array","items":{"type":"string"}},
+"default":{"type":"string","description":"The answer you recommend, taken when no user can answer"}},
+"required":["question"],"additionalProperties":false},"description":"Several questions at once"}},
+"additionalProperties":false}`)
 }
 func (AskTool) Kind() Kind { return KindMeta }
 
-type askInput struct {
+type askQuestion struct {
 	Question string   `json:"question"`
 	Options  []string `json:"options"`
+	Default  string   `json:"default"`
+}
+
+type askInput struct {
+	Question  string        `json:"question"`
+	Options   []string      `json:"options"`
+	Questions []askQuestion `json:"questions"`
 }
 
 func (AskTool) Describe(env *Env, input json.RawMessage) (Action, error) {
@@ -765,12 +779,56 @@ func (AskTool) Run(ctx context.Context, env *Env, input json.RawMessage) *Result
 	if err := Decode(input, &in); err != nil {
 		return Errorf("%v", err)
 	}
+	qs := in.Questions
+	if in.Question != "" {
+		qs = append([]askQuestion{{Question: in.Question, Options: in.Options}}, qs...)
+	}
+	if len(qs) == 0 {
+		return Errorf("ask a question")
+	}
 	if env.Ask == nil {
-		return Errorf("no user is available to answer in this non-interactive run; make a reasonable assumption, state it, and continue")
+		// No user: the recommended answers stand, stated as assumptions.
+		var assumed []string
+		for _, q := range qs {
+			if q.Default != "" {
+				assumed = append(assumed, fmt.Sprintf("- %s: %s", q.Question, q.Default))
+			}
+		}
+		if len(assumed) == 0 {
+			return Errorf("no user is available to answer in this non-interactive run; make a reasonable assumption, state it, and continue")
+		}
+		msg := "No user is available to answer in this non-interactive run. Work with the recommended answers and state them as assumptions in your answer:\n" + strings.Join(assumed, "\n")
+		if len(assumed) < len(qs) {
+			msg += "\nFor the questions without a default, make a reasonable assumption and state it."
+		}
+		return &Result{Content: msg, Summary: "assumed the defaults"}
 	}
-	answer, err := env.Ask(ctx, Question{Text: in.Question, Options: in.Options})
-	if err != nil {
-		return Errorf("question not answered: %v", err)
+	var b strings.Builder
+	for i, q := range qs {
+		text := q.Question
+		if len(qs) > 1 {
+			text = fmt.Sprintf("(%d/%d) %s", i+1, len(qs), q.Question)
+		}
+		opts := q.Options
+		if q.Default != "" {
+			// The recommendation comes first and says so.
+			rest := []string{q.Default + " (recommended)"}
+			for _, o := range opts {
+				if o != q.Default {
+					rest = append(rest, o)
+				}
+			}
+			opts = rest
+		}
+		answer, err := env.Ask(ctx, Question{Text: text, Options: opts})
+		if err != nil {
+			return Errorf("question not answered: %v", err)
+		}
+		answer = strings.TrimSuffix(answer, " (recommended)")
+		if len(qs) == 1 {
+			return &Result{Content: "The user answered: " + answer, Summary: "answered"}
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", q.Question, answer)
 	}
-	return &Result{Content: "The user answered: " + answer, Summary: "answered"}
+	return &Result{Content: "The user answered:\n" + strings.TrimRight(b.String(), "\n"), Summary: fmt.Sprintf("%d answers", len(qs))}
 }

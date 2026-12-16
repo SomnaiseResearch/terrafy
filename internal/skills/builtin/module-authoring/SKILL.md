@@ -32,3 +32,4 @@ Existing resources that should become a module: `tf_extract_module` moves them w
 1. `tf_validate` the module and the example. In root modules that call registry or git modules, run `tf_pin`: tags can move and the lock file does not lock modules.
 2. `scan` the module; fix findings in the module so every consumer gets secure defaults.
 3. If tests exist, run `tf_test`.
+4. Run `tf_module_docs` so the README's reference (inputs, outputs, requirements, diagram) matches the code.
