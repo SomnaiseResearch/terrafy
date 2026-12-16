@@ -116,7 +116,7 @@ var subagentTools = map[string]bool{
 	"read": true, "glob": true, "grep": true, "ls": true, "web_fetch": true, "web_search": true,
 	"tf_map": true, "tf_schema": true, "tf_docs": true, "tf_registry": true, "skill": true,
 	"tf_validate": true, "scan": true, "tf_check": true, "tf_state": true, "cloud_context": true,
-	"tf_eval": true, "tf_query": true, "tf_module_upgrade": true,
+	"tf_eval": true, "tf_query": true, "tf_module_upgrade": true, "tf_envs": true,
 }
 
 const subagentPrompt = `# Sub-agent
