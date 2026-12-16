@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
   or Google Cloud's Admin Activity audit logs through the cloud CLIs; Terraform's own changes are recognized and
   skipped. `--who=false` leaves it out. The agent's `cloud_context` gets op=history for the same lookup, and the
   drift-remediation skill asks for it before deciding what to keep.
+- `terrafy pin` pins the git module sources of root modules to commits (`git ls-remote`, annotated tags to their
+  commit) and their registry modules to exact versions (the version `init` installed, or the newest match), with a
+  comment that says what each followed; child modules keep their ranges. It lists lock files whose providers have
+  checksums for one platform only, and `--check` exits with 2 for CI. The quality gate notes root modules that follow a
+  git tag, which can move.
 - `tf_diff` works without git: `base` = `turn` (the default outside a git repository) compares the working tree with
   the files as they were when the turn began, so the agent proves its own refactors in any directory.
 
