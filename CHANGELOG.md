@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
   shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
   argument the change changed count, so placeholder values in the mocked state cause none.
+- `terrafy secrets [dir]` lists the sensitive values a state holds in plain text (attributes Terraform marked sensitive
+  that have a value, and sensitive outputs), never printing a value, with how the provider version in use keeps each
+  out: a write-only argument or an ephemeral resource. After an incident at the state's host it is the list to rotate.
 - `terrafy doctor` lists the features that depend on the Terraform version (virtual plans, write-only arguments,
   imports by resource identity, removed blocks) and what each needs.
 
