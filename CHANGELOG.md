@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 - `tf_write_only` moves secrets into write-only arguments: every argument with a write-only twin in the locked
   provider's schema is rewritten with its `_wo_version`, and variables used only there become `ephemeral`; what still
   holds a secret (a `random_password` result, a variable an output reads) is named. `tf_state` op=secrets points at it.
+- `tf_upgrade` checks every module that uses the provider when no module is named, lists the deprecations a module
+  has already next to the new ones, and reads the provider's changelog between the versions: every breaking
+  change, and the notes, bug fixes and enhancements that name a resource or data source type in use.
 - `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
   needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
   and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
