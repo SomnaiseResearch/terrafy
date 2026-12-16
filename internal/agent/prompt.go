@@ -22,6 +22,8 @@ type PromptInput struct {
 	GitBranch        string
 	// ProjectDocs are instruction files (TERRAFY.md, AGENTS.md, ...) by name.
 	ProjectDocs []ProjectDoc
+	// Standards are the team's rules the gate enforces.
+	Standards []string
 	// WorkspaceMap is a compact overview of the Terraform code.
 	WorkspaceMap string
 	// Skills lists available skills as "name: description".
@@ -189,6 +191,12 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 		}
 		b.WriteString(content)
 		b.WriteString("\n")
+	}
+	if len(in.Standards) > 0 {
+		b.WriteString("\n# Team standards\nThe team set these rules; the quality gate blocks code that breaks them. Follow them in everything you write:\n")
+		for _, l := range in.Standards {
+			b.WriteString("- " + l + "\n")
+		}
 	}
 	if in.Extra != "" {
 		b.WriteString("\n" + in.Extra + "\n")

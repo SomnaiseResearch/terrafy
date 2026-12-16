@@ -26,6 +26,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - structure checks: version pins, typed and documented variables and outputs, no providers in child modules, naming;
   - an offline plan with mocked providers, which needs no credentials and works for every cloud. For a module that existed when the turn began it is a virtual plan against the module as the turn found it: the agent hears what its change does to existing objects (updates with their arguments, replacements the AWS provider forces, destroys of protected objects), and a change that only moves objects passes as a proven refactor;
   - the root modules that use a changed module, validated and planned the same way: a change to `modules/vpc` shows what it does in every environment that calls it, and an output removed that one of them reads blocks there;
+  - the team's standards from `[standards]`: required tags on every resource that takes them (default tags count) and allowed regions, blocking;
   - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request);
   - optionally a deployment of AWS root modules in the local sandbox, applied and destroyed again (`gate.deploy`).
 

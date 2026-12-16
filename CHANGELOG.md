@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Team standards in `[standards]`: `required_tags` (labels on Google Cloud) on every resource whose provider schema
+  takes them, with AWS `default_tags` and Google `default_labels` counted (for a child module those of every root
+  module that calls it), and `allowed_regions` for providers and resources. The quality gate blocks violations, and
+  the agent's instructions list the standards, so it writes compliant code from the start.
 - Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
   object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
   the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
