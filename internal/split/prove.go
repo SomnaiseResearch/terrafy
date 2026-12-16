@@ -92,6 +92,15 @@ func Prove(ctx context.Context, r *terraform.Runner, projectRoot string, p *Plan
 		proof.Skipped = "no state, so the plans could not run"
 		return proof, nil
 	}
+	// A module that reads other states could only be planned by reading
+	// them, from a real backend with real credentials: the proof stops.
+	own := map[string]bool{stateName(p.To): true, stateName(p.Dir): true}
+	for _, dir := range []string{oldDir, newDir} {
+		if reads := otherStateReads(dir, own); len(reads) > 0 {
+			proof.Skipped = "the module reads other states (" + strings.Join(reads, ", ") + "), which an offline plan cannot read"
+			return proof, nil
+		}
+	}
 	moved := map[string]bool{}
 	for _, a := range p.Moved {
 		moved[a] = true
@@ -158,6 +167,30 @@ func Prove(ctx context.Context, r *terraform.Runner, projectRoot string, p *Plan
 	return proof, nil
 }
 
+// otherStateReads lists the terraform_remote_state data sources of a
+// module that are not the split's own.
+func otherStateReads(dir string, own map[string]bool) []string {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	var out []string
+	for _, path := range files {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		f, diags := hclwrite.ParseConfig(src, filepath.Base(path), hcl.InitialPos)
+		if diags.HasErrors() {
+			continue
+		}
+		for _, b := range f.Body().Blocks() {
+			if b.Type() == "data" && len(b.Labels()) == 2 && b.Labels()[0] == "terraform_remote_state" && !own[b.Labels()[1]] {
+				out = append(out, "data.terraform_remote_state."+b.Labels()[1])
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // changesOf lists what a plan changes, named by module.
 func changesOf(work, dir string, res *terraform.PlanResult) []string {
 	rel, _ := filepath.Rel(work, dir)
@@ -209,7 +242,7 @@ func dropBackends(dir string) error {
 // outputs, so the module plans without reaching a backend.
 func readLocally(dir, name string, values map[string]any) error {
 	empty := filepath.Join(dir, "zz-terrafy-empty.tfstate")
-	if err := os.WriteFile(empty, []byte(`{"version":4,"terraform_version":"1.11.0","serial":1,"lineage":"terrafy-split","outputs":{},"resources":[],"check_results":null}`), 0o600); err != nil {
+	if err := os.WriteFile(empty, []byte(`{"version":4,"terraform_version":"1.0.0","serial":1,"lineage":"terrafy-split","outputs":{},"resources":[],"check_results":null}`), 0o600); err != nil {
 		return err
 	}
 	keys := make([]string, 0, len(values))
