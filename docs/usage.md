@@ -177,6 +177,16 @@ A refactor that changes nothing shows only moves. Everything else shows with the
 
 `--base HEAD` shows uncommitted changes, `--json` prints the result as data. It exits with 0 when the change only moves objects or removes them from the state, 2 when it changes infrastructure, and 1 when Terraform could not plan it. The agent calls the same check as `tf_diff` to prove its refactors, and other agents get it through `terrafy mcp serve`. Providers are mocked, so a virtual plan cannot tell which updates replace an object or what the provider normalizes; a real plan or `terrafy rehearse` shows that.
 
+## Leave something out of a plan
+
+Terraform has `-target` but no way to plan everything except one part ([hashicorp/terraform#2253](https://github.com/hashicorp/terraform/issues/2253)). `terrafy plan --exclude module.legacy` and the agent's `tf_plan` with `exclude` do it: Terrafy reads Terraform's dependency graph (`terraform graph`) and the state, plans every other resource with `-target`, and leaves out what depends on an excluded resource as well, since a target would pull the excluded one back in. It names both:
+
+```
+Planned 41 of 47 resources with -target. Excluded: module.legacy.aws_instance.app, module.legacy.aws_eip.app.
+Also left out because they depend on an excluded resource: aws_route53_record.app.
+```
+
+Exclusions name resources or modules and take globs (`aws_instance.*`, `module.*.aws_s3_bucket.logs`); `--target` takes globs too. Objects only the state has, whose configuration was removed, stay in the plan unless an exclusion names them. A targeted plan is partial, so plan everything before an apply.
 `terrafy review` adds a virtual plan for every root module the branch changes, directly or through a module it calls (at most three by default, `--virtual-plans` changes that), and names the root modules that read a changed module's state through `terraform_remote_state` or `tfe_outputs`: a branch that removes an output they read blocks the review, and a changed value is pointed out.
 
 ## Explain a plan
@@ -231,6 +241,8 @@ terrafy scan --profile cis --fail-on medium   # stricter audit
 terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
 terrafy plan --from plan.json                 # blast radius of an existing plan
+terrafy plan envs/prod --exclude module.legacy  # everything else, with -target; what depends on module.legacy is left out and named
+terrafy plan --target 'module.*.aws_s3_bucket.logs'  # globs in targets
 terrafy graph modules/network                 # dependency tree of a module
 terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
 terrafy import discover --types aws_s3_bucket,aws_dynamodb_table --out imports.tf   # import blocks for existing objects

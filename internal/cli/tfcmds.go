@@ -385,10 +385,19 @@ func newCheckCmd() *cobra.Command {
 func newPlanCmd() *cobra.Command {
 	var from string
 	var asJSON bool
+	var targets, excludes []string
 	cmd := &cobra.Command{
 		Use:   "plan [dir]",
 		Short: "Plan a module and show its blast radius (or analyze an existing plan with --from)",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Plans a module with the user's credentials (read-only) and shows the blast radius: counts per action, every change\n" +
+			"ranked by risk, replacement reasons, drift and moved block hints. Without credentials it plans offline against a\n" +
+			"local terraform.tfstate.\n\n" +
+			"--exclude leaves resources or modules out (globs allowed): everything else is planned with -target, except what\n" +
+			"depends on an excluded resource (Terraform's dependency graph says what), which is listed. --target takes globs too.",
+		Example: "  terrafy plan envs/prod\n" +
+			"  terrafy plan envs/prod --exclude module.legacy --exclude 'aws_instance.*'\n" +
+			"  terrafy plan --target 'module.*.aws_s3_bucket.logs'",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var analysis *terraform.Analysis
 			planJSON := ""
@@ -425,6 +434,15 @@ func newPlanCmd() *cobra.Command {
 				// turns a plan into a destroy: say so before anything else.
 				for _, w := range e.StateWarnings(abs) {
 					fmt.Fprintln(os.Stderr, "STATE WARNING: "+w)
+				}
+				opts.Targets = targets
+				if terraform.NeedsTargeting(targets, excludes) {
+					tg, err := e.Runner.ExpandTargets(cmd.Context(), abs, targets, excludes, nil)
+					if err != nil {
+						return err
+					}
+					opts.Targets = tg.Targets
+					fmt.Fprintln(os.Stderr, tg.Summary())
 				}
 				res, err := e.Runner.Plan(cmd.Context(), abs, filepath.Join(e.Home, "plans", "cli"), opts)
 				if err == nil {
@@ -470,6 +488,8 @@ func newPlanCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&from, "from", "", "analyze this plan JSON (terraform show -json tfplan) instead of planning")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the analysis as JSON")
+	cmd.Flags().StringArrayVar(&targets, "target", nil, "plan only this resource or module (globs allowed; repeatable)")
+	cmd.Flags().StringArrayVar(&excludes, "exclude", nil, "leave this resource or module out, with what depends on it (globs allowed; repeatable)")
 	return cmd
 }
 
