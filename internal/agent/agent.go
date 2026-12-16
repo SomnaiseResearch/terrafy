@@ -346,6 +346,12 @@ func (a *Agent) Run(ctx context.Context, prompt string, images ...llm.Part) erro
 
 	if !a.opts.Nested && a.opts.Env != nil && a.opts.Env.Checkpoints != nil {
 		a.opts.Env.Checkpoints.BeginTurn()
+		// The Terraform files as the turn finds them: virtual plans and the
+		// destroy check compare with this even when the shell moves or
+		// deletes files.
+		if a.opts.Env.Root != "" {
+			a.opts.Env.Checkpoints.SnapshotTree(a.opts.Env.Root)
+		}
 	}
 	text := prompt
 	if a.opts.Hooks != nil {

@@ -45,10 +45,25 @@ func remoteBackend(dir string) bool {
 	return err == nil && m.Backend != "" && m.Backend != "local"
 }
 
-// sessionExisting is the module as it was when this turn began.
+// sessionExisting is the module as it was when this turn began: the
+// turn's snapshot of the project's Terraform files when there is one,
+// which also knows files the shell moved or deleted, else the files this
+// turn changed with the file tools.
 func (g *Gate) sessionExisting(dir string) (terraform.Existing, bool) {
 	if g.Env == nil || g.Env.Checkpoints == nil {
 		return terraform.Existing{}, false
+	}
+	if tree, ok := g.Env.Checkpoints.Tree(); ok {
+		files := map[string][]byte{}
+		for path, data := range tree {
+			if filepath.Dir(path) == filepath.Clean(dir) && strings.HasSuffix(path, ".tf") {
+				files[path] = data
+			}
+		}
+		if len(files) == 0 {
+			return terraform.Existing{}, false
+		}
+		return terraform.ExistingFromSources("session", files), true
 	}
 	originals := g.Env.Checkpoints.OriginalsIn(dir)
 	if len(originals) == 0 {

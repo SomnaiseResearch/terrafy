@@ -39,6 +39,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `tf_diff` with the turn as base, and the gate's destroy check, now compare with a snapshot of the project's
+  Terraform files taken when the turn begins. Files the agent moved or deleted through the shell were missing from
+  the base before: evaluation round 31 found a virtual plan that failed after a module directory was removed with
+  `rm`, and the destroy check did not see resources of a file deleted that way.
+
 - The install script says that Terrafy needs terraform or tofu only when neither is on the PATH. Before, it said
   so after every install, which read like a warning when Terraform was there.
 
