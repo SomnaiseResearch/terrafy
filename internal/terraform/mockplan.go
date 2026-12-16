@@ -463,9 +463,63 @@ func lastLinesOf(s string, n int) string {
 // "Invalid Attribute Value" although the configuration is fine. Keys are
 // "resource <type>" or "data <type>", values HCL literals.
 func mockDefaults(m *Module) map[string]map[string]string {
+	return mockDefaultsWith(m, mockFormatValue)
+}
+
+// testMockValue is mockFormatValue plus values that only look real (EC2
+// ids, domain names, endpoints): tests read them in outputs and asserts.
+func testMockValue(typ, attr string) string {
+	if v := mockFormatValue(typ, attr); v != "" {
+		return v
+	}
+	if strings.HasPrefix(typ, "aws_") {
+		return awsLookValue(typ, strings.ToLower(attr))
+	}
+	return ""
+}
+
+// MockData renders, per provider local name, a .tfmock.hcl file with
+// plausible values for the attributes the module reads from its resources
+// and data sources: ARNs of the right service, valid policy JSON, CIDR
+// blocks, ids and domain names. A test's mock_provider points at it with
+// source; without it, a mock provider's random strings fail the checks
+// providers run during plan.
+func MockData(m *Module) map[string]string {
+	defaults := mockDefaultsWith(m, testMockValue)
+	by := map[string][]string{}
+	for k := range defaults {
+		kind, typ, _ := strings.Cut(k, " ")
+		local := typ[:strings.IndexByte(typ+"_", '_')]
+		_ = kind
+		by[local] = append(by[local], k)
+	}
+	out := map[string]string{}
+	for local, keys := range by {
+		sort.Strings(keys)
+		var b strings.Builder
+		b.WriteString("# Written by Terrafy: plausible values for what the module reads, so mocked\n# plans pass the checks the provider runs. Edit freely.\n")
+		for _, k := range keys {
+			kind, typ, _ := strings.Cut(k, " ")
+			fmt.Fprintf(&b, "\nmock_%s %q {\n  defaults = {\n", kind, typ)
+			var attrs []string
+			for a := range defaults[k] {
+				attrs = append(attrs, a)
+			}
+			sort.Strings(attrs)
+			for _, a := range attrs {
+				fmt.Fprintf(&b, "    %s = %s\n", a, defaults[k][a])
+			}
+			b.WriteString("  }\n}\n")
+		}
+		out[local] = b.String()
+	}
+	return out
+}
+
+func mockDefaultsWith(m *Module, value func(typ, attr string) string) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	add := func(kind, typ, attr string) {
-		v := mockFormatValue(typ, attr)
+		v := value(typ, attr)
 		if v == "" {
 			return
 		}
@@ -522,8 +576,8 @@ func mockFormatValue(typ, attr string) string {
 		return `"2001:db8::/56"`
 	case strings.Contains(a, "cidr"):
 		return `"10.0.0.0/16"`
-	case aws && (a == "arn" || strings.HasSuffix(a, "_arn")):
-		return `"arn:aws:iam::123456789012:role/terrafy-mock"`
+	case aws && awsCheckedValue(typ, a) != "":
+		return awsCheckedValue(typ, a)
 	case a == "private_ip" || a == "public_ip" || strings.HasSuffix(a, "_ip_address") || a == "ip_address":
 		return `"10.0.0.10"`
 	case aws && a == "account_id":
@@ -540,6 +594,12 @@ func mockFormatValue(typ, attr string) string {
 		return `["us-east-1a", "us-east-1b", "us-east-1c"]`
 	case typ == "aws_availability_zones" && a == "zone_ids":
 		return `["use1-az1", "use1-az2", "use1-az3"]`
+	case typ == "aws_subnets" && a == "ids":
+		return `["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]`
+	case typ == "aws_security_groups" && a == "ids":
+		return `["sg-0123456789abcdef0", "sg-0123456789abcdef1"]`
+	case typ == "aws_vpcs" && a == "ids":
+		return `["vpc-0123456789abcdef0", "vpc-0123456789abcdef1"]`
 	case aws && a == "ids":
 		return `["mock-0123456789abcdef0", "mock-0123456789abcdef1"]`
 	case a == "public_key_openssh" || a == "public_key":

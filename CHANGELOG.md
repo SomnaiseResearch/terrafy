@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_mocks` writes mock data for `terraform test`: `tests/mocks/<provider>/terrafy.tfmock.hcl` with plausible values
+  for every attribute the module reads (ARNs of the right service, valid policy JSON, CIDR blocks, Cognito pool ids,
+  EC2 ids, domain names, endpoints), and the `mock_provider` blocks that use it. A Lambda module's test that fails
+  with plain mocks on the random role ARN and policy JSON passes with it. Mocked and virtual plans now give each
+  service its own ARN format instead of one IAM role ARN for every attribute.
 - `tf_extract_module` moves resources and module calls of a module into a new child module without destroying
   anything: data sources and locals only they use move along, what they read from the rest becomes variables the
   call passes, what the rest reads from them becomes outputs (a list for count, a map for for_each), `depends_on`
