@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   encryption configuration), `allowed_module_sources` limits module calls to glob patterns besides local modules, and
   `protected` names environments (root modules, or workspaces as `dir:workspace`) that `tf_apply` never applies. The
   gate enforces the first two; the agent reads all three before it writes code.
+- `tf_module_docs` writes a module's reference into its README.md: requirements, providers, module calls, resources,
+  inputs, outputs and a Mermaid dependency diagram, between terraform-docs' markers so the rest of the README stays.
+  The module-authoring skill runs it before a module is done.
 - `tf_write_only` moves secrets into write-only arguments: every argument with a write-only twin in the locked
   provider's schema is rewritten with its `_wo_version`, and variables used only there become `ephemeral`; what still
   holds a secret (a `random_password` result, a variable an output reads) is named. `tf_state` op=secrets points at it.
