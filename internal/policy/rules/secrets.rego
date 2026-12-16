@@ -35,7 +35,13 @@ hardcoded(v) if {
 
 fix_secret := "Do not keep secrets in code: generate them (random_password, or manage_master_user_password = true for RDS), read them from a secret store (aws_secretsmanager_secret_version, azurerm_key_vault_secret, google_secret_manager_secret_version), or pass them as sensitive variables without a default (TF_VAR_...). Rotate this one: it stays in the repository history."
 
+# A state holds every value, generated or typed in: whether a secret was a
+# literal shows only in the code. Secrets in the state are tf_state
+# op=secrets' business.
+literal_values if input.source != "state"
+
 findings contains f if {
+	literal_values
 	some r in input.resources
 	r.mode == "managed"
 	walk(r.values, [path, v])
@@ -48,6 +54,7 @@ findings contains f if {
 }
 
 findings contains f if {
+	literal_values
 	some r in input.resources
 	r.mode == "managed"
 	k := typed_secret[r.type]
