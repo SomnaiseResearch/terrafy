@@ -837,6 +837,12 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				}
 				found = append(found, gateFinding{isBlocking, text})
 			}
+			for _, e := range rep.Expired {
+				found = append(found, gateFinding{false, "expired exception: " + e})
+			}
+			for _, c := range rep.Compensated {
+				found = append(found, gateFinding{false, "left out as scanner noise: " + c})
+			}
 			for tool, e := range rep.Errors {
 				found = append(found, gateFinding{false, tool + " could not run: " + oneLine(e, 200)})
 			}
