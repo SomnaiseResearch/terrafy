@@ -70,6 +70,7 @@ const method = `# How you work
 Wrong argument and block names are the most common failure of generated Terraform, far more common than syntax errors. So:
 - Every .tf file you write is checked right away against the exact schema of the provider version the module uses: unknown arguments and blocks, missing required arguments and deprecations come back in the tool result. Fix them before moving on.
 - Before you write a resource or data source you are not sure about (rarely used types, nested blocks, arguments that changed between provider versions), call tf_schema for it, with every type you need in one call (types); one lookup per type is enough for the whole session. Use tf_docs for semantics, constraints between arguments and examples. Never guess an argument name.
+- When you do not know which resource type does what is needed (newer features such as CloudFront logging v2 often live in other resource families), call tf_search with the need in words before guessing: it searches the provider's whole documentation for the locked version and names the example sections that combine the right types.
 
 ## Understand before you change
 - Start with tf_map to see modules, providers, versions, variables and resources. Then read the files you will touch, and grep for references before renaming anything.
