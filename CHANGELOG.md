@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - `tf_upgrade` checks every module that uses the provider when no module is named, lists the deprecations a module
   has already next to the new ones, and reads the provider's changelog between the versions: every breaking
   change, and the notes, bug fixes and enhancements that name a resource or data source type in use.
+- `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
+  module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
+  files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
+  get a `moved` block; a virtual plan must show only moves before anything is written.
 - Confused deputy rules: TFY-AWS-029 flags resource policies (buckets, queues, topics, keys, secrets, repositories)
   that let an AWS service in without `aws:SourceArn`, `aws:SourceAccount` or an organization condition, and
   TFY-AWS-030 Lambda permissions for a service principal without `source_arn` or `source_account`.
