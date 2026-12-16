@@ -115,6 +115,15 @@ Reaching outside the project always asks too, in every mode: file tools on paths
 | `timeout` | `15m` | Limit for one Terraform command |
 | `install` | `auto` | When the installed Terraform does not meet the project's `.terraform-version` or the `required_version` of its modules, or none is installed, use a matching release from `~/.terrafy/cache/terraform` or download the newest that fits from releases.hashicorp.com, with its checksum and HashiCorp's signature verified. `off` uses what is installed. A `binary` set here is always used as it is. |
 
+## `[standards]`
+
+Rules of the team that the quality gate enforces, and that the agent reads before it writes code. Put them in the project's `.terrafy/config.toml` so everyone works by the same rules.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `required_tags` | none | Tag keys every resource that takes tags carries (labels on Google Cloud), for example `["Name", "Environment", "Project", "ManagedBy"]`. Tags set through the AWS provider's `default_tags` or the Google provider's `default_labels` count, in a child module those that every root module calling it sets. Which resources take tags comes from the provider schema; tags that are not known statically, such as `var.tags`, are not judged. |
+| `allowed_regions` | none | Regions (AWS, Google Cloud, zones included) and locations (Azure, `West Europe` and `westeurope` alike) that providers and resources may use. |
+
 ## `[gate]`
 
 The quality gate runs before the agent finishes a turn that changed `.tf` files.

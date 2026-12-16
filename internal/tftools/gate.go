@@ -576,6 +576,17 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
+	// 2d. Team standards: required tags and allowed regions, blocking.
+	if m != nil && ctx.Err() == nil {
+		if std := g.standardsFindings(ctx, dir, m, files); len(std) > 0 {
+			found = append(found, std...)
+			stage("standards", "fail", fmt.Sprintf("%d violation(s)", len(std)))
+		} else if len(g.E.Cfg.Standards.RequiredTags)+len(g.E.Cfg.Standards.AllowedRegions) > 0 {
+			stage("standards", "pass", "")
+			passed = append(passed, "team standards")
+		}
+	}
+
 	// 3. Structure: version pins, module interface, naming. Suggestions
 	// only, limited to the changed files.
 	if m != nil {
