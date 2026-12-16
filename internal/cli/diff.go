@@ -26,8 +26,9 @@ func newDiffCmd() *cobra.Command {
 			"removed blocks, so a refactor that changes nothing shows only moves, and every other change shows with the\n" +
 			"arguments it changes: policy documents by statement, references that switch objects, objects a removed block\n" +
 			"would destroy, data sources read with other arguments and changed outputs. It needs no credentials, no state\n" +
-			"and no cloud, and works for every provider. Providers are mocked, so which updates replace an object is not\n" +
-			"known; a real plan or terrafy rehearse shows that.\n\n" +
+			"and no cloud, and works for every provider. For AWS, the real provider then plans the change offline against\n" +
+			"the same state and says which updates replace an object; for other providers a real plan or terrafy rehearse\n" +
+			"shows that.\n\n" +
 			"Needs Terraform 1.11 or later.\n\n" +
 			"Exit codes: 0 no infrastructure changes (moves and removed blocks only), 2 changes, 1 error.",
 		Example: "  terrafy diff envs/prod --base origin/main\n" +

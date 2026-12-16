@@ -27,8 +27,8 @@ func (DiffTool) Description() string {
 		"working tree is planned against it. Terraform follows the moved and removed blocks, " +
 		"so the result lists moves, creates, destroys, updates with each changed argument (policy documents by statement, references " +
 		"that switch objects), objects removed blocks let go, data sources read with other arguments and changed outputs. Use it to " +
-		"prove that a refactor changes nothing (only moves) and to check what a change does before you finish. It cannot tell which " +
-		"updates replace an object (providers are mocked). Needs git and Terraform 1.11 or later."
+		"prove that a refactor changes nothing (only moves) and to check what a change does before you finish. For AWS the real " +
+		"provider plans the change offline too and names the updates it would replace. Needs Terraform 1.11 or later."
 }
 func (DiffTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
