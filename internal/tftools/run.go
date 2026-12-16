@@ -884,6 +884,15 @@ func (t ApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 	}
 	abs, _ := env.Resolve(in.Dir)
 	a := tools.Action{Tool: "tf_apply", Kind: tools.KindExecute, Risk: tools.RiskDangerous, Summary: "terraform apply in " + env.Rel(abs), Target: env.Rel(abs)}
+	workspace := terraform.CurrentWorkspace(abs)
+	if p := t.E.LastPlan(abs); p != nil && p.Workspace != "" {
+		workspace = p.Workspace
+	}
+	if rule, ok := protectedEnv(t.E.Cfg.Standards, env.Rel(abs), workspace); ok {
+		a.Risk = tools.RiskForbidden
+		a.Reasons = []string{"the team standards protect this environment (" + rule + "): Terrafy never applies it; hand the plan to the team's pipeline"}
+		return a, nil
+	}
 	if target := t.E.target(); target != "cloud" {
 		a.Risk = tools.RiskForbidden
 		a.Reasons = []string{"the deployment target is " + target + ", so real applies are off (the user can switch with /target cloud or --target cloud)"}
@@ -913,6 +922,13 @@ func (t ApplyTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		return tools.Errorf("%v", err)
 	}
 	p := t.E.LastPlan(dir)
+	workspace := terraform.CurrentWorkspace(dir)
+	if p != nil && p.Workspace != "" {
+		workspace = p.Workspace
+	}
+	if rule, ok := protectedEnv(t.E.Cfg.Standards, env.Rel(dir), workspace); ok {
+		return tools.Errorf("the team standards protect this environment (%s): Terrafy never applies it; hand the plan to the team's pipeline", rule)
+	}
 	if p == nil || p.PlanFile == "" {
 		return tools.Errorf("run tf_plan first; tf_apply only applies a plan created in this session")
 	}
