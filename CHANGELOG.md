@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
   `tool_search`, which finds and loads the others when needed (the schemas of all tools take about 9,000 tokens); a
   tool the instructions name runs when called and is offered from then on. `context.tools` sets `auto`, `all` or
   `core`.
+- The quality gate names the outputs a change removes from a root module: other root modules' remote state, CI jobs
+  and scripts read them, so the agent says so or keeps them when the user did not ask to remove them.
 - CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
   stays as it is), a plan in a root module with several workspaces names the one it planned, and `tf_apply` applies
   a plan in the workspace it was made for.
