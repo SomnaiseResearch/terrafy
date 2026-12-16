@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
+  trailing commas, Python's `True`/`False`/`None`, a code fence, an object encoded twice) is repaired before the tool
+  runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
+  as text in the `<tool_call>` format, which servers without a tool call parser for the model pass through, run as
+  calls when they name an offered tool.
+
 - The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
   it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
   use these and `sandbox_apply` with `iam: true` for the pipeline's role.
