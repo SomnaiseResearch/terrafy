@@ -41,7 +41,7 @@ removed {
 Adopt existing infrastructure; see the import-existing skill.
 
 ## Verify
-- `tf_diff` proves a refactor without credentials or state: it applies the last commit (or `base`) with mocked providers and plans the working tree against it. A refactor shows only moves; anything else is listed with the arguments it changes, and destroyed objects that match new ones come with the moved block to add. A dropped tag or a reference to the wrong object shows here too.
+- `tf_diff` proves a refactor without credentials or state: it applies the last commit (`base`: another git revision, or `turn` for the files as they were when the turn began, which needs no git) with mocked providers and plans the working tree against it. A refactor shows only moves; anything else is listed with the arguments it changes, and destroyed objects that match new ones come with the moved block to add. A dropped tag or a reference to the wrong object shows here too.
 - `tf_plan` against the real state must then show the moves (`moved from`) and no destroy or replace of the moved resources. If it still destroys something, the mapping is wrong: compare addresses with `tf_state` op=list.
 
 ## Avoid
