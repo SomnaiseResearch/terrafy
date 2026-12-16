@@ -81,3 +81,29 @@ func TestStateSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestStringParameterIsNoLikelySecret: the provider marks every SSM
+// parameter value sensitive; a String parameter is worded as most likely
+// configuration, a SecureString keeps the write-only advice.
+func TestStringParameterIsNoLikelySecret(t *testing.T) {
+	dir := t.TempDir()
+	state := `{"version": 4, "terraform_version": "1.13.1", "serial": 1, "lineage": "x", "outputs": {}, "resources": [
+{"mode": "managed", "type": "aws_ssm_parameter", "name": "url", "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+ "instances": [{"attributes": {"type": "String", "value": "https://api.example"}, "sensitive_attributes": [[{"type": "get_attr", "value": "value"}]]}]},
+{"mode": "managed", "type": "aws_ssm_parameter", "name": "pw", "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+ "instances": [{"attributes": {"type": "SecureString", "value": "x"}, "sensitive_attributes": [[{"type": "get_attr", "value": "value"}]]}]}]}`
+	p := filepath.Join(dir, "terraform.tfstate")
+	if err := os.WriteFile(p, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := StateSecrets(p, nil)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	for _, s := range got {
+		plain := strings.Contains(s.Fix, "most likely no secret")
+		if (s.Address == "aws_ssm_parameter.url") != plain {
+			t.Errorf("%s: %q", s.Address, s.Fix)
+		}
+	}
+}
