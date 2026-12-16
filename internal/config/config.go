@@ -162,6 +162,10 @@ type Terraform struct {
 	AutoFormat bool `toml:"auto_format" json:"auto_format"`
 	// Timeout for a single terraform command, e.g. "10m".
 	Timeout string `toml:"timeout" json:"timeout,omitempty"`
+	// Install fetches a Terraform release that meets the project's
+	// .terraform-version and required_version when the installed one
+	// does not, or none is installed: "auto" (default) or "off".
+	Install string `toml:"install" json:"install,omitempty"`
 }
 
 // Gate configures the quality gate that runs before the agent finishes a turn.
@@ -364,7 +368,7 @@ func Defaults() *Config {
 				"**/.terrafy/credentials.toml",
 			},
 		},
-		Terraform: Terraform{AutoFormat: true, Timeout: "15m"},
+		Terraform: Terraform{AutoFormat: true, Timeout: "15m", Install: "auto"},
 		Gate: Gate{
 			Enabled:       true,
 			MaxRounds:     3,

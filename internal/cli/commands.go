@@ -124,7 +124,27 @@ func newDoctorCmd() *cobra.Command {
 			if berr == nil {
 				tc = append(tc, check{bin.Name, bin.Version, bin.Path, 1})
 			} else {
-				tc = append(tc, check{"terraform", "missing", "install Terraform or OpenTofu", -1})
+				tc = append(tc, check{"terraform", "missing", "Terrafy installs the version the project needs, or install Terraform or OpenTofu", 0})
+			}
+			// What the project asks for, and whether the binary fits.
+			if ws, err := terraform.Scan(loaded.ProjectRoot); err == nil {
+				if req := terraform.ProjectRequirement(ws); !req.Empty() {
+					var asks []string
+					if req.Pinned != "" {
+						asks = append(asks, req.Pinned+" (.terraform-version)")
+					}
+					for _, c := range req.Constraints {
+						asks = append(asks, c.Constraint+" ("+c.Module+")")
+					}
+					switch ok, why := req.Allows(versionOf(bin)); {
+					case ok:
+						tc = append(tc, check{"project version", "fits", strings.Join(asks, ", "), 1})
+					case cfg.Terraform.Install == "off":
+						tc = append(tc, check{"project version", "does not fit", why + "; terraform.install is off", -1})
+					default:
+						tc = append(tc, check{"project version", "installed on use", why + "; Terrafy fetches a matching release into " + filepath.Join(loaded.HomeDir, "cache", "terraform"), 0})
+					}
+				}
 			}
 			for _, name := range []string{"tofu", "terragrunt", "terraform-ls", "terraform-docs"} {
 				tc = append(tc, binaryCheck(ctx, name, "--version"))
@@ -321,4 +341,12 @@ func newConfigCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// versionOf is a binary's version, or none.
+func versionOf(b *terraform.Binary) string {
+	if b == nil {
+		return "none"
+	}
+	return b.Version
 }

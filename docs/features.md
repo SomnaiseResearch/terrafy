@@ -14,6 +14,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 
 ## What it does
 
+- **The Terraform your project needs.** When the installed Terraform does not meet the project's `.terraform-version` or `required_version`, or there is none, Terrafy fetches the newest release that fits (signature verified) and uses it, so validate and plan work in an old repository without tfenv.
 - **Grounded in your provider version.**
   - `tf_schema` reads the exact schema of the provider version in your lock file.
   - Every file Terrafy writes is checked against that schema before `terraform validate` runs, with "did you mean" suggestions.
