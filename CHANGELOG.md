@@ -14,12 +14,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_eval` evaluates expressions in a module's context, offline: each becomes an output of a copy of the project that
+  is planned with every provider mocked, with variable values the agent chooses (others get placeholders). Values
+  that depend on variables, locals, mocked data sources and functions come back; what needs a resource's attributes
+  is known after apply; an expression that fails reports its error without stopping the others. The agent checks
+  nested `for` expressions, `for_each` keys and `cidrsubnet` layouts instead of working them out. Also offered over
+  `terrafy mcp serve`.
 - `terrafy models [provider]` lists the chat models of every provider with a key and every local server that runs,
   with context window and price where the provider says; `/model` offers them too. Models a provider lists bring
   their limits into Terrafy, so a model this build does not know still gets the right context window.
 - Built-in providers for Cerebras, Moonshot AI, Z.ai, Alibaba Cloud Model Studio (Qwen), MiniMax, Hugging Face,
   DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, each with its usual key variable.
-
 - The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
   it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
   use these and `sandbox_apply` with `iam: true` for the pipeline's role.

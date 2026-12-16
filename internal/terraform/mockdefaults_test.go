@@ -38,7 +38,7 @@ resource "aws_lambda_function" "f" {
 	if err != nil {
 		t.Fatal(err)
 	}
-	test, err := mockTest(m)
+	test, err := mockTest(m, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
