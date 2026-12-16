@@ -49,6 +49,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.Tools.Add(EnvsTool{e})
 	a.Tools.Add(DocsTool{e})
 	a.Tools.Add(SearchTool{e})
+	a.Tools.Add(PlanCompareTool{e})
 	a.Tools.Add(RegistryTool{e})
 	a.Tools.Add(InitTool{e})
 	a.Tools.Add(ValidateTool{e})

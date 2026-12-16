@@ -36,6 +36,8 @@ type Engine struct {
 	ws    *terraform.Workspace
 	dirty bool
 	plans map[string]*terraform.PlanResult
+	// prevPlans are the plans the latest ones replaced, by module.
+	prevPlans map[string]*terraform.PlanResult
 	// schemaFailures remembers provider sets whose schemas could not be
 	// loaded, so writes do not wait on them again and again.
 	schemaFailures map[string]time.Time
@@ -83,8 +85,19 @@ func (e *Engine) RememberPlan(dir string, p *terraform.PlanResult) {
 	defer e.mu.Unlock()
 	if e.plans == nil {
 		e.plans = map[string]*terraform.PlanResult{}
+		e.prevPlans = map[string]*terraform.PlanResult{}
+	}
+	if old := e.plans[dir]; old != nil {
+		e.prevPlans[dir] = old
 	}
 	e.plans[dir] = p
+}
+
+// PreviousPlan returns the plan of a module before its latest one.
+func (e *Engine) PreviousPlan(dir string) *terraform.PlanResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.prevPlans[dir]
 }
 
 // LastPlan returns the latest plan of a module.
