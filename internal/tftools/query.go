@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
@@ -87,6 +88,7 @@ func (t QueryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 			}
 		}
 	}
+	ws := t.E.Workspace()
 	opts := terraform.QueryOptions{Type: in.Type, Address: in.Address, Attributes: in.Attributes, Contains: in.Contains, Data: in.Data}
 	var b strings.Builder
 	total, roots := 0, 0
@@ -129,7 +131,15 @@ func (t QueryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 			if len(h.Matched) > 0 {
 				matched = " (matches in " + strings.Join(h.Matched, ", ") + ")"
 			}
-			fmt.Fprintf(&b, "  %s%s %s\n", h.Address, matched, line)
+			at := ""
+			if loc, ok := terraform.Locate(ws, dir, h.Address); ok {
+				if loc.File != "" {
+					at = " at " + loc.String()
+				} else {
+					at = " in " + loc.String()
+				}
+			}
+			fmt.Fprintf(&b, "  %s%s%s %s\n", h.Address, at, matched, line)
 		}
 	}
 	if len(skipped) > 0 {
@@ -141,7 +151,10 @@ func (t QueryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	if total == 0 {
 		b.WriteString(fmt.Sprintf("\nNo deployed object matches (%d state(s) read).", roots))
 	}
-	return &tools.Result{Content: env.Limit(strings.TrimSpace(b.String())), Summary: fmt.Sprintf("%d object(s) in %d state(s)", total, roots)}
+	// State values come from the cloud and anyone who can tag a resource:
+	// invisible characters in them are shown, not passed on.
+	shown, _ := textsafe.Reveal(strings.TrimSpace(b.String()))
+	return &tools.Result{Content: env.Limit(shown), Summary: fmt.Sprintf("%d object(s) in %d state(s)", total, roots)}
 }
 
 func rootName(rel string) string {
