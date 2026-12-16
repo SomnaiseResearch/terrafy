@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -568,8 +570,29 @@ func errorMessage(data []byte) string {
 	return s
 }
 
-// ListModels queries GET /models, which most compatible servers implement.
+// ListModels returns the ids of the chat models the server lists.
 func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	models, err := p.Models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		ids = append(ids, m.ID)
+	}
+	return ids, nil
+}
+
+// nonChatRE matches model ids that cannot hold a conversation with tools:
+// embeddings, speech, images, moderation, rerankers.
+var nonChatRE = regexp.MustCompile(`(?i)(embed|tts|whisper|transcri|dall-e|moderation|image|imagen|veo|audio|realtime|speech|rerank|guard|aqa|-ocr|lyria|sora)`)
+
+// Models lists the server's chat models with what it says about them:
+// OpenRouter, SambaNova, Together, Fireworks and gateways give context
+// windows, output limits and prices. Models the server marks as unable to
+// call tools, and embedding, speech and image models, are left out:
+// Terrafy works through tools.
+func (p *Provider) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.o.BaseURL+"/models", nil)
 	if err != nil {
 		return nil, err
@@ -590,17 +613,82 @@ func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("HTTP %s: %s", strconv.Itoa(res.StatusCode), errorMessage(data))
 	}
 	var out struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []listedModel `json:"data"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(&out); err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(out.Data))
+	var models []llm.ModelInfo
 	for _, d := range out.Data {
-		ids = append(ids, d.ID)
+		if m, ok := d.info(p.ID()); ok {
+			models = append(models, m)
+		}
 	}
-	sort.Strings(ids)
-	return ids, nil
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	return models, nil
+}
+
+// listedModel is one entry of a /models answer; servers fill different
+// fields.
+type listedModel struct {
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Type                string   `json:"type"`           // gateways: language, embedding, image
+	ContextLength       int      `json:"context_length"` // OpenRouter, SambaNova, Together, Fireworks
+	ContextWindow       int      `json:"context_window"` // Groq, gateways
+	MaxCompletionTokens int      `json:"max_completion_tokens"`
+	MaxTokens           int      `json:"max_tokens"`
+	SupportedParameters []string `json:"supported_parameters"` // OpenRouter
+	TopProvider         struct {
+		MaxCompletionTokens int `json:"max_completion_tokens"`
+	} `json:"top_provider"`
+	Pricing struct {
+		Prompt     json.RawMessage `json:"prompt"`     // OpenRouter: USD per token
+		Completion json.RawMessage `json:"completion"` // OpenRouter
+		Input      json.RawMessage `json:"input"`      // gateways: USD per token
+		Output     json.RawMessage `json:"output"`
+	} `json:"pricing"`
+}
+
+func (d listedModel) info(provider string) (llm.ModelInfo, bool) {
+	id := strings.TrimPrefix(d.ID, "models/") // Gemini lists models/<id>
+	if id == "" || nonChatRE.MatchString(id) || (d.Type != "" && d.Type != "language" && d.Type != "chat" && d.Type != "model") {
+		return llm.ModelInfo{}, false
+	}
+	if len(d.SupportedParameters) > 0 && !slices.Contains(d.SupportedParameters, "tools") {
+		return llm.ModelInfo{}, false
+	}
+	m := llm.ModelInfo{Provider: provider, ID: id, Name: d.Name}
+	m.ContextWindow = max(d.ContextLength, d.ContextWindow)
+	m.MaxOutput = max(d.MaxCompletionTokens, d.TopProvider.MaxCompletionTokens, d.MaxTokens)
+	if m.MaxOutput >= m.ContextWindow && m.ContextWindow > 0 {
+		m.MaxOutput = 0 // a limit as large as the window says nothing
+	}
+	in, iok := perMillion(d.Pricing.Prompt, d.Pricing.Input)
+	outp, ook := perMillion(d.Pricing.Completion, d.Pricing.Output)
+	if iok && ook {
+		m.InputPrice, m.OutputPrice, m.PriceKnown = in, outp, true
+	}
+	return m, true
+}
+
+// perMillion reads a price per token (a number or a decimal string) as
+// USD per million tokens.
+func perMillion(values ...json.RawMessage) (float64, bool) {
+	for _, raw := range values {
+		if len(raw) == 0 {
+			continue
+		}
+		var f float64
+		if json.Unmarshal(raw, &f) == nil {
+			return f * 1e6, true
+		}
+		var str string
+		if json.Unmarshal(raw, &str) == nil {
+			if v, err := strconv.ParseFloat(str, 64); err == nil && v >= 0 {
+				return v * 1e6, true
+			}
+		}
+	}
+	return 0, false
 }

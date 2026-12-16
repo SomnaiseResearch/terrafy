@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Terrafy has no default model. Without `model` in the configuration or `--model`, the interface lists every model
+  that the keys and running local servers offer and saves the choice; before, it picked the first provider with a
+  key, in a fixed order, with a built-in model. `terrafy -p`, `terrafy eval` and the agent action need the model
+  named (the action's `model` input is now required).
+
 ### Added
 
 - Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
@@ -12,6 +19,11 @@ All notable changes to this project are documented here. The format follows
   runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
   as text in the `<tool_call>` format, which servers without a tool call parser for the model pass through, run as
   calls when they name an offered tool.
+- `terrafy models [provider]` lists the chat models of every provider with a key and every local server that runs,
+  with context window and price where the provider says; `/model` offers them too. Models a provider lists bring
+  their limits into Terrafy, so a model this build does not know still gets the right context window.
+- Built-in providers for Cerebras, Moonshot AI, Z.ai, Alibaba Cloud Model Studio (Qwen), MiniMax, Hugging Face,
+  DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, each with its usual key variable.
 
 - The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
   it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to

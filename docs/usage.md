@@ -40,7 +40,7 @@ cd my-infrastructure
 terrafy
 ```
 
-The first time, Terrafy asks whether you trust the folder, and when no model is set up it lets you pick a provider, paste its API key and choose a model, all inside the interface (the key is saved in `~/.terrafy/credentials.toml`, readable only by you and protected from the agent). A key in the environment (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, ...) works as well. Terrafy takes the whole terminal: the conversation above, the input at the bottom, the permission mode below it. `shift+tab` cycles the modes (normal, accept edits, plan, auto), as do `/normal`, `/accept-edits`, `/plan-mode` and `/auto`.
+The first time, Terrafy asks whether you trust the folder and which model to work with. There is no default model: it lists every model your keys and running local servers (Ollama, LM Studio, vLLM) offer, and you choose; without any key it lets you pick a provider, paste its API key and choose a model, all inside the interface (the key is saved in `~/.terrafy/credentials.toml`, readable only by you and protected from the agent). A key in the environment (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, ...) works as well. Terrafy takes the whole terminal: the conversation above, the input at the bottom, the permission mode below it. `shift+tab` cycles the modes (normal, accept edits, plan, auto), as do `/normal`, `/accept-edits`, `/plan-mode` and `/auto`.
 
 Then describe what you want:
 
@@ -154,6 +154,15 @@ For every drifted object, `terrafy drift` reads who changed it last outside Terr
 
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
 
+## Models
+
+```sh
+terrafy models              # every model your keys and local servers offer
+terrafy models openrouter   # one provider
+terrafy models --json
+```
+
+Terrafy has no default model. Any model that can call tools works, from every built-in provider (see [configuration](configuration.md)) and from any endpoint that speaks the OpenAI or Anthropic protocol. `terrafy models` asks each provider with a key and each local server that runs for its chat models, with context window and price where the provider says, and leaves out embedding, speech and image models and the ones the provider marks as unable to call tools. Choose with `--model provider/model`, `/model` in the interface, or `model` in the configuration.
 ## See what a change does, without credentials
 
 `terrafy diff [dir] --base origin/main` is a virtual plan: it applies the root module as the base has it with mocked providers into a test state, then plans the working tree against that state. It needs no credentials, no state and no cloud, and works for every provider; Terraform 1.11 or later runs it.
