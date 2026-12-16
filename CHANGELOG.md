@@ -52,6 +52,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Error samples in evaluation results show the home directory as `~`: the results are published, and the path named
+  the person who ran them.
+
 - `tf_diff` with the turn as base, and the gate's destroy check, now compare with a snapshot of the project's
   Terraform files taken when the turn begins. Files the agent moved or deleted through the shell were missing from
   the base before: evaluation round 31 found a virtual plan that failed after a module directory was removed with
