@@ -164,6 +164,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The quality gate blocked on findings the module already had, as soon as the turn edited their file: in a dogfood
+  run the agent raised a module version and was made to encrypt an unrelated, deployed database, which replaces it.
+  Findings the module had when the turn began are notes now (the gate scans the turn's starting point again when
+  something would block). Destroys and replacements that a plan of the module as the turn found it shows against the
+  same local state are reported as earlier differences between code and state instead of blocking the change.
+- A relative `TERRAFY_HOME` broke the offline plans against a local state, which write their plan below it from
+  another directory; the destroy check then fell back to the static comparison and missed replacements. The
+  directory is made absolute.
 - Error samples in evaluation results show the home directory as `~`: the results are published, and the path named
   the person who ran them.
 - `terrafy split` after a review of its code:

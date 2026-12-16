@@ -78,9 +78,13 @@ var appendKeys = map[string]bool{
 	"permissions.protected_paths": true,
 }
 
-// HomeDir returns the per-user state directory.
+// HomeDir returns the per-user state directory, always as an absolute
+// path: Terraform runs in other directories and writes plans below it.
 func HomeDir() string {
 	if v := os.Getenv(brand.EnvVar("HOME")); v != "" {
+		if abs, err := filepath.Abs(v); err == nil {
+			return abs
+		}
 		return v
 	}
 	home, err := os.UserHomeDir()
