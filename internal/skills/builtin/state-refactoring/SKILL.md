@@ -6,6 +6,9 @@ description: "Rename, move, split or stop managing resources without destroying 
 
 Changing a resource address (rename, move into a module, switch count to for_each) makes Terraform plan a destroy and a create unless you declare the move.
 
+## Renaming
+Rename with `tf_rename` (from, to; write=false first): it renames the block and every reference (in the module, in callers' inputs and output reads, in variable files and in `terraform_remote_state` readers), adds the moved block for resources and module calls, keeps older moved blocks as history, and proves with a virtual plan that only moves happen.
+
 ## moved (Terraform 1.1+)
 ```hcl
 moved {
