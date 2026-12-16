@@ -457,3 +457,10 @@ func WorkspaceVarFiles(dir, workspace string) []string {
 	}
 	return out
 }
+
+// VariableValues returns the HCL source of the values a root module's
+// variables get from terraform.tfvars, *.auto.tfvars and the given files,
+// later files winning.
+func VariableValues(dir string, files []string) (map[string]string, error) {
+	return varValues(dir, files)
+}
