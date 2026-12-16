@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
 - `terrafy secrets [dir]` lists the sensitive values a state holds in plain text (attributes Terraform marked sensitive
   that have a value, and sensitive outputs), never printing a value, with how the provider version in use keeps each
   out: a write-only argument or an ephemeral resource. After an incident at the state's host it is the list to rotate.
+- `terrafy doctor` lists the features that depend on the Terraform version (virtual plans, write-only arguments,
+  imports by resource identity, removed blocks) and what each needs.
+
 - `terrafy explain --virtual [dir]` explains a virtual plan of the branch by cause: no plan file, credentials or state
   needed.
 - State splits: `terrafy split [dir] --move <resources> --to <dir>` and the agent's `tf_split` move resources and module
