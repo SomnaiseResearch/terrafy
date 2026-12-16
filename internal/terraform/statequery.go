@@ -40,12 +40,17 @@ type QueryHit struct {
 // masked stands in for a value the state marks sensitive.
 const masked = "(sensitive)"
 
-// QueryState reads a state file (format 4) and returns the objects that
-// match, with the attributes asked for. Sensitive values are masked and
-// never match Contains: the paths the state marks sensitive, attributes
-// the provider schema (loaded, may be nil) marks sensitive, and
-// attributes whose names say they hold a secret.
-func QueryState(statePath string, o QueryOptions, loaded map[string]Loaded) ([]QueryHit, error) {
+// stateObject is one resource instance of a state.
+type stateObject struct {
+	Address    string
+	Mode, Type string
+	Attributes map[string]any
+	Sensitive  [][]any
+}
+
+// readStateObjects reads the resource instances of a state file
+// (format 4), sorted by address.
+func readStateObjects(statePath string) ([]stateObject, error) {
 	data, err := os.ReadFile(statePath)
 	if err != nil {
 		return nil, err
@@ -70,16 +75,8 @@ func QueryState(statePath string, o QueryOptions, loaded map[string]Loaded) ([]Q
 	if s.Version != 4 {
 		return nil, fmt.Errorf("state format %d; this reads format 4", s.Version)
 	}
-	var hits []QueryHit
+	var out []stateObject
 	for _, r := range s.Resources {
-		if r.Mode == "data" && !o.Data {
-			continue
-		}
-		if o.Type != "" {
-			if ok, _ := path.Match(o.Type, r.Type); !ok {
-				continue
-			}
-		}
 		base := r.Type + "." + r.Name
 		if r.Mode == "data" {
 			base = "data." + base
@@ -95,47 +92,102 @@ func QueryState(statePath string, o QueryOptions, loaded map[string]Loaded) ([]Q
 			case string:
 				addr += "[" + strconv.Quote(k) + "]"
 			}
-			if o.Address != "" && !addressMatches(o.Address, addr) {
-				continue
-			}
-			attrs := maskSensitive(inst.Attributes, sensitivePaths(inst.SensitiveAttributes))
-			for name := range schemaSensitive(loaded, r.Mode, r.Type) {
-				if _, has := attrs[name]; has {
-					attrs[name] = masked
-				}
-			}
-			for k, v := range attrs {
-				attrs[k] = maskNamed(k, v)
-			}
-			hit := QueryHit{Address: addr, Type: r.Type, Attributes: map[string]any{}}
-			if o.Contains != "" {
-				for k, v := range attrs {
-					if containsText(v, o.Contains) {
-						hit.Matched = append(hit.Matched, k)
-					}
-				}
-				if len(hit.Matched) == 0 {
-					continue
-				}
-				sort.Strings(hit.Matched)
-			}
-			if len(o.Attributes) == 0 {
-				for k, v := range attrs {
-					if v != nil && !emptyValue(v) {
-						hit.Attributes[k] = v
-					}
-				}
-			} else {
-				for _, p := range o.Attributes {
-					if v, ok := lookup(attrs, p); ok {
-						hit.Attributes[p] = v
-					}
-				}
-			}
-			hits = append(hits, hit)
+			out = append(out, stateObject{Address: addr, Mode: r.Mode, Type: r.Type, Attributes: inst.Attributes, Sensitive: sensitivePaths(inst.SensitiveAttributes)})
 		}
 	}
-	sort.Slice(hits, func(i, j int) bool { return hits[i].Address < hits[j].Address })
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out, nil
+}
+
+// secretKeys names the top-level attributes of an object that hold a
+// secret: by the state's sensitive paths, the provider schema (loaded,
+// may be nil), the known secret attributes of its type, or their names.
+func secretKeys(o stateObject, loaded map[string]Loaded) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range o.Sensitive {
+		if len(p) > 0 {
+			if top, ok := p[0].(string); ok {
+				out[top] = true
+			}
+		}
+	}
+	for name := range schemaSensitive(loaded, o.Mode, o.Type) {
+		out[name] = true
+	}
+	for k, v := range o.Attributes {
+		if _, isBool := v.(bool); secretName(k) && !isBool {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// maskedAttributes copies an object's attributes with every secret
+// masked, nested ones included.
+func maskedAttributes(o stateObject, loaded map[string]Loaded) map[string]any {
+	secret := secretKeys(o, loaded)
+	attrs := map[string]any{}
+	for k, v := range o.Attributes {
+		if secret[k] && v != nil && !emptyValue(v) {
+			attrs[k] = masked
+			continue
+		}
+		attrs[k] = maskNamed(k, v)
+	}
+	return attrs
+}
+
+// QueryState reads a state file (format 4) and returns the objects that
+// match, with the attributes asked for. Sensitive values are masked and
+// never match Contains: the paths the state marks sensitive, attributes
+// the provider schema (loaded, may be nil) marks sensitive, and
+// attributes whose names say they hold a secret.
+func QueryState(statePath string, o QueryOptions, loaded map[string]Loaded) ([]QueryHit, error) {
+	objects, err := readStateObjects(statePath)
+	if err != nil {
+		return nil, err
+	}
+	var hits []QueryHit
+	for _, obj := range objects {
+		if obj.Mode == "data" && !o.Data {
+			continue
+		}
+		if o.Type != "" {
+			if ok, _ := path.Match(o.Type, obj.Type); !ok {
+				continue
+			}
+		}
+		if o.Address != "" && !addressMatches(o.Address, obj.Address) {
+			continue
+		}
+		attrs := maskedAttributes(obj, loaded)
+		hit := QueryHit{Address: obj.Address, Type: obj.Type, Attributes: map[string]any{}}
+		if o.Contains != "" {
+			for k, v := range attrs {
+				if containsText(v, o.Contains) {
+					hit.Matched = append(hit.Matched, k)
+				}
+			}
+			if len(hit.Matched) == 0 {
+				continue
+			}
+			sort.Strings(hit.Matched)
+		}
+		if len(o.Attributes) == 0 {
+			for k, v := range attrs {
+				if v != nil && !emptyValue(v) {
+					hit.Attributes[k] = v
+				}
+			}
+		} else {
+			for _, p := range o.Attributes {
+				if v, ok := lookup(attrs, p); ok {
+					hit.Attributes[p] = v
+				}
+			}
+		}
+		hits = append(hits, hit)
+	}
 	return hits, nil
 }
 
@@ -150,35 +202,6 @@ func addressMatches(pattern, addr string) bool {
 		return strings.HasPrefix(addr, p)
 	}
 	return strings.HasPrefix(addr, pattern+"[") || strings.HasPrefix(addr, pattern+".")
-}
-
-// maskSensitive copies attributes with the sensitive paths replaced.
-func maskSensitive(attrs map[string]any, paths [][]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range attrs {
-		out[k] = v
-	}
-	for _, p := range paths {
-		if len(p) == 0 {
-			continue
-		}
-		top, ok := p[0].(string)
-		if !ok {
-			continue
-		}
-		if len(p) == 1 {
-			if _, has := out[top]; has {
-				out[top] = masked
-			}
-			continue
-		}
-		// A sensitive part of a larger value: mask the whole top value,
-		// rather than to reach into it.
-		if _, has := out[top]; has {
-			out[top] = masked
-		}
-	}
-	return out
 }
 
 func containsText(v any, text string) bool {
