@@ -61,7 +61,9 @@ func (r *Runner) OfflineStatePlan(ctx context.Context, projectRoot, moduleDir, o
 	var other []string
 	for _, b := range append(append([]Block{}, m.Resources...), m.DataSources...) {
 		_, src := m.ProviderFor(b.Type, b.Provider)
-		helper := src == "hashicorp/aws"
+		// The built-in provider (terraform_data, terraform_remote_state)
+		// needs no cloud.
+		helper := src == "hashicorp/aws" || IsBuiltinProvider(src)
 		for _, h := range offlineHelpers {
 			if strings.HasPrefix(src, h) {
 				helper = true

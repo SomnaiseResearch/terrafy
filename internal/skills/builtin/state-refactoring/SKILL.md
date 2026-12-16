@@ -37,6 +37,9 @@ removed {
 }
 ```
 
+## Splitting a big state
+A root module with hundreds of resources plans slowly and makes every change risky. `tf_split` moves resources and module calls (globs allowed) into a new root module: it writes removed blocks with `destroy = false` into the old root, import blocks (by resource identity where the provider records one) into the new one, outputs and `terraform_remote_state` reads for values that cross, and a backend with its own key. Values may cross one way only: if each side would read the other, move more or less. Run it with write=false first: it proves the split in a scratch copy (both modules validate; with a state, both halves plan offline with no change). Good cuts follow how often things change and stateful against stateless: network and data stores apart from the services that change daily. The user applies: the new root first when the old one reads its outputs.
+
 ## import (Terraform 1.5+)
 Adopt existing infrastructure; see the import-existing skill.
 
