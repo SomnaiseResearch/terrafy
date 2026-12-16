@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/spf13/cobra"
 
+	"github.com/SomnaiseResearch/terrafy/internal/audit"
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	"github.com/SomnaiseResearch/terrafy/internal/tftools"
 )
@@ -24,10 +26,15 @@ type driftResult struct {
 	Module string             `json:"module"`
 	Drift  []terraform.Change `json:"drift"`
 	Error  string             `json:"error,omitempty"`
+	// ChangedBy names, by address, who changed each object last outside
+	// Terraform, from the cloud's audit log.
+	ChangedBy map[string]string `json:"changed_by,omitempty"`
+	// plan is the refresh-only plan, for the objects' recorded values.
+	plan *tfjson.Plan
 }
 
 func newDriftCmd() *cobra.Command {
-	var jsonOut, issue bool
+	var jsonOut, issue, who bool
 	var from string
 	cmd := &cobra.Command{
 		Use:   "drift [dir ...]",
@@ -36,7 +43,10 @@ func newDriftCmd() *cobra.Command {
 			"outside Terraform with its risk and what the next apply would do to it. Planning needs read access to the cloud " +
 			"account; nothing is changed.\n\nWith --issue the report goes to a GitHub issue labelled drift, which is updated on " +
 			"the next run and closed when the drift is gone. Comment @terrafy on it, with the agent workflow, to have Terrafy " +
-			"adopt the drift into the code.\n\nExit code 0: no drift; 2: drift found; 1: an error.",
+			"adopt the drift into the code.\n\nFor every drifted object it reads who changed it last outside Terraform from the cloud's " +
+			"audit log (AWS CloudTrail, the Azure Activity Log, Google Cloud's audit logs; read-only, through the aws, az and gcloud " +
+			"CLIs): the principal, the operation, the time and the client, such as the console. --who=false skips that.\n\n" +
+			"Exit code 0: no drift; 2: drift found; 1: an error.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			var results []driftResult
@@ -49,7 +59,7 @@ func newDriftCmd() *cobra.Command {
 				if err := json.Unmarshal(data, &p); err != nil {
 					return fmt.Errorf("%s is not a plan in JSON (terraform show -json): %w", from, err)
 				}
-				results = append(results, driftResult{Module: from, Drift: terraform.Analyze(&p).Drift})
+				results = append(results, driftResult{Module: from, Drift: terraform.Analyze(&p).Drift, plan: &p})
 			} else {
 				e, _, err := engineFor(ctx, ".")
 				if err != nil {
@@ -57,6 +67,11 @@ func newDriftCmd() *cobra.Command {
 				}
 				for _, dir := range driftDirs(e, args) {
 					results = append(results, planDrift(ctx, e, dir))
+				}
+			}
+			if who {
+				for i := range results {
+					results[i].ChangedBy = changedBy(ctx, results[i], audit.Changes, cliRun)
 				}
 			}
 			report, count := driftReport(results)
@@ -85,7 +100,94 @@ func newDriftCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print the drift as JSON")
 	cmd.Flags().BoolVar(&issue, "issue", false, "open or update a GitHub issue with the report (needs gh), and close it when the drift is gone")
 	cmd.Flags().StringVar(&from, "from", "", "read a refresh-only plan in JSON (terraform show -json) instead of planning")
+	cmd.Flags().BoolVar(&who, "who", true, "name who changed each object, from the cloud's audit log")
 	return cmd
+}
+
+// changesFn reads an object's changes from an audit log; audit.Changes in
+// production, a fake in tests.
+type changesFn func(context.Context, audit.Run, audit.Query) ([]audit.Event, error)
+
+// changedBy asks the audit log of each drifted object's cloud who changed
+// it last outside Terraform. Lookups that fail say why, once per cloud.
+func changedBy(ctx context.Context, r driftResult, changes changesFn, run audit.Run) map[string]string {
+	if r.plan == nil || len(r.Drift) == 0 {
+		return nil
+	}
+	values := map[string]map[string]any{}
+	for _, rc := range r.plan.ResourceDrift {
+		if rc.Change == nil {
+			continue
+		}
+		if v, ok := rc.Change.Before.(map[string]any); ok {
+			values[rc.Address] = v
+		}
+	}
+	out := map[string]string{}
+	failed := map[string]string{}
+	for _, c := range r.Drift {
+		cloud := audit.CloudOf(c.Type)
+		if cloud == "" {
+			continue
+		}
+		if msg, ok := failed[cloud]; ok {
+			out[c.Address] = msg
+			continue
+		}
+		v := values[c.Address]
+		q := audit.Query{Cloud: cloud, Names: audit.NamesFrom(cloud, v)}
+		if len(q.Names) == 0 {
+			continue
+		}
+		if arn, ok := v["arn"].(string); ok {
+			if parts := strings.Split(arn, ":"); len(parts) > 3 && parts[3] != "" {
+				q.Region = parts[3]
+			}
+		}
+		if p, ok := v["project"].(string); ok {
+			q.Project = p
+		}
+		events, err := changes(ctx, run, q)
+		switch {
+		case err != nil:
+			msg := "audit log not readable: " + strings.Join(strings.Fields(err.Error()), " ")
+			if len(msg) > 160 {
+				msg = msg[:160] + "..."
+			}
+			failed[cloud] = msg
+			out[c.Address] = msg
+		case len(events) == 0:
+			out[c.Address] = "no change in the audit log's history"
+		default:
+			if e, ok := audit.LastOutside(events); ok {
+				out[c.Address] = e.String()
+			} else {
+				out[c.Address] = "only Terraform changed it in the audit log's history"
+			}
+		}
+	}
+	return out
+}
+
+// cliRun runs a read-only cloud CLI command with the user's environment.
+func cliRun(ctx context.Context, args []string) ([]byte, error) {
+	if _, err := exec.LookPath(args[0]); err != nil {
+		return nil, fmt.Errorf("the %s CLI is not installed", args[0])
+	}
+	cctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, args[0], args[1:]...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, errors.New(msg)
+	}
+	return out, nil
 }
 
 // driftDirs are the directories to check: the arguments, or every root
@@ -135,6 +237,7 @@ func planDrift(ctx context.Context, e *tftools.Engine, dir string) driftResult {
 		return r
 	}
 	r.Drift = res.Analysis.Drift
+	r.plan = res.Plan
 	return r
 }
 
@@ -183,7 +286,11 @@ func driftReport(results []driftResult) (string, int) {
 			fmt.Fprintf(&b, "Could not check: %s\n", r.Error)
 			continue
 		}
-		b.WriteString("| Object | Change | Risk | What it means |\n|---|---|---|---|\n")
+		if len(r.ChangedBy) > 0 {
+			b.WriteString("| Object | Change | Risk | What it means | Changed by |\n|---|---|---|---|---|\n")
+		} else {
+			b.WriteString("| Object | Change | Risk | What it means |\n|---|---|---|---|\n")
+		}
 		for _, c := range r.Drift {
 			change := c.Action
 			if c.Action == "update" && len(c.ChangedKeys) > 0 {
@@ -193,7 +300,11 @@ func driftReport(results []driftResult) (string, int) {
 				}
 				change += " (" + strings.Join(keys, ", ") + ")"
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", c.Address, change, c.Risk, strings.Join(c.Notes, "; "))
+			row := fmt.Sprintf("| `%s` | %s | %s | %s |", c.Address, change, c.Risk, strings.Join(c.Notes, "; "))
+			if len(r.ChangedBy) > 0 {
+				row += " " + strings.ReplaceAll(r.ChangedBy[c.Address], "|", "/") + " |"
+			}
+			b.WriteString(row + "\n")
 		}
 	}
 	if count > 0 {
