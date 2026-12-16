@@ -59,6 +59,7 @@
           <textarea id="input" rows="1" placeholder="Ask anything, or describe a change to your infrastructure"></textarea>
           <div class="crow">
             <div class="cleft">
+              <button type="button" class="icon-btn" id="attach-btn" title="Attach files (diagrams, plans, policies)" data-icon="plus"></button>
               <span class="pill-btn" id="branch-chip" title="Git branch"><i data-icon="branch"></i><span id="branch-name">no git</span></span>
               <span class="pill-btn quiet" id="target-chip" title="Where applies go"></span>
             </div>
@@ -78,6 +79,7 @@
       <div class="seg no-drag" id="seg">
         <button data-tab="changes" class="on">Changes<span id="n-changes"></span></button>
         <button data-tab="gate">Gate<span id="n-gate"></span></button>
+        <button data-tab="files">Files</button>
         <button data-tab="tasks">Tasks<span id="n-tasks"></span></button>
         <button data-tab="session">Session</button>
       </div>
@@ -85,6 +87,7 @@
     </div>
     <div class="panel-body" data-body="changes" id="p-changes"></div>
     <div class="panel-body hidden" data-body="gate" id="p-gate"></div>
+    <div class="panel-body hidden" data-body="files" id="p-files"></div>
     <div class="panel-body hidden" data-body="tasks" id="p-tasks"></div>
     <div class="panel-body hidden" data-body="session" id="p-session"></div>
   </aside>

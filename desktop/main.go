@@ -256,10 +256,31 @@ func (d *Desktop) Reveal(path string) error {
 }
 
 // Attention is called when a turn ends while the window is in the
-// background.
-func (d *Desktop) Attention() error {
-	runtime.WindowShow(d.ctx)
-	return nil
+// background. The window is not raised: that would take the focus from
+// what the user does meanwhile; the sidebar marks the conversation.
+func (d *Desktop) Attention() error { return nil }
+
+// AttachFiles asks for files to mention in a prompt (diagrams, plans,
+// policies) and returns them relative to the project when they are in it.
+func (d *Desktop) AttachFiles() ([]string, error) {
+	paths, err := runtime.OpenMultipleFilesDialog(d.ctx, runtime.OpenDialogOptions{Title: "Attach files"})
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	root := ""
+	if d.sess != nil {
+		root = d.sess.Root()
+	}
+	d.mu.Unlock()
+	for i, p := range paths {
+		if root != "" {
+			if r, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(r, "..") {
+				paths[i] = r
+			}
+		}
+	}
+	return paths, nil
 }
 
 // Trust records that the user trusts a project folder.

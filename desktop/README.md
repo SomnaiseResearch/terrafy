@@ -14,11 +14,13 @@ other.
   step; when the turn ends, the steps fold under *Worked for…* and the answer follows. Steps open to show their diffs,
   plans with their blast radius, command output and the quality gate's stages. A turn ends with chips for the files it
   changed and for the gate's verdict.
-- **Side panel**: Changes (every file with its diff), Gate (the last run's stages and details), Tasks (the agent's task
-  list) and Session (model, Terraform, cost, tokens).
+- **Side panel**: Changes (every file with its diff, and Undo last turn, which puts back what the last turn changed and
+  tells the agent), Gate (the last run's stages and details), Files (the project's tree and a preview with line
+  numbers; state files stay out), Tasks (the agent's task list) and Session (model, Terraform, cost, tokens).
 - **Approvals and questions** as sheets: risk, reasons and a preview; `Y`, `A` and `N` answer.
-- **Composer**: Enter sends, Shift+Enter starts a new line, Esc stops a turn; the branch, where applies go and the
-  model are beside it.
+- **Composer**: Enter sends, Shift+Enter starts a new line, Esc stops a turn. `+` attaches files (a diagram becomes
+  code, a plan or a policy becomes context); the branch, where applies go, and the model with its reasoning effort
+  are beside it.
 - **Models**: there is no default model; the picker lists every model of every provider with a key and of every local
   server that runs.
 - Dark and light appearance, or as the system is set.

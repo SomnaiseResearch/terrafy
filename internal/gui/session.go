@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -114,6 +115,10 @@ func newSession(a *app.App, emit func([]byte)) *Session {
 	mux.HandleFunc("POST /api/clear", s.clear)
 	mux.HandleFunc("GET /api/models", s.models)
 	mux.HandleFunc("POST /api/model", s.setModel)
+	mux.HandleFunc("POST /api/effort", s.setEffort)
+	mux.HandleFunc("POST /api/undo", s.undo)
+	mux.HandleFunc("GET /api/files", s.files)
+	mux.HandleFunc("GET /api/file", s.file)
 	s.mux = mux
 	return s
 }
@@ -269,6 +274,7 @@ func (s *Session) info(w http.ResponseWriter, _ *http.Request) {
 	busy := s.cancel != nil
 	s.mu.Unlock()
 	writeJSON(w, map[string]any{
+		"effort": a.Agent.Effort(), "efforts": a.Model.EffortLevels,
 		"version": buildinfo.Version, "root": a.Root, "workDir": a.WorkDir, "model": a.ModelKey, "target": a.Target(),
 		"terraform": tf, "branch": a.Facts.GitBranch, "scanners": a.Facts.Scanners, "busy": busy,
 		"usage": usage, "cost": cost, "trusted": a.Trusted,
@@ -426,6 +432,59 @@ func (s *Session) setModel(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = config.SetUserValue(s.app.Home, "model", s.app.ModelKey)
 	writeJSON(w, map[string]any{"model": s.app.ModelKey})
+}
+
+// setEffort sets the reasoning effort for the next turns.
+func (s *Session) setEffort(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Effort string `json:"effort"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&in); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if in.Effort != "" && !slices.Contains(s.app.Model.EffortLevels, in.Effort) {
+		http.Error(w, fmt.Sprintf("%s does not take effort %q", s.app.ModelKey, in.Effort), http.StatusBadRequest)
+		return
+	}
+	s.app.Agent.SetEffort(in.Effort)
+	writeJSON(w, map[string]any{"effort": in.Effort})
+}
+
+// undo puts back the files the last turn changed, as /undo does in the
+// terminal, and tells the agent to read them again.
+func (s *Session) undo(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	busy := s.cancel != nil
+	s.mu.Unlock()
+	if busy {
+		http.Error(w, "a turn is running; stop it first", http.StatusConflict)
+		return
+	}
+	restored, removed, err := s.app.Env.Checkpoints.UndoTurn()
+	if env := s.app.Agent.Env(); env != nil && err != nil {
+		restored, removed, err = env.Checkpoints.UndoTurn()
+	}
+	if errors.Is(err, tools.ErrNothingToUndo) {
+		http.Error(w, "nothing to undo", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	rel := func(files []string) []string {
+		out := []string{}
+		for _, f := range files {
+			out = append(out, s.app.Env.Rel(f))
+		}
+		slices.Sort(out)
+		return out
+	}
+	r, m := rel(restored), rel(removed)
+	s.app.Agent.Remind("The user reverted your last changes: " + strings.Join(append(append([]string{}, r...), m...), ", ") + ". Re-read these files before editing them again.")
+	s.broadcast(map[string]any{"kind": "undone", "restored": r, "removed": m})
+	writeJSON(w, map[string]any{"restored": r, "removed": m})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

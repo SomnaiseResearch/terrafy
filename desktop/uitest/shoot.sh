@@ -15,7 +15,7 @@ server=$!
 trap 'kill $server 2>/dev/null; rm -rf "$site"' EXIT
 sleep 0.6
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-for s in start working conversation expanded panel approval light; do
+for s in start working conversation expanded panel files approval light; do
   "$chrome" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1440,900 \
     --virtual-time-budget=2500 --screenshot="$out/$s.png" "http://127.0.0.1:$port/harness.html#$s" >/dev/null 2>&1 || true
 done

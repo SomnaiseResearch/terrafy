@@ -331,3 +331,21 @@ button.pill-btn:hover { background: var(--hover); color: var(--text); }
   .app { grid-template-columns: 240px minmax(0, 1fr) auto; }
   .panel { position: fixed; right: 0; top: 0; bottom: 0; z-index: 30; box-shadow: var(--shadow); }
 }
+
+/* Files */
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 12.5px; color: var(--text-3); margin-bottom: 8px; }
+.crumbs button { padding: 2px 5px; border-radius: 5px; color: var(--text-2); }
+.crumbs button:hover { background: var(--hover); color: var(--text); }
+.entry { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; font-size: 13px; text-align: left; }
+.entry:hover { background: var(--hover); }
+.entry .i { color: var(--text-3); }
+.entry .size { margin-left: auto; color: var(--text-3); font-size: 11.5px; }
+.viewer { border: 1px solid var(--border); border-radius: 10px; overflow: auto; background: var(--code-bg); max-height: calc(100vh - 170px); }
+.viewer table { border-collapse: collapse; font: 12px/1.55 "SF Mono", ui-monospace, Menlo, monospace; width: 100%; }
+.viewer td.n { color: var(--text-3); text-align: right; padding: 0 10px 0 12px; user-select: none; -webkit-user-select: none; vertical-align: top; width: 1%; }
+.viewer td.c { white-space: pre; padding-right: 14px; color: var(--text); }
+.viewer-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12.5px; }
+.viewer-head .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "SF Mono", ui-monospace, monospace; }
+.undo-btn { height: 26px; padding: 0 10px; border: 1px solid var(--border-2); border-radius: 7px; font-size: 12px; color: var(--text-2); }
+.undo-btn:hover { background: var(--hover); color: var(--text); }
+.popover .on { color: var(--accent); }

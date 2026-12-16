@@ -38,11 +38,13 @@
     Open: async (root) => ({ status: "open", root, session: scenario === "start" ? "new" : "s1", title: "" }),
     Backlog: async () => (scenario === "start" ? [] : (scenario === "working" ? working : done).map((e) => JSON.stringify(e))),
     Call: async (method, path) => {
-      if (path === "/api/info") return JSON.stringify({ root: "/Users/dev/acme/infrastructure", model: "anthropic/claude-opus-5-5", target: "sandbox", terraform: "terraform 1.13.1", branch: "main", scanners: ["tflint", "trivy"], cost: 0.084, usage: { InputTokens: 31000, CacheReadTokens: 52000, OutputTokens: 2900 }, version: "0.5.0", busy: scenario === "working" });
+      if (path === "/api/info") return JSON.stringify({ root: "/Users/dev/acme/infrastructure", model: "anthropic/claude-opus-5-5", effort: "high", efforts: ["low", "medium", "high", "xhigh", "max"], target: "sandbox", terraform: "terraform 1.13.1", branch: "main", scanners: ["tflint", "trivy"], cost: 0.084, usage: { InputTokens: 31000, CacheReadTokens: 52000, OutputTokens: 2900 }, version: "0.5.0", busy: scenario === "working" });
+      if (path.startsWith("/api/files")) return JSON.stringify([{ name: "envs", path: "envs", dir: true }, { name: "modules", path: "modules", dir: true }, { name: "README.md", path: "README.md", dir: false, size: 2310 }, { name: "versions.tf", path: "versions.tf", dir: false, size: 214 }]);
+      if (path.startsWith("/api/file?")) return JSON.stringify({ path: "versions.tf", content: 'terraform {\n  required_version = ">= 1.6"\n  required_providers {\n    aws = {\n      source  = "hashicorp/aws"\n      version = "~> 6.0"\n    }\n  }\n}\n' });
       if (path === "/api/models") return JSON.stringify([{ model: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", context_window: 1000000, input_price: 4, output_price: 20 }, { model: "deepseek/deepseek-flash", name: "DeepSeek V4.1 Flash", context_window: 1048576 }]);
       return "";
     },
-    ChooseProject: async () => "", SetTheme: async () => {}, Trust: async () => {}, ChooseModel: async () => {}, SetPref: async () => {}, Reveal: async () => {}, Attention: async () => {},
+    ChooseProject: async () => "", AttachFiles: async () => [], SetTheme: async () => {}, Trust: async () => {}, ChooseModel: async () => {}, SetPref: async () => {}, Reveal: async () => {}, Attention: async () => {},
   };
   window.go = { main: { Desktop } };
   window.runtime = {
@@ -55,6 +57,7 @@
         listeners.terrafy && listeners.terrafy(JSON.stringify({ kind: "approval", id: "a1", tool: "tf_apply", summary: "Apply the saved plan in envs/prod", risk: "dangerous", reasons: ["changes real infrastructure in the account of your credentials", "3 to add, 0 to change, 0 to destroy"], preview: "aws_s3_bucket.logs: create\naws_s3_bucket_versioning.logs: create\naws_s3_bucket_public_access_block.logs: create", always: false }));
       }
       if (scenario === "panel") document.querySelector("#panel-btn").click();
+      if (scenario === "files") { document.querySelector("#panel-btn").click(); document.querySelector('#seg [data-tab="files"]').click(); setTimeout(() => document.querySelectorAll("#p-files .entry")[3].click(), 200); }
       if (scenario === "expanded") document.querySelector(".turn .work-line").click();
     }, 400);
   });

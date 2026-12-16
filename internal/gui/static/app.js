@@ -481,7 +481,8 @@ function renderChanges() {
   if (!S.changes.size) { box.append(el("div", { class: "empty-note" }, "Files the agent changes in this conversation show here, with their diffs.")); return; }
   let add = 0, rem = 0;
   for (const c of S.changes.values()) { add += c.added; rem += c.removed; }
-  box.append(el("div", { class: "summary-line" }, el("span", {}, S.changes.size + " files changed"), el("span", {}, el("span", { class: "ok" }, "+" + add), " ", el("span", { class: "bad" }, "−" + rem))));
+  box.append(el("div", { class: "summary-line" }, el("span", {}, S.changes.size + (S.changes.size === 1 ? " file changed " : " files changed "), el("span", { class: "ok" }, "+" + add), " ", el("span", { class: "bad" }, "−" + rem)),
+    el("button", { class: "undo-btn", title: "Put back the files the last turn changed", onclick: undoTurn }, "Undo last turn")));
   for (const [path, c] of [...S.changes.entries()].sort()) {
     const f = el("div", { class: "file" });
     const diff = el("div", { class: "diff" });
@@ -491,6 +492,78 @@ function renderChanges() {
       el("span", { class: "plus" }, "+" + c.added), el("span", { class: "minus" }, "−" + c.removed)), diff);
     box.append(f);
   }
+}
+
+async function undoTurn() {
+  if (S.busy) { toast("Stop the turn first."); return; }
+  try { await api("/api/undo", {}); } catch (e) { toast(e.message); }
+}
+
+function undone(ev) {
+  const files = (ev.restored || []).concat(ev.removed || []);
+  for (const f of files) S.changes.delete(f);
+  renderChanges();
+  const parts = [];
+  if ((ev.restored || []).length) parts.push("restored " + ev.restored.join(", "));
+  if ((ev.removed || []).length) parts.push("removed " + ev.removed.join(", "));
+  const node = el("div", { class: "notice" }, icon("check"), el("span", {}, "Undid the last turn's changes: " + parts.join("; ") + "."));
+  turns.append(node);
+  stick();
+}
+
+// ---------- Files ----------
+
+let filesDir = "";
+async function showFiles(dir) {
+  filesDir = dir || "";
+  const box = $("#p-files");
+  box.replaceChildren(el("div", { class: "empty-note" }, "Reading..."));
+  try {
+    const list = await api("/api/files?dir=" + encodeURIComponent(filesDir));
+    box.replaceChildren(crumbs(filesDir));
+    if (filesDir) box.append(el("button", { class: "entry", onclick: () => showFiles(filesDir.split("/").slice(0, -1).join("/")) }, icon("folder"), ".."));
+    for (const f of list) {
+      box.append(el("button", { class: "entry", onclick: () => (f.dir ? showFiles(f.path) : showFile(f.path)) },
+        icon(f.dir ? "folder" : "file"), el("span", {}, f.name), f.dir ? null : el("span", { class: "size" }, size(f.size))));
+    }
+    if (!list.length) box.append(el("div", { class: "empty-note" }, "Empty folder."));
+  } catch (e) { box.replaceChildren(el("div", { class: "empty-note" }, e.message)); }
+}
+
+function crumbs(path) {
+  const parts = path ? path.split("/") : [];
+  const box = el("div", { class: "crumbs" }, el("button", { onclick: () => showFiles("") }, (S.project || "").split("/").pop() || "project"));
+  parts.forEach((p, i) => box.append("/", el("button", { onclick: () => showFiles(parts.slice(0, i + 1).join("/")) }, p)));
+  return box;
+}
+
+async function showFile(path) {
+  const box = $("#p-files");
+  try {
+    const f = await api("/api/file?path=" + encodeURIComponent(path));
+    const rows = f.content.replace(/\n$/, "").split("\n").map((line, i) => el("tr", {}, el("td", { class: "n" }, String(i + 1)), el("td", { class: "c" }, line || " ")));
+    box.replaceChildren(el("div", { class: "viewer-head" },
+      el("button", { class: "icon-btn", title: "Back", onclick: () => showFiles(filesDir) }, icon("chevron-right")),
+      el("span", { class: "path" }, path),
+      el("button", { class: "icon-btn", title: "Copy", onclick: (e) => copyText(f.content, e.currentTarget) }, icon("copy")),
+      el("button", { class: "icon-btn", title: "Mention in the message", onclick: () => mention(path) }, icon("plus"))),
+      el("div", { class: "viewer" }, el("table", {}, el("tbody", {}, rows))));
+    $(".viewer-head .icon-btn .i", box).style.transform = "rotate(180deg)";
+  } catch (e) { toast(e.message); }
+}
+
+function size(n) {
+  if (!n) return "";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(1) + " MB";
+}
+
+function mention(path) {
+  const v = input.value;
+  input.value = (v && !/\s$/.test(v) ? v + " " : v) + "@" + path + " ";
+  grow();
+  input.focus();
 }
 
 function setTodos(items) {
@@ -563,7 +636,7 @@ async function loadInfo() {
   try {
     const i = await api("/api/info");
     S.info = i;
-    $("#model-name").textContent = i.model ? i.model.split("/").slice(1).join("/") || i.model : "Choose a model";
+    $("#model-name").textContent = (i.model ? i.model.split("/").slice(1).join("/") || i.model : "Choose a model") + (i.effort ? " · " + i.effort : "");
     $("#model-btn").title = i.model || "Choose a model";
     $("#branch-name").textContent = i.branch || "no git";
     $("#target-chip").textContent = i.target === "cloud" ? "applies: cloud" : i.target === "sandbox" ? "applies: sandbox" : "plan only";
@@ -600,6 +673,7 @@ function openPanel(tab) {
 function selectTab(tab) {
   for (const b of $$("#seg button")) b.classList.toggle("on", b.dataset.tab === tab);
   for (const p of $$(".panel-body")) p.classList.toggle("hidden", p.dataset.body !== tab);
+  if (tab === "files" && !$("#p-files").childNodes.length) showFiles("");
 }
 $("#seg").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) selectTab(b.dataset.tab); });
 $("#panel-btn").addEventListener("click", () => $("#panel").classList.toggle("hidden"));
@@ -651,6 +725,7 @@ function resetView() {
   setTodos([]);
   renderChanges();
   renderGate();
+  $("#p-files").replaceChildren();
   $("#n-gate").textContent = "";
   $("#start").classList.remove("hidden");
   setTitle("");
@@ -757,7 +832,18 @@ async function useModel(key) {
 }
 $("#models-filter").addEventListener("input", renderModels);
 $("#models-use").addEventListener("click", (e) => { e.preventDefault(); useModel($("#models-filter").value.trim()); });
-$("#model-btn").addEventListener("click", openModels);
+$("#model-btn").addEventListener("click", (e) => {
+  const efforts = S.info.efforts || [];
+  if (!efforts.length) return openModels();
+  const cur = S.info.effort || "";
+  openMenu(e.currentTarget, [
+    ...efforts.map((x) => ["check", "Reasoning: " + x + (x === cur ? "  (in use)" : ""), () => setEffort(x)]),
+    "-", ["cpu", "Change model...", openModels]]);
+});
+
+async function setEffort(x) {
+  try { await api("/api/effort", { effort: x }); await loadInfo(); } catch (e) { toast(e.message); }
+}
 $("#set-model").addEventListener("click", () => { $("#settings").close(); openModels(); });
 
 // ---------- Approvals and questions ----------
@@ -946,6 +1032,7 @@ function handle(ev, replay) {
     case "question": showQuestion(ev); break;
     case "answered": if ($("#question").open && questionId === ev.id) { questionId = null; $("#question").close(); } break;
     case "cleared": resetView(); break;
+    case "undone": undone(ev); break;
   }
 }
 
@@ -997,6 +1084,9 @@ async function boot() {
   input.focus();
 }
 
+$("#attach-btn").addEventListener("click", async () => {
+  try { for (const p of (await D.AttachFiles()) || []) mention(p); } catch (e) { toast(e.message); }
+});
 $("#nav-new").addEventListener("click", () => newConversation());
 $("#nav-open").addEventListener("click", chooseProject);
 $("#projects-add").addEventListener("click", chooseProject);
