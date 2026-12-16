@@ -115,7 +115,7 @@ A finding blocks at or above `gate.fail_on` only when the evidence is strong:
 - findings from the policy pack or TFLint;
 - findings two scanners agree on.
 
-A single scanner's high rating is a note. A new suppression needs a reason, and one `terrafy:ignore` comment covers every scanner that reported the problem. The gate's message ranks the work: functional errors first, then blocking security findings; notes stay suggestions. It also marks findings that appeared since its last check. `terrafy review` runs the same gate on the modules a branch changed.
+A finding the module already had when the turn began does not block, even in a file the turn edited: the gate scans the turn's starting point again when something would block, and such findings are notes the agent mentions without fixing them unasked (a fix can replace deployed objects, as encrypting an existing database does). Likewise, when a plan against a local state destroys or replaces objects, the module as the turn found it is planned against the same state, and what that plan does too is reported as an earlier difference between code and state, not blamed on the change. A single scanner's high rating is a note. A new suppression needs a reason, and one `terrafy:ignore` comment covers every scanner that reported the problem. The gate's message ranks the work: functional errors first, then blocking security findings; notes stay suggestions. It also marks findings that appeared since its last check. `terrafy review` runs the same gate on the modules a branch changed.
 
 ## The policy engine
 
