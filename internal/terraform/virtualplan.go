@@ -62,6 +62,9 @@ type VirtualPlan struct {
 	// PolicyDocuments counts the root module's aws_iam_policy_document data
 	// sources, which the real AWS provider computes, offline.
 	PolicyDocuments int `json:"policy_documents,omitempty"`
+	// Replacements says whether the real AWS provider planned the change
+	// offline to tell which updates replace an object, or why not.
+	Replacements string `json:"replacements,omitempty"`
 	// Errors are Terraform's errors; with any, the plan is incomplete.
 	Errors   []string `json:"errors,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -202,6 +205,17 @@ func (r *Runner) VirtualPlan(ctx context.Context, o VirtualPlanOptions) (*Virtua
 		vp.Analysis = Analyze(res.plan)
 		vp.MoveHints = vp.Analysis.MoveHints
 		vp.build(spec.schemas, spec.protected(clean.protected))
+		switch {
+		case spec.awsLocal == "" || base == nil:
+		case res.real != nil:
+			vp.markReplacements(res.real)
+			vp.Replacements = "checked with the AWS provider"
+		default:
+			vp.Replacements = "not checked: " + strings.Join(res.realErrors, "; ")
+			if len(res.realErrors) == 0 {
+				vp.Replacements = "not checked: the provider's offline plan did not run"
+			}
+		}
 	}
 	return vp, nil
 }
@@ -304,6 +318,11 @@ type vplanSpec struct {
 	providers  []vplanProvider
 	schemas    *tfjson.ProviderSchemas
 	trees      map[string]*vplanTree
+	// awsLocal is the local name of hashicorp/aws in the change's root
+	// module, with its aliases: a third run block plans the change with
+	// the real provider, offline, to see which updates replace an object.
+	awsLocal   string
+	awsAliases []string
 }
 
 // protected returns the configuration addresses of the base version's
@@ -372,7 +391,45 @@ func (s *vplanSpec) render() string {
 	if base := s.side("base"); base != nil {
 		run(base, "apply")
 	}
-	run(s.side("head"), "plan")
+	head := s.side("head")
+	run(head, "plan")
+	if s.awsLocal != "" && s.side("base") != nil {
+		// The real AWS provider, offline: fake credentials, no account
+		// lookup, an endpoint that refuses connections. It plans the change
+		// against the same state without refreshing, and data sources read
+		// their mocked values, so no API is called; what it replaces is what
+		// a real plan would replace.
+		real := func(alias string) string {
+			return fmt.Sprintf("\nprovider %q {\n  alias                       = %q\n  region                      = \"us-east-1\"\n"+
+				"  access_key                  = \"terrafy-offline\"\n  secret_key                  = \"terrafy-offline\"\n%s}\n", s.awsLocal, alias, offlineProvider)
+		}
+		b.WriteString(real(vplanRealAlias))
+		mapping := []string{fmt.Sprintf("    %s = %s.%s", s.awsLocal, s.awsLocal, vplanRealAlias)}
+		for _, a := range s.awsAliases {
+			b.WriteString(real(vplanRealAlias + "_" + a))
+			mapping = append(mapping, fmt.Sprintf("    %s.%s = %s.%s_%s", s.awsLocal, a, s.awsLocal, vplanRealAlias, a))
+		}
+		fmt.Fprintf(&b, "\nrun %q {\n  command   = plan\n  state_key = %q\n  providers = {\n%s\n  }\n  plan_options {\n    refresh = false\n  }\n",
+			vplanRealRun, vplanStateKey, strings.Join(mapping, "\n"))
+		if len(head.vars) > 0 {
+			names := make([]string, 0, len(head.vars))
+			for n := range head.vars {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			b.WriteString("  variables {\n")
+			for _, n := range names {
+				fmt.Fprintf(&b, "    %s = %s\n", n, head.vars[n])
+			}
+			b.WriteString("  }\n")
+		}
+		for _, ov := range head.overrides {
+			if ov.kind == "data" {
+				renderOverride(&b, ov.kind, ov.target, ov.values, "  ")
+			}
+		}
+		b.WriteString("}\n")
+	}
 	return b.String()
 }
 
@@ -448,6 +505,23 @@ func (s *vplanSpec) complete(ctx context.Context, r *Runner, headDir string) err
 		return fmt.Errorf("parse provider schemas: %w", err)
 	}
 	s.schemas = &schemas
+	if head := s.side("head"); head != nil {
+		for name, addr := range locals {
+			if addr == FullAddress("hashicorp/aws") {
+				if _, declared := head.m.RequiredProviders[name]; declared || name == "aws" {
+					s.awsLocal = name
+				}
+			}
+		}
+		if s.awsLocal != "" {
+			for _, cfg := range head.m.ProviderConfigs {
+				if l, a, ok := strings.Cut(cfg, "."); ok && l == s.awsLocal && a != vplanOffline {
+					s.awsAliases = append(s.awsAliases, a)
+				}
+			}
+			sort.Strings(s.awsAliases)
+		}
+	}
 	// Format values for attributes that configurations pass to functions or
 	// that providers validate, from every module of both versions.
 	defaults := map[string]map[string]string{}
@@ -655,6 +729,10 @@ func moduleTrees(headDir string) (map[string]*vplanTree, error) {
 type vplanResult struct {
 	plan             *tfjson.Plan
 	errors, warnings []string
+	// real is the plan of the change with the real AWS provider, offline;
+	// realErrors say why it is missing.
+	real       *tfjson.Plan
+	realErrors []string
 	// teardown is set once Terraform cleans up the test state: what it
 	// reports then is not about the change.
 	teardown bool
@@ -707,6 +785,20 @@ func (res *vplanResult) add(line, work, mod string) {
 		res.teardown = true
 	}
 	if res.teardown || strings.Contains(msg.Message, "left some resources in state") {
+		return
+	}
+	if msg.Run == vplanRealRun {
+		switch {
+		case msg.Type == "test_plan" && len(msg.Plan) > 0:
+			var p struct {
+				ResourceChanges []*tfjson.ResourceChange `json:"resource_changes"`
+			}
+			if json.Unmarshal(msg.Plan, &p) == nil {
+				res.real = &tfjson.Plan{FormatVersion: "1.2", ResourceChanges: p.ResourceChanges}
+			}
+		case msg.Diagnostic != nil && msg.Diagnostic.Severity == "error":
+			res.realErrors = appendUnique(res.realErrors, oneLineOf(msg.Diagnostic.Summary+": "+msg.Diagnostic.Detail, 200))
+		}
 		return
 	}
 	switch {

@@ -196,7 +196,7 @@ func newReviewCmd() *cobra.Command {
 					b.WriteString("### Reviewer notes\n\n" + summary + "\n\n")
 				}
 			}
-			fmt.Fprintf(&b, "<sub>%s checks: provider schema, terraform validate, offline plan with mocked providers, structure, built-in policies and installed scanners. Virtual plans apply the base version with mocked providers and plan the branch against it: no credentials, no state, and no knowledge of which updates replace an object.</sub>\n", brand.Name)
+			fmt.Fprintf(&b, "<sub>%s checks: provider schema, terraform validate, offline plan with mocked providers, structure, built-in policies and installed scanners. Virtual plans apply the base version with mocked providers and plan the branch against it: no credentials and no state; for AWS the real provider, offline, names the updates it would replace.</sub>\n", brand.Name)
 			report := b.String()
 			fmt.Fprint(cmd.OutOrStdout(), report)
 			if post {

@@ -165,6 +165,66 @@ func nameTokens(attrs []AttrChange, own string) {
 	}
 }
 
+// markReplacements turns the updates the real provider replaces into
+// replacements. Only a replacement forced by an argument the change
+// changed counts: the mocked state holds placeholder values the provider
+// may treat differently, so other replacements would be its artifacts.
+func (v *VirtualPlan) markReplacements(real *tfjson.Plan) {
+	forced := map[string][]string{}
+	for _, rc := range real.ResourceChanges {
+		if rc.Change == nil || !rc.Change.Actions.Replace() {
+			continue
+		}
+		for _, p := range rc.Change.ReplacePaths {
+			forced[rc.Address] = append(forced[rc.Address], pathString(p))
+		}
+	}
+	for i := range v.Objects {
+		o := &v.Objects[i]
+		paths := forced[o.Address]
+		if o.Action != "update" || len(paths) == 0 {
+			continue
+		}
+		changed := map[string]bool{}
+		for _, a := range o.Attributes {
+			changed[topAttr(a.Path)] = true
+		}
+		var because []string
+		for _, p := range paths {
+			if changed[topAttr(p)] {
+				because = append(because, p)
+			}
+		}
+		if len(because) == 0 {
+			continue
+		}
+		sort.Strings(because)
+		o.Action = "replace"
+		o.Notes = append([]string{"the provider replaces it: " + strings.Join(because, ", ") + " cannot change in place"}, o.Notes...)
+		if isStateful(o.Type) {
+			o.Risk = "critical"
+		} else if o.Risk != "critical" {
+			o.Risk = "high"
+		}
+	}
+	sort.SliceStable(v.Objects, func(i, j int) bool {
+		a, b := v.Objects[i], v.Objects[j]
+		if actionRank[a.Action] != actionRank[b.Action] {
+			return actionRank[a.Action] < actionRank[b.Action]
+		}
+		return a.Address < b.Address
+	})
+}
+
+// topAttr is the top-level attribute of a path: tags of tags.Name,
+// ingress of ingress[0].cidr_blocks.
+func topAttr(path string) string {
+	if i := strings.IndexAny(path, ".["); i > 0 {
+		return path[:i]
+	}
+	return path
+}
+
 func vplanAction(acts tfjson.Actions) string {
 	for _, a := range acts {
 		if a == "forget" {
@@ -515,8 +575,16 @@ func (v *VirtualPlan) Render() string {
 			fmt.Fprintf(&b, "  %s\n", w)
 		}
 	}
-	b.WriteString("\nNot in a virtual plan: providers are mocked, so it cannot tell which updates replace an object, what the provider\n" +
-		"normalizes or defaults, or what only the cloud knows (drift, values from data sources).")
+	if v.Replacements == "checked with the AWS provider" {
+		b.WriteString("\nReplacements were checked with the real AWS provider, offline. Not in a virtual plan: what the provider normalizes\n" +
+			"or defaults, or what only the cloud knows (drift, values from data sources).")
+	} else {
+		b.WriteString("\nNot in a virtual plan: providers are mocked, so it cannot tell which updates replace an object, what the provider\n" +
+			"normalizes or defaults, or what only the cloud knows (drift, values from data sources).")
+		if strings.HasPrefix(v.Replacements, "not checked: ") {
+			b.WriteString(" Replacements " + v.Replacements + ".")
+		}
+	}
 	if v.PolicyDocuments > 0 {
 		b.WriteString(" The root module's policy documents are\ncomputed by the real AWS provider, offline.")
 	}
