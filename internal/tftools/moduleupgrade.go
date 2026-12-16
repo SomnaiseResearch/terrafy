@@ -47,7 +47,9 @@ func (t ModuleUpgradeTool) Describe(env *tools.Env, input json.RawMessage) (tool
 	if in.Module != "" {
 		summary = "Compare module " + in.Module + " with " + orNewest(in.To)
 	}
-	return tools.Action{Tool: "tf_module_upgrade", Kind: tools.KindNetwork, Risk: tools.RiskNormal, Summary: summary, RuleHint: "tf_module_upgrade",
+	// Public registry and changelog reads, as tf_registry does: no
+	// credentials, nothing of the project leaves but module names.
+	return tools.Action{Tool: "tf_module_upgrade", Kind: tools.KindNetwork, Risk: tools.RiskSafe, Summary: summary, RuleHint: "tf_module_upgrade",
 		Reasons: []string{"reads module versions and interfaces from the Terraform registry, and the module's changelog from GitHub"}}, nil
 }
 

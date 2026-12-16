@@ -43,13 +43,15 @@ func (t EnvsTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action,
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Action{}, err
 	}
-	a := tools.Action{Tool: "tf_envs", Kind: tools.KindRead, Risk: tools.RiskNormal, Summary: "Compare environments", RuleHint: "tf_envs",
+	// As tf_query: local states through the mask need no approval, a
+	// remote state needs the user's credentials.
+	a := tools.Action{Tool: "tf_envs", Kind: tools.KindRead, Risk: tools.RiskSafe, Summary: "Compare environments", RuleHint: "tf_envs",
 		Reasons: []string{"reads the code, variable files and local states of both environments, with secret values masked"}}
 	if in.A == "" {
 		a.Summary = "List the environments"
 	}
 	if in.Remote {
-		a.Kind = tools.KindExecute
+		a.Kind, a.Risk = tools.KindExecute, tools.RiskNormal
 		a.Reasons = append(a.Reasons, "pulls remote states with your credentials (read-only)")
 	}
 	return a, nil

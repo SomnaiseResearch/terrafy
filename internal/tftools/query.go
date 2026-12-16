@@ -44,10 +44,13 @@ func (t QueryTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Action{}, err
 	}
-	a := tools.Action{Tool: "tf_query", Kind: tools.KindRead, Risk: tools.RiskNormal, Summary: "Query the deployed objects", RuleHint: "tf_query",
-		Reasons: []string{"reads local Terraform states, with sensitive values masked"}}
+	// Local states are read through the mask, which shows no more than
+	// the code and the variable files do: no approval. A remote state
+	// needs the user's credentials.
+	a := tools.Action{Tool: "tf_query", Kind: tools.KindRead, Risk: tools.RiskSafe, Summary: "Query the deployed objects", RuleHint: "tf_query",
+		Reasons: []string{"reads local Terraform states, with secret values masked"}}
 	if in.Remote {
-		a.Kind = tools.KindExecute
+		a.Kind, a.Risk = tools.KindExecute, tools.RiskNormal
 		a.Reasons = append(a.Reasons, "pulls remote states with your credentials (read-only)")
 	}
 	return a, nil

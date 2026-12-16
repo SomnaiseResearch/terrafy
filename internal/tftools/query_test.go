@@ -96,3 +96,21 @@ func TestQueryRevealsHiddenCharactersInStateValues(t *testing.T) {
 		t.Fatalf("the zero-width spaces were passed on:\n%s", res.Content)
 	}
 }
+
+func TestStateReadsAskOnlyForRemoteStates(t *testing.T) {
+	env := &tools.Env{Root: t.TempDir()}
+	for _, tool := range []tools.Tool{QueryTool{}, EnvsTool{}} {
+		local, err := tool.(interface {
+			Describe(*tools.Env, json.RawMessage) (tools.Action, error)
+		}).Describe(env, json.RawMessage(`{}`))
+		if err != nil || local.Risk != tools.RiskSafe || local.Kind != tools.KindRead {
+			t.Errorf("%s on local states: %+v %v", tool.Name(), local, err)
+		}
+		remote, err := tool.(interface {
+			Describe(*tools.Env, json.RawMessage) (tools.Action, error)
+		}).Describe(env, json.RawMessage(`{"remote":true}`))
+		if err != nil || remote.Risk != tools.RiskNormal || remote.Kind != tools.KindExecute {
+			t.Errorf("%s on remote states: %+v %v", tool.Name(), remote, err)
+		}
+	}
+}
