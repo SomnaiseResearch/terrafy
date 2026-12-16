@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_policy_test` proves the team's own Rego rules: it compiles a directory with the pack's helpers (errors with file
+  and line), runs it on fixture modules, compares the reported rule ids with the expected ones, and says whether the
+  gate runs the directory yet. The policy-authoring skill uses it. Also served over MCP.
 - Sandbox hygiene: `sandbox_apply` removes leftovers of earlier runs under the configuration's names before the
   apply (they made it fail with "already exists"), keeps what another run kept on purpose, and ends with a destroy
   report: objects still in the run's state, and objects still in the emulator, such as the log group Lambda makes on
