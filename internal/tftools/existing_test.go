@@ -40,3 +40,32 @@ func TestExistingUsesTheTurnWhenGitHasNothing(t *testing.T) {
 		t.Fatalf("the renamed database is missing from the baseline: %+v", ex)
 	}
 }
+
+// TestExistingSeesFilesTheShellDeleted: a file removed through the shell is
+// not in the checkpoints, but the turn's snapshot of the Terraform files
+// knows its resources, so the destroy check sees them.
+func TestExistingSeesFilesTheShellDeleted(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	db := filepath.Join(dir, "db.tf")
+	if err := os.WriteFile(db, []byte(`resource "aws_db_instance" "main" {}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(`resource "aws_sqs_queue" "q" {}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cp := tools.NewCheckpoints()
+	cp.BeginTurn()
+	cp.SnapshotTree(dir)
+	if err := os.Remove(db); err != nil { // as rm db.tf in the shell would
+		t.Fatal(err)
+	}
+	g := &Gate{Env: &tools.Env{Root: dir, Checkpoints: cp}}
+	ex, ok := g.existingFor(context.Background(), dir)
+	if !ok {
+		t.Fatal("no baseline")
+	}
+	if _, has := ex.Resources["aws_db_instance.main"]; !has {
+		t.Fatalf("the deleted database is missing from the baseline: %+v", ex)
+	}
+}

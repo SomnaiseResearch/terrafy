@@ -1,9 +1,11 @@
 package tftools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,38 +78,14 @@ func (t DiffTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	defer os.RemoveAll(baseRoot)
 	var headRoot, rel, against string
 	if base == "turn" {
-		// The project as it was when this turn began: a copy with the
-		// files the turn changed put back.
 		headRoot = t.E.Root
 		if rel, err = filepath.Rel(t.E.Root, dir); err != nil || strings.HasPrefix(rel, "..") {
 			return tools.Errorf("%s is outside the project", env.Rel(dir))
 		}
-		originals := map[string]*string{}
-		if env.Checkpoints != nil {
-			originals = env.Checkpoints.Originals()
+		var stop *tools.Result
+		if against, stop = turnBase(env, t.E.Root, baseRoot); stop != nil {
+			return stop
 		}
-		if len(originals) == 0 {
-			return &tools.Result{Content: "Nothing changed in this turn yet, so the virtual plan would show no changes. Compare with a git revision (base) instead.", Summary: "no changes this turn"}
-		}
-		if err := copyProject(t.E.Root, baseRoot); err != nil {
-			return tools.Errorf("copying the project: %v", err)
-		}
-		for path, orig := range originals {
-			r, err := filepath.Rel(t.E.Root, path)
-			if err != nil || strings.HasPrefix(r, "..") {
-				continue
-			}
-			target := filepath.Join(baseRoot, r)
-			if orig == nil {
-				_ = os.Remove(target)
-				continue
-			}
-			_ = os.MkdirAll(filepath.Dir(target), 0o755)
-			if err := os.WriteFile(target, []byte(*orig), 0o644); err != nil {
-				return tools.Errorf("%v", err)
-			}
-		}
-		against = "the start of this turn (the files changed with the file tools)"
 	} else {
 		top, mergeBase, err := gitrev.MergeBase(ctx, dir, base)
 		if err != nil {
@@ -139,4 +117,111 @@ func (t DiffTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		summary = "no infrastructure changes; " + summary
 	}
 	return &tools.Result{Content: head + vp.Render(), Summary: summary, IsError: vp.Plan == nil}
+}
+
+// turnBase writes the project as it was when this turn began into
+// baseRoot: from the turn's snapshot of the Terraform files when there is
+// one (it also knows files the shell moved or deleted), else from the
+// files the turn changed with the file tools. It returns what the base is,
+// or a result to return instead (nothing changed, no record).
+func turnBase(env *tools.Env, root, baseRoot string) (string, *tools.Result) {
+	if env.Checkpoints == nil {
+		return "", tools.Errorf("this session keeps no record of the turn's start; compare with a git revision (base)")
+	}
+	nothing := &tools.Result{Content: "No Terraform file changed in this turn yet, so the virtual plan would show no changes. Compare with a git revision (base) instead.", Summary: "no changes this turn"}
+	if err := copyProject(root, baseRoot); err != nil {
+		return "", tools.Errorf("copying the project: %v", err)
+	}
+	if tree, ok := env.Checkpoints.Tree(); ok {
+		if !treeChanged(tree, root) {
+			return "", nothing
+		}
+		if err := restoreTree(baseRoot, root, tree); err != nil {
+			return "", tools.Errorf("%v", err)
+		}
+		return "the start of this turn", nil
+	}
+	originals := env.Checkpoints.Originals()
+	if len(originals) == 0 {
+		return "", nothing
+	}
+	for path, orig := range originals {
+		r, err := filepath.Rel(root, path)
+		if err != nil || strings.HasPrefix(r, "..") {
+			continue
+		}
+		target := filepath.Join(baseRoot, r)
+		if orig == nil {
+			_ = os.Remove(target)
+			continue
+		}
+		_ = os.MkdirAll(filepath.Dir(target), 0o755)
+		if err := os.WriteFile(target, []byte(*orig), 0o644); err != nil {
+			return "", tools.Errorf("%v", err)
+		}
+	}
+	return "the start of this turn (the files changed with the file tools)", nil
+}
+
+// treeChanged reports whether any Terraform file below root differs from
+// the snapshot: changed, removed or new.
+func treeChanged(tree map[string][]byte, root string) bool {
+	changed := false
+	seen := 0
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || changed {
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".terraform", ".git", ".terrafy", "node_modules", ".terragrunt-cache", "vendor":
+				if path != root {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !tools.IsTerraformFile(d.Name()) {
+			return nil
+		}
+		old, ok := tree[path]
+		if !ok {
+			changed = true
+			return nil
+		}
+		seen++
+		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, old) {
+			changed = true
+		}
+		return nil
+	})
+	return changed || seen != len(tree)
+}
+
+// restoreTree makes the Terraform files of the copy in baseRoot those of
+// the snapshot: files created since are removed, the others written back.
+func restoreTree(baseRoot, root string, tree map[string][]byte) error {
+	err := filepath.WalkDir(baseRoot, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && tools.IsTerraformFile(d.Name()) {
+			return os.Remove(path)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for path, data := range tree {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		target := filepath.Join(baseRoot, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }

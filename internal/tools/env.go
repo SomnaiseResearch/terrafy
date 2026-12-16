@@ -282,6 +282,92 @@ func (t *FileTracker) CheckFresh(abs string) error {
 type Checkpoints struct {
 	mu    sync.Mutex
 	turns []map[string]*[]byte // nil pointer: file did not exist
+	// tree holds the Terraform files of the project when the current turn
+	// began, also those the shell changes later; nil when there were too
+	// many to keep.
+	tree map[string][]byte
+}
+
+// Limits of the turn's Terraform snapshot: beyond them the snapshot is
+// skipped and the per-file originals are what the turn knows.
+const (
+	treeMaxFiles   = 5000
+	treeMaxBytes   = 32 << 20
+	treeMaxEntries = 50000
+)
+
+// treeSkip are directories the snapshot does not enter.
+var treeSkip = map[string]bool{".terraform": true, ".git": true, ".terrafy": true, "node_modules": true, ".terragrunt-cache": true, "vendor": true}
+
+// IsTerraformFile reports whether Terraform reads a file of this name:
+// configuration, variables, tests, mocks or the lock file.
+func IsTerraformFile(name string) bool {
+	for _, suffix := range []string{".tf", ".tf.json", ".tfvars", ".tfvars.json", ".tftest.hcl", ".tftest.json", ".tfmock.hcl", ".tfmock.json"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return name == ".terraform.lock.hcl"
+}
+
+// SnapshotTree keeps the Terraform files below root as they are when the
+// turn begins, so the turn's start is known for files the shell moves,
+// deletes or rewrites too. A tree beyond the limits is not kept.
+func (c *Checkpoints) SnapshotTree(root string) {
+	tree := map[string][]byte{}
+	entries, size := 0, 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		entries++
+		if entries > treeMaxEntries {
+			return errTreeTooBig
+		}
+		if d.IsDir() {
+			if path != root && treeSkip[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || !IsTerraformFile(d.Name()) {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		size += len(data)
+		if len(tree) >= treeMaxFiles || size > treeMaxBytes {
+			return errTreeTooBig
+		}
+		tree[path] = data
+		return nil
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		c.tree = nil
+		return
+	}
+	c.tree = tree
+}
+
+var errTreeTooBig = errors.New("too many Terraform files for a snapshot")
+
+// Tree returns the Terraform files below the root when the current turn
+// began; ok is false when no snapshot was kept.
+func (c *Checkpoints) Tree() (map[string][]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tree == nil {
+		return nil, false
+	}
+	out := make(map[string][]byte, len(c.tree))
+	for k, v := range c.tree {
+		out[k] = v
+	}
+	return out, true
 }
 
 // NewCheckpoints creates an empty store.
