@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The quality gate names the outputs a change removes from a root module: other root modules' remote state, CI jobs
+  and scripts read them, so the agent says so or keeps them when the user did not ask to remove them.
 - `tf_pin` completes lock files that hold checksums for one platform only, as a plugin cache or a mirror writes them:
   it runs `terraform providers lock` for linux and darwin, amd64 and arm64, instead of naming the command, so CI on
   another platform does not fail. `check=true` still only reports.
