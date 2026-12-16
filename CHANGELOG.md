@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format follows
   is known after apply; an expression that fails reports its error without stopping the others. The agent checks
   nested `for` expressions, `for_each` keys and `cidrsubnet` layouts instead of working them out. Also offered over
   `terrafy mcp serve`.
+- Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
+  object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
+  the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
+  constraint of module calls (`input.modules[].version`).
 - Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
   trailing commas, Python's `True`/`False`/`None`, a code fence, an object encoded twice) is repaired before the tool
   runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
