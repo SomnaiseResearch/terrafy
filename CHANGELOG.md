@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - The `github` tool closes the pull request loop: `checks` with `wait` waits until no check is pending, `review_threads`
   reads the inline review comments on lines of the code (unresolved first, with comment ids), and `thread_reply`
   answers a thread. The system prompt describes the loop from the pull request to the addressed reviews.
+- Three team standards: `require_cmk` requires customer managed KMS keys on AWS data stores (buckets through their
+  encryption configuration), `allowed_module_sources` limits module calls to glob patterns besides local modules, and
+  `protected` names environments (root modules, or workspaces as `dir:workspace`) that `tf_apply` never applies. The
+  gate enforces the first two; the agent reads all three before it writes code.
 - `tf_names` checks globally unique names before an apply fails on them: S3 and Cloud Storage buckets through their
   public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
   through DNS, without credentials. Names come out of the environment's variable files; names the project's local
