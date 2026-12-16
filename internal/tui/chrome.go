@@ -74,7 +74,7 @@ func gradientWord(word string) string {
 	return b.String()
 }
 
-var gateOrder = []string{"schema", "validate", "plan", "structure", "scan", "deploy"}
+var gateOrder = []string{"schema", "validate", "plan", "structure", "scan", "deploy", "callers"}
 
 func stageMark(status string, spin string) string {
 	t := ui.Current()
