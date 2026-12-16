@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_query`, questions about what is deployed: it searches the states of every root module (or the ones named) by
+  type and address globs, for objects with an attribute value that contains a text, with attribute paths such as
+  `tags.Name` or `ingress.*.cidr_blocks`, in the selected or a named workspace, and with `remote=true` also in remote
+  states. Values the state or the provider schema marks sensitive, and attributes whose names say they hold a secret,
+  are masked and never match.
+- Read-only sub-agents may use `tf_eval`, `tf_query` and `tf_module_upgrade`; `terrafy mcp` serves `tf_query` and
+  `tf_module_upgrade`.
 - `tf_module_upgrade` for registry module upgrades: an overview of the module calls that are behind (and by how many
   major versions), and for one call a comparison of the module's interface in the version in use and the target
   version against the calling code, with file and line: removed or retyped inputs the call sets, new required inputs,
