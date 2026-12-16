@@ -34,7 +34,7 @@ Integration tests are opt-in: `TERRAFY_SCAN_FIXTURE` (all scanners), `TERRAFY_SA
 - Go 1.26+, standard library style, `gofmt`. Errors are wrapped with context; no panics in library code.
 - English for code, comments, docs and commits. Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`, `test:`, `ci:`), one logical change per commit, no co-author trailers, a DCO sign-off on every commit (`git commit -s`; see CONTRIBUTING.md).
 - User-facing text: plain, specific sentences. No em or en dashes in UI copy, prompts, rule titles or docs.
-- New tools describe their action with `Describe` (kind, risk, reasons) before they run; anything that touches the network, credentials or state is at least `RiskNormal`, anything that runs user programs or changes infrastructure is `RiskDangerous`.
+- New tools describe their action with `Describe` (kind, risk, reasons) before they run; anything that uses credentials, sends project data over the network or reads state unmasked is at least `RiskNormal`, anything that runs user programs or changes infrastructure is `RiskDangerous`. Public registry lookups (`tf_registry`, `tf_module_upgrade`) and local states read through the secret mask (`tf_query`, `tf_envs`) are `RiskSafe`: they show no more than the code and the variable files, which the file tools read without asking.
 - New policy rules: a stable ID (`TFY-<CLOUD>-NNN`), severity, profile (`baseline` only when the fix is almost always wanted), a fix text, and a CIS reference in `engine.go` only when two sources confirm it. Add a case to `internal/policy/testdata` and the test.
 - New eval tasks need a reference solution that passes `terraform validate` and its intent, and an intent that rejects the starting state.
 
