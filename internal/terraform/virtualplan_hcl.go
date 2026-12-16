@@ -27,6 +27,8 @@ const (
 	vplanOffline    = "terrafy_offline"
 	vplanDataOutput = "terrafy_data_"
 	vplanEmptyState = "terrafy-empty.tfstate"
+	vplanRealAlias  = "terrafy_real"
+	vplanRealRun    = "head_real"
 )
 
 // sanitized is what sanitizeTree took out, by module directory.
