@@ -150,6 +150,8 @@ terrafy drift envs/prod --json      # one module, as JSON
 terrafy drift --issue               # keep a GitHub issue labelled drift up to date
 ```
 
+For every drifted object, `terrafy drift` reads who changed it last outside Terraform from the cloud's audit log, read-only through the `aws`, `az` and `gcloud` CLIs: AWS CloudTrail (`cloudtrail:LookupEvents`, 90 days), the Azure Activity Log (90 days) or Google Cloud's Admin Activity audit logs. The report names the principal, the operation, the time and the client, such as `arn:aws:sts::123456789012:assumed-role/Admin/alice via console, AuthorizeSecurityGroupIngress on 2026-12-15 14:02 UTC`; Terraform's own changes are recognized by their user agent and skipped. `--who=false` leaves this out. The agent asks the same logs with `cloud_context` and op=history.
+
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
 
 ## See what a change does, without credentials

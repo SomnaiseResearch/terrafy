@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Drift with its author: `terrafy drift` names who changed each drifted object last outside Terraform, when, with
+  which operation and through which client (console, CLI, SDK), read-only from AWS CloudTrail, the Azure Activity Log
+  or Google Cloud's Admin Activity audit logs through the cloud CLIs; Terraform's own changes are recognized and
+  skipped. `--who=false` leaves it out. The agent's `cloud_context` gets op=history for the same lookup, and the
+  drift-remediation skill asks for it before deciding what to keep.
+
 - `terrafy review` shows a virtual plan of every root module the branch changes, directly or through a module it
   calls (`--virtual-plans`, three by default), and names the root modules that read a changed one's state through
   `terraform_remote_state` or `tfe_outputs` (S3, GCS, Azure, HCP Terraform and local states). A branch that removes an
