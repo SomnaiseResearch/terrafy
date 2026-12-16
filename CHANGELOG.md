@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Exclusions and globs for targeted plans: `terrafy plan --exclude module.legacy` and `tf_plan` with `exclude` plan
+  everything else with `-target` flags from Terraform's dependency graph and the state, and leave out what depends on
+  an excluded resource too, since a target would pull it back in; both are named. Targets take globs
+  (`module.*.aws_s3_bucket.logs`), and `terrafy plan` has `--target`.
+
 - Virtual plans: `terrafy diff --base origin/main` and the agent's `tf_diff` show what a change does to every object of
   a root module without credentials, state or cloud, for every provider. The base version is applied with mocked
   providers into a test state and the working tree is planned against it, so Terraform follows `moved` and `removed`
