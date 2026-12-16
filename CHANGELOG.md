@@ -67,6 +67,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Error samples in evaluation results show the home directory as `~`: the results are published, and the path named
+  the person who ran them.
 - `terrafy split` after a review of its code:
   - its proof no longer plans a module that reads other states through `terraform_remote_state`, which could have
     reached a real backend; offline plans read only local remote states;
