@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Models with a small context window work: below 48,000 tokens the model is offered the core tools and
+  `tool_search`, which finds and loads the others when needed (the schemas of all tools take about 9,000 tokens); a
+  tool the instructions name runs when called and is offered from then on. `context.tools` sets `auto`, `all` or
+  `core`.
 - `tf_eval` evaluates expressions in a module's context, offline: each becomes an output of a copy of the project that
   is planned with every provider mocked, with variable values the agent chooses (others get placeholders). Values
   that depend on variables, locals, mocked data sources and functions come back; what needs a resource's attributes
