@@ -202,6 +202,7 @@ Use a read-only identity for this: the tool only reads, but your credentials are
 | `map_budget` | `12000` | Bytes of the workspace map in the system prompt |
 | `compact_at` | `0.8` | Share of the context window that triggers compaction in `auto` mode |
 | `tool_output_limit` | `30000` | Maximum characters of one tool result |
+| `tools` | `auto` | Which tools the model is offered: `auto` gives a model whose context window is below 48,000 tokens the core tools (reading, editing, the shell, schema, validate, plan, check, state) and `tool_search`, which loads others when needed; the schemas of all tools take about 9,000 tokens. `all` offers every tool, `core` always only the core ones. |
 
 ## `[web]`
 

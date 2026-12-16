@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- Models with a small context window work: below 48,000 tokens the model is offered the core tools and
+  `tool_search`, which finds and loads the others when needed (the schemas of all tools take about 9,000 tokens); a
+  tool the instructions name runs when called and is offered from then on. `context.tools` sets `auto`, `all` or
+  `core`.
 - Team standards in `[standards]`: `required_tags` (labels on Google Cloud) on every resource whose provider schema
   takes them, with AWS `default_tags` and Google `default_labels` counted (for a child module those of every root
   module that calls it), and `allowed_regions` for providers and resources. The quality gate blocks violations, and
