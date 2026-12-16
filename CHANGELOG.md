@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   apply (they made it fail with "already exists"), keeps what another run kept on purpose, and ends with a destroy
   report: objects still in the run's state, and objects still in the emulator, such as the log group Lambda makes on
   its first invocation, which it removes.
+- Three team standards: `require_cmk` requires customer managed KMS keys on AWS data stores (buckets through their
+  encryption configuration), `allowed_module_sources` limits module calls to glob patterns besides local modules, and
+  `protected` names environments (root modules, or workspaces as `dir:workspace`) that `tf_apply` never applies. The
+  gate enforces the first two; the agent reads all three before it writes code.
 - `tf_names` checks globally unique names before an apply fails on them: S3 and Cloud Storage buckets through their
   public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
   through DNS, without credentials. Names come out of the environment's variable files; names the project's local
