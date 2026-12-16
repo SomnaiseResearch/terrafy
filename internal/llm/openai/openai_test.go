@@ -179,3 +179,53 @@ func TestImagesUseTheArrayForm(t *testing.T) {
 		t.Errorf("text part %v", parts[0])
 	}
 }
+
+// TestBrokenToolCallsAreRepaired: a raw newline inside the arguments and
+// a tool call written as text both arrive as valid calls.
+func TestBrokenToolCallsAreRepaired(t *testing.T) {
+	serve := func(events ...string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, chunks(events...))
+		}))
+	}
+	req := &llm.Request{
+		Model:    "local",
+		Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{{Kind: llm.PartText, Text: "write it"}}}},
+		Tools:    []llm.ToolSpec{{Name: "write", Description: "Write", Schema: json.RawMessage(`{"type":"object"}`)}},
+	}
+	// The arguments hold a literal newline, as some local models send them.
+	raw := srvArgs("{\"path\": \"main.tf\", \"content\": \"a\nb\",}")
+	srv := serve(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"write","arguments":`+raw+`}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+	defer srv.Close()
+	resp, err := New(Options{ID: "ollama", BaseURL: srv.URL + "/v1"}).Stream(context.Background(), req, func(llm.Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := resp.Message.ToolCalls()
+	if len(calls) != 1 || string(calls[0].ToolInput) != `{"path": "main.tf", "content": "a\nb"}` {
+		t.Fatalf("calls %+v", calls)
+	}
+
+	srv2 := serve(`{"choices":[{"index":0,"delta":{"content":"Writing.\n<tool_call>\n{\"name\": \"write\", \"arguments\": {\"path\": \"x.tf\"}}\n</tool_call>"}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+	defer srv2.Close()
+	resp, err = New(Options{ID: "vllm", BaseURL: srv2.URL + "/v1"}).Stream(context.Background(), req, func(llm.Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = resp.Message.ToolCalls()
+	if len(calls) != 1 || calls[0].ToolName != "write" || string(calls[0].ToolInput) != `{"path": "x.tf"}` || resp.StopReason != llm.StopToolUse {
+		t.Fatalf("text call not taken: %+v stop %v", calls, resp.StopReason)
+	}
+	if txt := resp.Message.Text(); txt != "Writing." {
+		t.Fatalf("text %q", txt)
+	}
+}
+
+// srvArgs encodes s as the JSON string of a streamed arguments field.
+func srvArgs(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

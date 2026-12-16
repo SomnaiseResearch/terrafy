@@ -72,10 +72,9 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **Terragrunt and HCP Terraform.** Terragrunt units are planned and validated with terragrunt; modules that run in HCP Terraform are marked for the agent.
 - **Sub-agents.** The `task` tool delegates exploration and independent reviews to sub-agents with a fresh context and read-only tools.
 - **A guide for every project.** `terrafy init` collects facts from the files (modules, backends, versions, conventions, tooling) and writes an `AGENTS.md` that Terrafy and other coding agents follow.
-- **Your choice of model.**
-  - Anthropic, with Claude Opus 5.5 as the default.
-  - DeepSeek, OpenAI, Gemini, Mistral, OpenRouter, Groq, xAI, Together and Fireworks.
-  - Local models through Ollama, LM Studio or vLLM.
+- **Every model, your choice.** There is no default model: Terrafy offers every model your keys and local servers have, and you choose (`terrafy models` lists them).
+  - Anthropic, OpenAI, DeepSeek, Gemini, Mistral, OpenRouter, Groq, xAI, Together, Fireworks, Cerebras, Moonshot AI, Z.ai, Qwen, MiniMax, Hugging Face, DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, and any endpoint that speaks the OpenAI or Anthropic protocol.
+  - Local models through Ollama, LM Studio or vLLM. Tool calls that smaller models break (raw newlines in strings, trailing commas, calls written as text) are repaired instead of failing.
 - **Extensible.**
   - 23 built-in Terraform skills and custom slash commands.
   - Hooks compatible with Claude Code.

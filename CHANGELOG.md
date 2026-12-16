@@ -18,6 +18,11 @@ All notable changes to this project are documented here. The format follows
   object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
   the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
   constraint of module calls (`input.modules[].version`).
+- Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
+  trailing commas, Python's `True`/`False`/`None`, a code fence, an object encoded twice) is repaired before the tool
+  runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
+  as text in the `<tool_call>` format, which servers without a tool call parser for the model pass through, run as
+  calls when they name an offered tool.
 - The quality gate checks a changed module where it lands: every root module that uses it, directly or through other
   modules, is validated and planned virtually against the start of the turn (three at most, the others are named).
   A variable removed that a caller passes, a new required one it does not, or an output removed that it reads blocks
