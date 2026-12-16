@@ -169,7 +169,7 @@ func fileExists(p string) bool {
 // without changing it, the destroy is taken as intended and becomes a note
 // for the answer.
 func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
-	risks, ok := g.offlineRisks(ctx, dir)
+	risks, existed, ok := g.offlineRisks(ctx, dir)
 	if !ok {
 		ex, found := g.existingFor(ctx, dir)
 		if !found {
@@ -191,6 +191,12 @@ func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
 	}
 	var out []gateFinding
 	for _, r := range risks {
+		if existed[r.Address] {
+			// The code and the state differed before the turn began:
+			// an unapplied change or drift, not this change.
+			out = append(out, gateFinding{false, "destroy: " + r.Message + " A plan of the module as the turn found it does the same: the code and the state differed before this change (an unapplied change or drift). Not caused by this change: tell the user before anyone applies."})
+			continue
+		}
 		if g.Review {
 			// People read reviews; deleting on purpose is common in pull
 			// requests, so this warns without failing the check.
@@ -215,19 +221,74 @@ var moveHintRE = regexp.MustCompile(`from = (\S+)\s+to\s+= (\S+)`)
 // replacements that changed arguments force. ok is false when no such plan
 // is possible (no local state, other providers, data sources that need the
 // cloud), and the static comparison is used instead.
-func (g *Gate) offlineRisks(ctx context.Context, dir string) ([]terraform.DestroyRisk, bool) {
-	if _, has := terraform.LocalState(dir); !has || g.E.Runner.Bin == nil {
-		return nil, false
+func (g *Gate) offlineRisks(ctx context.Context, dir string) ([]terraform.DestroyRisk, map[string]bool, bool) {
+	state, has := terraform.LocalState(dir)
+	if !has || g.E.Runner.Bin == nil {
+		return nil, nil, false
 	}
 	m, err := terraform.ScanModule(dir)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	out := filepath.Join(g.E.Home, "plans", "offline-"+sanitize(dir))
 	res, err := g.E.Runner.OfflineStatePlan(ctx, g.E.Root, dir, out, m, terraform.PlanOptions{})
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
+	risks := offlineDestroyRisks(res)
+	if len(risks) == 0 {
+		return nil, nil, true
+	}
+	return risks, g.turnStartDestroys(ctx, dir, state), true
+}
+
+// turnStartDestroys plans the module as the turn found it against the
+// same state and returns the addresses that plan destroys or replaces too,
+// or nil when there is no record of the turn's start or it does not plan.
+func (g *Gate) turnStartDestroys(ctx context.Context, dir, state string) map[string]bool {
+	if g.Env == nil || g.Env.Checkpoints == nil {
+		return nil
+	}
+	tree, ok := g.Env.Checkpoints.Tree()
+	if !ok {
+		return nil
+	}
+	rel, err := filepath.Rel(g.E.Root, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return nil
+	}
+	baseRoot, err := os.MkdirTemp("", "terrafy-gate-base-")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(baseRoot)
+	if copyProject(g.E.Root, baseRoot) != nil || restoreTree(baseRoot, g.E.Root, tree) != nil {
+		return nil
+	}
+	baseDir := filepath.Join(baseRoot, rel)
+	data, err := os.ReadFile(state)
+	if err != nil || os.WriteFile(filepath.Join(baseDir, "terraform.tfstate"), data, 0o600) != nil {
+		return nil
+	}
+	m, err := terraform.ScanModule(baseDir)
+	if err != nil || len(m.Files) == 0 {
+		return nil
+	}
+	out := filepath.Join(g.E.Home, "plans", "offline-base-"+sanitize(dir))
+	res, err := g.E.Runner.OfflineStatePlan(ctx, baseRoot, baseDir, out, m, terraform.PlanOptions{})
+	if err != nil {
+		return nil
+	}
+	found := map[string]bool{}
+	for _, r := range offlineDestroyRisks(res) {
+		found[r.Address] = true
+	}
+	return found
+}
+
+// offlineDestroyRisks names the objects of the state an offline plan
+// destroys or replaces.
+func offlineDestroyRisks(res *terraform.PlanResult) []terraform.DestroyRisk {
 	// The plan pairs deletes with creates that look like the same object.
 	hintFor := map[string]string{}
 	for _, h := range res.Analysis.MoveHints {
@@ -254,5 +315,5 @@ func (g *Gate) offlineRisks(ctx context.Context, dir string) ([]terraform.Destro
 				". Keep the old value unless replacing it is intended; for data stores that means data loss."})
 		}
 	}
-	return risks, true
+	return risks
 }

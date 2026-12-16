@@ -142,3 +142,12 @@ DIRS = ["/tmp/rules"]
 		t.Error("nothing was reported as dropped")
 	}
 }
+
+func TestHomeDirIsAbsolute(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv(brand.EnvVar("HOME"), "relative-home")
+	got := HomeDir()
+	if !filepath.IsAbs(got) || filepath.Base(got) != "relative-home" {
+		t.Fatalf("HomeDir() = %q, want an absolute path", got)
+	}
+}

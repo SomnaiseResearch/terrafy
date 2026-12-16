@@ -284,6 +284,70 @@ func (g *Gate) compareRound(dir string, keys map[string]string, files []string) 
 	return isNew, resolved
 }
 
+// findingIDs names a finding by each tool's rule id with its resource, so
+// a finding matches its earlier self even when the merge picked another
+// tool to lead it.
+func findingIDs(f scan.Finding) []string {
+	where := f.Resource
+	if where == "" {
+		where = filepath.Base(f.File)
+	}
+	ids := []string{f.Tool + ":" + f.RuleID + "|" + where}
+	for _, a := range f.Also {
+		ids = append(ids, a+"|"+where)
+	}
+	return ids
+}
+
+func hadFinding(before map[string]bool, f scan.Finding) bool {
+	for _, id := range findingIDs(f) {
+		if before[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// turnStartFindings scans the module as the turn found it and returns the
+// ids of its findings (findingIDs), or nil when there is no record of the
+// turn's start or the module is new in this turn.
+func (g *Gate) turnStartFindings(ctx context.Context, dir string, opts scan.Options) map[string]bool {
+	if g.Review || g.Env == nil || g.Env.Checkpoints == nil {
+		return nil
+	}
+	tree, ok := g.Env.Checkpoints.Tree()
+	if !ok {
+		return nil
+	}
+	existed := false
+	for path := range tree {
+		if filepath.Dir(path) == filepath.Clean(dir) && strings.HasSuffix(path, ".tf") {
+			existed = true
+			break
+		}
+	}
+	rel, err := filepath.Rel(g.E.Root, dir)
+	if !existed || err != nil || strings.HasPrefix(rel, "..") {
+		return nil
+	}
+	baseRoot, err := os.MkdirTemp("", "terrafy-gate-base-")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(baseRoot)
+	if copyProject(g.E.Root, baseRoot) != nil || restoreTree(baseRoot, g.E.Root, tree) != nil {
+		return nil
+	}
+	rep := g.E.Scan(ctx, filepath.Join(baseRoot, rel), opts)
+	out := map[string]bool{}
+	for _, f := range rep.Findings {
+		for _, id := range findingIDs(f) {
+			out[id] = true
+		}
+	}
+	return out
+}
+
 type gateFinding struct {
 	blocking bool
 	text     string
@@ -679,6 +743,17 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			if resolved > 0 {
 				passed = append(passed, fmt.Sprintf("%d finding(s) resolved since the last check", resolved))
 			}
+			// A finding the module had when the turn began is not this
+			// turn's to fix, even in a file the turn edited: fixing it
+			// changes what the user did not ask about, and some fixes
+			// replace deployed objects (encrypting an existing database).
+			var before map[string]bool
+			for _, f := range shown {
+				if scan.AtLeast(f.Severity, min) && f.ConfirmedAt(min) {
+					before = g.turnStartFindings(ctx, dir, opts)
+					break
+				}
+			}
 			for _, f := range shown {
 				// A finding blocks when the built-in policy pack or TFLint
 				// rate it at the threshold themselves, when two scanners do,
@@ -689,7 +764,8 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				// TFLint errors are correctness checks (invalid instance types,
 				// sizes, versions), not security opinions, so they block alone.
 				consensus := f.ConfirmedAt(min)
-				isBlocking := scan.AtLeast(f.Severity, min) && consensus
+				existed := hadFinding(before, f)
+				isBlocking := scan.AtLeast(f.Severity, min) && consensus && !existed
 				if isBlocking {
 					blocking++
 					if firstBlocking == "" {
@@ -717,6 +793,9 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				}
 				if isNew[keyOf(f)] {
 					text = "NEW since the last check (did a fix introduce it?) " + text
+				}
+				if existed && scan.AtLeast(f.Severity, min) {
+					text = "EXISTED before this turn " + text + " Not caused by this change: mention it to the user and leave it unless they ask; a fix can replace deployed objects."
 				}
 				if f.Resolution != "" {
 					text += " Fix: " + oneLine(f.Resolution, 160)
