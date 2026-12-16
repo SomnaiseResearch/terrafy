@@ -15,6 +15,7 @@ description: "Prove that a configuration really deploys by applying it against t
   - `aws dynamodb describe-table --table-name NAME --query Table.SSEDescription`
   - `aws sqs get-queue-attributes --queue-url URL --attribute-names All`
   The aws CLI in verify commands is already pointed at the emulator.
+- When the user needs the role a pipeline (CI) uses to deploy the module, run `sandbox_apply` with `iam: true`: the provider's requests during apply, a second plan and destroy are recorded, and the AWS service reference names the actions that authorize each one. The result is a read-only plan role, an apply role and a destroy role. Resources are `*`: scope them to the module's ARNs, and say that a real account can need more (KMS for encrypted resources, iam:PassRole).
 
 ## Engines
 - `aws-emulator`: the official AWS Emulator. Known open gaps: aws_s3_bucket fails with hashicorp/aws 6.23.0 and later (S3 Control host prefix), aws_security_group fails on the default egress rule.
