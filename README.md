@@ -33,6 +33,7 @@ General coding agents write Terraform from memory, but provider schemas change w
 - **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 56 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker, runs your checks against it and destroys it.
 - **Plans you can read.** Blast radius, forced replacements, `moved` blocks for renames, drift, and the cost change with Infracost.
+- **Plans without credentials.** `terrafy diff --base origin/main` shows what a change does to every object, for any cloud, without credentials or state. A refactor proves that it only moves objects; a dropped tag, a reference to the wrong object or a missing `moved` block shows with the arguments it changes.
 - **From a diagram.** `@architecture.png` in a prompt lets the model see the image, so a diagram or a whiteboard photo becomes Terraform that passes the gate.
 - **Provider upgrades without guesswork.** `terrafy upgrade aws --to 6` lists what the new version breaks in your code before anything changes, with the provider's upgrade guide; `/upgrade aws 6` makes the changes.
 - **Safe by default.** No real `apply` unless you switch to the cloud target and confirm each one by typing. Reaching outside the project always asks, and state files and credentials are protected.
@@ -73,6 +74,7 @@ The Terraform tools also run as plain commands, for example in CI:
 terrafy check modules/network                # the quality gate; exit 2 on blocking findings
 terrafy scan --format sarif > terrafy.sarif  # for GitHub code scanning
 terrafy plan modules/app                     # blast radius and moved block hints
+terrafy diff envs/prod --base origin/main    # what the branch does to every object, no credentials needed
 terrafy review --base origin/main            # gate the modules a branch changed
 ```
 

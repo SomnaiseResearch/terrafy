@@ -1,17 +1,14 @@
 package cli
 
 import (
-	"archive/tar"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/SomnaiseResearch/terrafy/internal/gitrev"
 )
 
 func init() { extraCommands = append(extraCommands, newRehearseCmd) }
@@ -92,74 +89,10 @@ func mustRel(top, abs string) string {
 // gitMergeBase returns the top level of the repository dir is in and the
 // merge base of base and HEAD.
 func gitMergeBase(ctx context.Context, dir, base string) (top, mergeBase string, err error) {
-	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
-		return strings.TrimSpace(string(out)), err
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		return "", "", errors.New("terrafy rehearse needs git, which is not installed")
-	}
-	if top, err = git("rev-parse", "--show-toplevel"); err != nil {
-		return "", "", errors.New("terrafy rehearse compares with --base, so it runs in a git repository, and this directory is not in one")
-	}
-	if _, err := git("rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
-		return "", "", fmt.Errorf("--base %s is not a commit, branch or tag of this repository", base)
-	}
-	if mergeBase, err = git("merge-base", base, "HEAD"); err != nil {
-		return "", "", fmt.Errorf("--base %s and HEAD have no commit in common", base)
-	}
-	return filepath.Clean(top), mergeBase, nil
+	return gitrev.MergeBase(ctx, dir, base)
 }
 
 // extractRevision writes the files of a revision into dst.
 func extractRevision(ctx context.Context, top, rev, dst string) error {
-	cmd := exec.CommandContext(ctx, "git", "-C", top, "archive", "--format=tar", rev)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	tr := tar.NewReader(out)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			_ = cmd.Wait()
-			return fmt.Errorf("reading git archive: %w", err)
-		}
-		// Only names inside dst: no "..", no absolute paths.
-		if !filepath.IsLocal(h.Name) {
-			continue
-		}
-		target := filepath.Join(dst, filepath.FromSlash(h.Name))
-		if !strings.HasPrefix(target, filepath.Clean(dst)+string(os.PathSeparator)) {
-			continue
-		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				f.Close()
-				return err
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
-		}
-	}
-	return cmd.Wait()
+	return gitrev.Extract(ctx, top, rev, dst)
 }
