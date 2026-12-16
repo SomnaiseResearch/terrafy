@@ -12,6 +12,14 @@ All notable changes to this project are documented here. The format follows
   the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
   constraint of module calls (`input.modules[].version`).
 
+- The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
+  it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
+  use these and `sandbox_apply` with `iam: true` for the pipeline's role.
+- The quality gate plans a changed module against the start of the turn (a virtual plan) when the module existed then:
+  it replaces the mocked plan stage, proves refactors that only move objects, tells the agent what the change does to
+  existing objects (updates with their arguments, replacements the real AWS provider forces, destroys of objects whose
+  `prevent_destroy` went with their block) and suggests moved blocks. Replacements and such destroys block once, like
+  other destroys. The agent checks its own change without anyone running a command.
 - Virtual plans name replacements for AWS: after the mocked plan, the real AWS provider plans the change offline against
   the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
   shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
@@ -69,6 +77,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Error samples in evaluation results show the home directory as `~`: the results are published, and the path named
+  the person who ran them.
 - `terrafy split` after a review of its code:
   - its proof no longer plans a module that reads other states through `terraform_remote_state`, which could have
     reached a real backend; offline plans read only local remote states;

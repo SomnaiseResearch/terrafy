@@ -451,17 +451,62 @@ func tail(s string, n int) string {
 	return "..." + s[len(s)-n:]
 }
 
+// secrets lists the sensitive values the module's state holds: the local
+// state file, or the remote state pulled into a private temporary file
+// that is removed again. Values never leave this function.
+func (t StateTool) secrets(ctx context.Context, env *tools.Env, dir string, m *terraform.Module) *tools.Result {
+	path, ok := terraform.LocalState(dir)
+	if !ok || remoteBackend(dir) {
+		out, err := t.E.Runner.Run(ctx, dir, []string{"state", "pull"}, terraform.RunOptions{})
+		if err != nil || out.ExitCode != 0 || strings.TrimSpace(out.Stdout) == "" {
+			return &tools.Result{Content: "The state could not be read (no state, or no access to the backend).", Summary: "no state"}
+		}
+		tmp, err := os.CreateTemp("", "terrafy-state-*.json")
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		defer os.Remove(tmp.Name())
+		_, werr := tmp.WriteString(out.Stdout)
+		if cerr := tmp.Close(); werr != nil || cerr != nil {
+			return tools.Errorf("writing the pulled state failed")
+		}
+		path = tmp.Name()
+	}
+	secrets, err := terraform.StateSecrets(path, t.E.Schemas.Cached(m))
+	if err != nil {
+		return tools.Errorf("%v", err)
+	}
+	if len(secrets) == 0 {
+		return &tools.Result{Content: "The state holds no sensitive value.", Summary: "no secrets in state"}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "The state holds %d sensitive value(s) in plain text (values not shown):\n", len(secrets))
+	for _, sec := range secrets {
+		line := "- " + sec.Address
+		if sec.Path != "" {
+			line += " " + sec.Path
+		}
+		if sec.Fix != "" {
+			line += ": " + sec.Fix
+		}
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("Whoever reads the state reads these; rotate them if it was exposed.")
+	return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("%d secret(s) in state", len(secrets))}
+}
+
 // StateTool inspects state read-only.
 type StateTool struct{ E *Engine }
 
 func (StateTool) Name() string { return "tf_state" }
 func (StateTool) Description() string {
-	return "Inspect Terraform state read-only: op=list lists resource addresses, op=show shows one resource with sensitive values masked. " +
-		"State files are never read directly because they contain secrets."
+	return "Inspect Terraform state read-only: op=list lists resource addresses, op=show shows one resource with sensitive values masked, " +
+		"op=secrets lists the sensitive values the state holds in plain text (addresses and paths, never values) with the write-only " +
+		"argument or ephemeral resource that keeps each out. State files are never read directly because they contain secrets."
 }
 func (StateTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
-"dir":{"type":"string"},"op":{"type":"string","enum":["list","show"]},"address":{"type":"string"}},
+"dir":{"type":"string"},"op":{"type":"string","enum":["list","show","secrets"]},"address":{"type":"string"}},
 "required":["op"],"additionalProperties":false}`)
 }
 func (StateTool) Kind() tools.Kind { return tools.KindExecute }
@@ -488,6 +533,15 @@ func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
 	}
+	if in.Op == "secrets" {
+		// A local state is read as a file; only a remote one needs
+		// terraform to pull it.
+		if dir, m, err := t.E.ModuleDir(env, in.Dir); err == nil {
+			if _, ok := terraform.LocalState(dir); ok && !remoteBackend(dir) {
+				return t.secrets(ctx, env, dir, m)
+			}
+		}
+	}
 	if t.E.Runner.Bin == nil {
 		return tools.Errorf("%v", ErrNoTerraform)
 	}
@@ -506,6 +560,9 @@ func (t StateTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 			}
 			return tools.Errorf("the module is not initialized and init failed:\n%s", tail(msg, 3000))
 		}
+	}
+	if in.Op == "secrets" {
+		return t.secrets(ctx, env, dir, m)
 	}
 	args := []string{"state", "list"}
 	if in.Op == "show" {
