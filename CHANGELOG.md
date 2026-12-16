@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
   (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
   values. Offline plans against the local state are kept for it, never for `tf_apply`.
+- `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
+  module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
+  files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
+  get a `moved` block; a virtual plan must show only moves before anything is written.
 - Confused deputy rules: TFY-AWS-029 flags resource policies (buckets, queues, topics, keys, secrets, repositories)
   that let an AWS service in without `aws:SourceArn`, `aws:SourceAccount` or an organization condition, and
   TFY-AWS-030 Lambda permissions for a service principal without `source_arn` or `source_account`.
