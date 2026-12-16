@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/tryfunc"
@@ -39,6 +40,9 @@ type Resource struct {
 	Refs map[string][]string `json:"refs"`
 	// Ignored lists rule ids suppressed with terrafy:ignore comments.
 	Ignored []string `json:"ignored"`
+	// Expired are terrafy:ignore comments whose until= date has passed:
+	// they suppress nothing any more.
+	Expired []Expired `json:"expired,omitempty"`
 	// Source holds the expression text of attributes whose value is not
 	// known statically, so checks can still look at its literal parts.
 	Source map[string]string `json:"source,omitempty"`
@@ -113,7 +117,35 @@ type Backend struct {
 	Dir    string            `json:"dir,omitempty"`
 }
 
-var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+(?:\s*,\s*[A-Za-z0-9_\-]+)*)`)
+var ignoreRE = regexp.MustCompile(`terrafy:ignore:([A-Za-z0-9_\-]+(?:\s*,\s*[A-Za-z0-9_\-]+)*)([^\n]*)`)
+
+// untilRE reads the end date of an exception: until=2027-03-01 (or
+// expires=).
+var untilRE = regexp.MustCompile(`(?i)\b(?:until|expires)\s*[=:]\s*(\d{4}-\d{2}-\d{2})`)
+
+// Expired is an exception whose end date has passed.
+type Expired struct {
+	IDs   []string `json:"ids"`
+	Until string   `json:"until"`
+}
+
+// today is the date exceptions are checked against; tests set it.
+var today = func() time.Time { return time.Now() }
+
+// expiredOn reads an exception's end date from the rest of its comment
+// line and reports whether it has passed.
+func expiredOn(rest string) (string, bool) {
+	m := untilRE.FindStringSubmatch(rest)
+	if m == nil {
+		return "", false
+	}
+	until, err := time.Parse("2006-01-02", m[1])
+	if err != nil {
+		return "", false
+	}
+	// The exception holds through its last day.
+	return m[1], today().After(until.Add(24 * time.Hour))
+}
 
 // FromConfig builds the input from the .tf files of one module directory.
 func FromConfig(dir string) (*Input, error) {
@@ -314,11 +346,17 @@ func fromConfig(dir string, values map[string]cty.Value) (*Input, error) {
 			start := leadingComments(f.src, b.Range().Start.Byte)
 			text := string(f.src[start:min(b.Range().End.Byte, len(f.src))])
 			for _, m := range ignoreRE.FindAllStringSubmatch(text, -1) {
+				var ids []string
 				for _, id := range strings.Split(m[1], ",") {
 					if id = strings.TrimSpace(id); id != "" {
-						r.Ignored = append(r.Ignored, id)
+						ids = append(ids, id)
 					}
 				}
+				if until, expired := expiredOn(m[2]); expired {
+					r.Expired = append(r.Expired, Expired{IDs: ids, Until: until})
+					continue
+				}
+				r.Ignored = append(r.Ignored, ids...)
 			}
 			in.Resources = append(in.Resources, r)
 		}
