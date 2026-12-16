@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- The quality gate checks the root modules that read a changed root module's state (`terraform_remote_state`,
+  `tfe_outputs`): an output they still use that the change removes blocks, and a new output they read comes with the
+  order to apply the two in. `terrafy secrets` and `tf_state` op=secrets word a `String` SSM parameter as most likely
+  configuration (the provider marks every parameter value sensitive) instead of advising a write-only argument.
 - The quality gate names the outputs a change removes from a root module: other root modules' remote state, CI jobs
   and scripts read them, so the agent says so or keeps them when the user did not ask to remove them.
 - CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
