@@ -24,3 +24,6 @@ description: "Prove that a configuration really deploys by applying it against t
 
 ## Azure and Google Cloud
 The sandbox emulates AWS only. For azurerm and google modules write `terraform test` files with `mock_provider` (terraform-testing skill).
+
+## Changes to deployed modules
+A plan of the change alone does not show what applying it to infrastructure that exists does. `sandbox_rehearse` deploys the module as it was (the start of the turn, a git revision, or HEAD) in the emulator, applies the change on top, plans again and destroys everything. Use it for renames of stateful resources, changes to arguments that may force a replacement, and provider upgrades; report the replacements and failures it finds.
