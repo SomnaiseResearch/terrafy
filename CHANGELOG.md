@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - A budget: `[cost] max_monthly_increase` and `max_monthly_total`. With Infracost installed, the quality gate prices
   each change of the turn and blocks one over the limits, and otherwise tells the agent what it costs per month;
   `tf_plan` marks a plan over them and `tf_apply` refuses it. An untrusted project may set or lower the limits only.
+- Three team standards: `require_cmk` requires customer managed KMS keys on AWS data stores (buckets through their
+  encryption configuration), `allowed_module_sources` limits module calls to glob patterns besides local modules, and
+  `protected` names environments (root modules, or workspaces as `dir:workspace`) that `tf_apply` never applies. The
+  gate enforces the first two; the agent reads all three before it writes code.
 - `tf_names` checks globally unique names before an apply fails on them: S3 and Cloud Storage buckets through their
   public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
   through DNS, without credentials. Names come out of the environment's variable files; names the project's local

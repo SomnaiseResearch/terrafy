@@ -123,6 +123,9 @@ Rules of the team that the quality gate enforces, and that the agent reads befor
 |---|---|---|
 | `required_tags` | none | Tag keys every resource that takes tags carries (labels on Google Cloud), for example `["Name", "Environment", "Project", "ManagedBy"]`. Tags set through the AWS provider's `default_tags` or the Google provider's `default_labels` count, in a child module those that every root module calling it sets. Which resources take tags comes from the provider schema; tags that are not known statically, such as `var.tags`, are not judged. |
 | `allowed_regions` | none | Regions (AWS, Google Cloud, zones included) and locations (Azure, `West Europe` and `westeurope` alike) that providers and resources may use. |
+| `require_cmk` | false | AWS data stores need a customer managed KMS key: `kms_key_id` and its kin on databases, queues, topics, volumes, file systems, log groups, secrets, streams and repositories, `server_side_encryption.kms_key_arn` on DynamoDB tables, and for buckets an `aws_s3_bucket_server_side_encryption_configuration` that references the bucket with `kms_master_key_id`. Keys that are not known statically are not judged. |
+| `allowed_module_sources` | none | Glob patterns of the module sources calls may use, for example `["app.terraform.io/acme/*", "git::https://github.com/acme/*"]`; `*` matches slashes too. Local modules are always allowed. |
+| `protected` | none | Environments Terrafy never applies: root module directories (`envs/prod`) or a workspace of one as `dir:workspace` (`infra:prod`, `*:prod` for every root module). `tf_apply` refuses them; the agent plans them and hands the plan to the team's pipeline. |
 
 ## `[gate]`
 

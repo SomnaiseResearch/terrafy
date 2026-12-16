@@ -75,6 +75,16 @@ type Standards struct {
 	// AllowedRegions are the regions (AWS, Google Cloud) and locations
 	// (Azure) that providers and resources may use.
 	AllowedRegions []string `toml:"allowed_regions" json:"allowed_regions,omitempty"`
+	// RequireCMK requires customer managed KMS keys on AWS data stores.
+	RequireCMK bool `toml:"require_cmk" json:"require_cmk,omitempty"`
+	// AllowedModuleSources are glob patterns of the module sources calls
+	// may use (app.terraform.io/acme/*, git::https://github.com/acme/*);
+	// local modules are always allowed. Empty allows every source.
+	AllowedModuleSources []string `toml:"allowed_module_sources" json:"allowed_module_sources,omitempty"`
+	// Protected are environments Terrafy never applies: root module
+	// directories (envs/prod), or a workspace of one as dir:workspace
+	// (infra:prod, *:prod for every root module).
+	Protected []string `toml:"protected" json:"protected,omitempty"`
 }
 
 type Policy struct {
