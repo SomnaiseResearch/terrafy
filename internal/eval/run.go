@@ -554,6 +554,11 @@ func prewarm(ctx context.Context, runner *terraform.Runner, workDir string, prog
 
 // errorLine is the first informative line of a tool error, shortened.
 func errorLine(s string) string {
+	// Results are published: the home directory, which names the person,
+	// reads ~.
+	if home, err := os.UserHomeDir(); err == nil && len(home) > 1 {
+		s = strings.ReplaceAll(s, home, "~")
+	}
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Planning failed.") || line == "plan failed:" {
