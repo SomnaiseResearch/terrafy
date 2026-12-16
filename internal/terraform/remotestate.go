@@ -91,7 +91,10 @@ func StateReaders(m *Module) []StateReader {
 			if ref, ok = stateRef(backend, fields, m.Dir); !ok {
 				return
 			}
-			keys = used[name]
+			keys = map[string]bool{}
+			for k := range used[name] {
+				keys[k] = true
+			}
 		case "tfe_outputs":
 			org := literalString(b.Body.Attributes["organization"])
 			ws := literalString(b.Body.Attributes["workspace"])

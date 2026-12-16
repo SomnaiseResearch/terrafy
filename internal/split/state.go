@@ -31,9 +31,32 @@ type stateResource struct {
 }
 
 type stateInstance struct {
-	IndexKey   any            `json:"index_key,omitempty"`
-	Attributes map[string]any `json:"attributes"`
-	Identity   map[string]any `json:"identity,omitempty"`
+	IndexKey            any             `json:"index_key,omitempty"`
+	Attributes          map[string]any  `json:"attributes"`
+	Identity            map[string]any  `json:"identity,omitempty"`
+	SensitiveAttributes json.RawMessage `json:"sensitive_attributes,omitempty"`
+}
+
+// sensitiveNames returns the top-level attributes an instance's
+// sensitive_attributes name.
+func (inst stateInstance) sensitiveNames() []string {
+	var paths [][]struct {
+		Type  string          `json:"type"`
+		Value json.RawMessage `json:"value"`
+	}
+	if json.Unmarshal(inst.SensitiveAttributes, &paths) != nil {
+		return nil
+	}
+	var out []string
+	for _, p := range paths {
+		if len(p) > 0 && p[0].Type == "get_attr" {
+			var name string
+			if json.Unmarshal(p[0].Value, &name) == nil {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // readState reads a state file and keeps each instance's full JSON, so a
@@ -110,6 +133,21 @@ func (p *Plan) loadImports(o Options, m *module, moved map[string]bool) error {
 		return err
 	}
 	p.StateFile = path
+	p.sensitive = map[string]map[string]bool{}
+	for _, r := range s.Resources {
+		if r.Mode != "managed" || r.Module != "" {
+			continue
+		}
+		for _, inst := range r.Instances {
+			for _, name := range inst.sensitiveNames() {
+				addr := r.Type + "." + r.Name
+				if p.sensitive[addr] == nil {
+					p.sensitive[addr] = map[string]bool{}
+				}
+				p.sensitive[addr][name] = true
+			}
+		}
+	}
 	byID := 0
 	for _, r := range s.Resources {
 		if r.Mode != "managed" || !movedResource(r, moved) {

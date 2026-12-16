@@ -49,6 +49,17 @@ func newSplitCmd() *cobra.Command {
 			if to == "" {
 				return fmt.Errorf("--to names the directory of the new root module")
 			}
+			e, _, err := engineFor(ctx, abs)
+			if err != nil {
+				return err
+			}
+			toAbs, err := filepath.Abs(to)
+			if err != nil {
+				return err
+			}
+			if r, err := filepath.Rel(e.Root, toAbs); err != nil || strings.HasPrefix(r, "..") {
+				return fmt.Errorf("--to %s is outside the project %s: the new root module belongs next to the old one", to, e.Root)
+			}
 			plan, err := split.Analyze(split.Options{Dir: abs, Move: moves, To: to, State: state})
 			if err != nil {
 				return err
@@ -56,10 +67,6 @@ func newSplitCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			var proof *split.Proof
 			if len(plan.Problems) == 0 && !noProof {
-				e, _, err := engineFor(ctx, abs)
-				if err != nil {
-					return err
-				}
 				if e.Runner.Bin != nil {
 					root := commonRoot(e.Root, plan.Dir, plan.To)
 					fmt.Fprintln(cmd.ErrOrStderr(), "Checking the split in a scratch copy...")
