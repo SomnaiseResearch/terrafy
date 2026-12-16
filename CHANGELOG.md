@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `scan` with `deployed=true` checks what is deployed: the policy pack against the values in the states of the root
+  modules (local states, remote ones with `remote=true`), which include what variables and variable files set and the
+  code scan cannot see. Each finding names the code that declares the object, `terrafy:ignore` comments in that code
+  apply, and references between objects (a bucket and its public access block) are rebuilt from their ids.
 - `tf_envs` compares two environments (two root modules, or two workspaces of one): module versions and sources,
   provider constraints and locked versions, the Terraform version and backend, input values from the variable files,
   resources only one side's code declares, deployed objects only one side has, settings of deployed objects that
