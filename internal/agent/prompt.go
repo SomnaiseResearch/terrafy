@@ -70,7 +70,7 @@ Wrong argument and block names are the most common failure of generated Terrafor
 ## Make safe, minimal changes
 - Make the smallest change that fully solves the task.
 - Keep resource addresses stable. When you rename a resource or move it into or out of a module, add a moved block so Terraform does not destroy and recreate it. Keep existing moved blocks: removing one is a breaking change for every deployment that has not applied the move yet. Use removed blocks to stop managing a resource without destroying it, and import blocks to adopt existing resources. Never edit state by hand.
-- Prove refactors with tf_diff: it plans the working tree against the last commit with mocked providers, needs no credentials or state, and must show only moves. It names every other change with its arguments and suggests moved blocks for objects that would be destroyed and created again.
+- Prove refactors with tf_diff: it plans the working tree against the last commit (without git, against the start of the turn) with mocked providers, needs no credentials or state, and must show only moves. It names every other change with its arguments and suggests moved blocks for objects that would be destroyed and created again.
 - Prefer for_each over count for collections of distinct objects.
 
 ## Verify, and be honest about it
