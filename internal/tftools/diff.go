@@ -64,45 +64,14 @@ func (t DiffTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
-	base := in.Base
-	if base == "" {
-		base = "turn"
-		if _, _, err := gitrev.MergeBase(ctx, dir, "HEAD"); err == nil {
-			base = "HEAD"
-		}
-	}
 	baseRoot, err := os.MkdirTemp("", "terrafy-base-")
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
 	defer os.RemoveAll(baseRoot)
-	var headRoot, rel, against string
-	if base == "turn" {
-		headRoot = t.E.Root
-		if rel, err = filepath.Rel(t.E.Root, dir); err != nil || strings.HasPrefix(rel, "..") {
-			return tools.Errorf("%s is outside the project", env.Rel(dir))
-		}
-		var stop *tools.Result
-		if against, stop = turnBase(env, t.E.Root, baseRoot); stop != nil {
-			return stop
-		}
-	} else {
-		top, mergeBase, err := gitrev.MergeBase(ctx, dir, base)
-		if err != nil {
-			return tools.Errorf("%v (base turn compares with the start of this turn without git)", err)
-		}
-		real := dir
-		if r, err := filepath.EvalSymlinks(dir); err == nil {
-			real = r
-		}
-		if rel, err = filepath.Rel(top, real); err != nil || strings.HasPrefix(rel, "..") {
-			return tools.Errorf("%s is outside the git repository", env.Rel(dir))
-		}
-		if err := gitrev.Extract(ctx, top, mergeBase, baseRoot); err != nil {
-			return tools.Errorf("reading %s: %v", base, err)
-		}
-		headRoot = top
-		against = fmt.Sprintf("%s (%.7s)", base, mergeBase)
+	headRoot, rel, against, stop := t.E.baseVersion(ctx, env, dir, in.Base, baseRoot)
+	if stop != nil {
+		return stop
 	}
 	vp, err := t.E.Runner.VirtualPlan(ctx, terraform.VirtualPlanOptions{HeadRoot: headRoot, BaseRoot: baseRoot, Module: rel, VarFiles: in.VarFiles, OnOutput: progressFn(env)})
 	if err != nil {
@@ -117,6 +86,43 @@ func (t DiffTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		summary = "no infrastructure changes; " + summary
 	}
 	return &tools.Result{Content: head + vp.Render(), Summary: summary, IsError: vp.Plan == nil}
+}
+
+// baseVersion writes the version of the project to compare a module with
+// into baseRoot: the start of this turn ("turn"), or a git revision (the
+// merge base with it). Without a base it takes HEAD in a git repository,
+// else the turn. It returns the root the module's path is relative to,
+// that path, and what the base was, for the report.
+func (e *Engine) baseVersion(ctx context.Context, env *tools.Env, dir, base, baseRoot string) (headRoot, rel, against string, stop *tools.Result) {
+	if base == "" {
+		base = "turn"
+		if _, _, err := gitrev.MergeBase(ctx, dir, "HEAD"); err == nil {
+			base = "HEAD"
+		}
+	}
+	if base == "turn" {
+		r, err := filepath.Rel(e.Root, dir)
+		if err != nil || strings.HasPrefix(r, "..") {
+			return "", "", "", tools.Errorf("%s is outside the project", env.Rel(dir))
+		}
+		against, stop = turnBase(env, e.Root, baseRoot)
+		return e.Root, r, against, stop
+	}
+	top, mergeBase, err := gitrev.MergeBase(ctx, dir, base)
+	if err != nil {
+		return "", "", "", tools.Errorf("%v (base turn compares with the start of this turn without git)", err)
+	}
+	real := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		real = r
+	}
+	if rel, err = filepath.Rel(top, real); err != nil || strings.HasPrefix(rel, "..") {
+		return "", "", "", tools.Errorf("%s is outside the git repository", env.Rel(dir))
+	}
+	if err := gitrev.Extract(ctx, top, mergeBase, baseRoot); err != nil {
+		return "", "", "", tools.Errorf("reading %s: %v", base, err)
+	}
+	return top, rel, fmt.Sprintf("%s (%.7s)", base, mergeBase), nil
 }
 
 // turnBase writes the project as it was when this turn began into
