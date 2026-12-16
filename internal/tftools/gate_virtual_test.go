@@ -17,6 +17,9 @@ import (
 // turn found it, proves a pure refactor and tells the agent what an
 // update does to existing objects.
 func TestGateVirtualPlan(t *testing.T) {
+	if moveFrom("moved {\n  from = a.b\n  to   = c.d\n}") != "a.b" {
+		t.Fatal("moveFrom")
+	}
 	bin, err := terraform.Detect(context.Background(), "terraform")
 	if err != nil {
 		t.Skip("terraform not installed")
@@ -51,6 +54,10 @@ func TestGateVirtualPlan(t *testing.T) {
 		"resource \"terraform_data\" \"new\" {\n  input = \"a\"\n}\n\nmoved {\n  from = terraform_data.old\n  to   = terraform_data.new\n}\n")
 	if !strings.Contains(text, "refactor proven: 0 to add, 0 to change, 0 to destroy; 1 moved") {
 		t.Errorf("a pure rename is proven:\n%s", text)
+	}
+	text = check("resource \"terraform_data\" \"old\" {\n  input = \"a\"\n}\n", "resource \"terraform_data\" \"new\" {\n  input = \"a\"\n}\n")
+	if !strings.Contains(text, "terraform_data.old") || strings.Contains(text, "look like the same object") {
+		t.Errorf("a rename without a moved block is reported once, by the destroy check:\n%s", text)
 	}
 	text = check("resource \"terraform_data\" \"keep\" {\n  input = \"a\"\n}\n", "resource \"terraform_data\" \"keep\" {\n  input = \"b\"\n}\n")
 	if !strings.Contains(text, "what the change does to existing objects") || !strings.Contains(text, "update terraform_data.keep (input)") {

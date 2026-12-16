@@ -178,8 +178,11 @@ func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFind
 	for _, o := range vp.Objects {
 		switch {
 		case o.Action == "replace":
-			why := strings.TrimPrefix(firstNote(o.Notes), "the provider replaces it: ")
-			text := fmt.Sprintf("replace: the change replaces %s (%s).", o.Address, why)
+			text := "replace: the change replaces " + o.Address
+			if why := firstNote(o.Notes); strings.HasPrefix(why, "the provider replaces it: ") {
+				text += " (" + strings.TrimPrefix(why, "the provider replaces it: ") + ")"
+			}
+			text += "."
 			if o.Risk == "critical" {
 				text += " It holds data, which a replacement loses."
 			}
@@ -206,10 +209,18 @@ func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFind
 		out = append(out, gateFinding{false, "what the change does to existing objects (virtual plan against the start of this turn: " + vp.Counts() + "): " +
 			strings.Join(changed, "; ") + ". Check that this is what was asked."})
 	}
-	for _, h := range vp.MoveHints {
-		out = append(out, gateFinding{false, "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
-	}
 	return out
+}
+
+// moveFrom is the from address of a moved block suggestion.
+func moveFrom(hint string) string {
+	f := strings.Fields(hint)
+	for i := 0; i+2 < len(f); i++ {
+		if f[i] == "from" && f[i+1] == "=" {
+			return f[i+2]
+		}
+	}
+	return ""
 }
 
 func firstNote(notes []string) string {
@@ -518,6 +529,23 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			found = append(found, risks...)
 			if blocking > 0 {
 				stage("plan", "fail", fmt.Sprintf("%d existing object(s) would be destroyed or replaced", len(risks)))
+			}
+		}
+		// Moved blocks the virtual plan suggests, unless the destroy
+		// check already named the object.
+		if vp != nil {
+			for _, h := range vp.MoveHints {
+				from := moveFrom(h)
+				named := false
+				for _, f := range found {
+					if from != "" && strings.Contains(f.text, from) {
+						named = true
+						break
+					}
+				}
+				if !named {
+					found = append(found, gateFinding{false, "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
+				}
 			}
 		}
 	}
