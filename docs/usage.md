@@ -175,6 +175,8 @@ A refactor that changes nothing shows only moves. Everything else shows with the
 
 `--base HEAD` shows uncommitted changes, `--json` prints the result as data. It exits with 0 when the change only moves objects or removes them from the state, 2 when it changes infrastructure, and 1 when Terraform could not plan it. The agent calls the same check as `tf_diff` to prove its refactors, and other agents get it through `terrafy mcp serve`. Providers are mocked, so a virtual plan cannot tell which updates replace an object or what the provider normalizes; a real plan or `terrafy rehearse` shows that.
 
+`terrafy review` adds a virtual plan for every root module the branch changes, directly or through a module it calls (at most three by default, `--virtual-plans` changes that), and names the root modules that read a changed module's state through `terraform_remote_state` or `tfe_outputs`: a branch that removes an output they read blocks the review, and a changed value is pointed out.
+
 ## Explain a plan
 
 A plan lists what changes, not why. `terrafy explain plan.json --base origin/main` reads a plan (`terraform show -json tfplan`) and the branch's change, and groups the plan's changes by their cause: a resource block the branch changed, a variable or local value they use (also through other locals or a `.tfvars` file), the inputs of a module call, or a local module's source. What no part of the branch explains comes first: drift, a new provider default or an upstream module version.
