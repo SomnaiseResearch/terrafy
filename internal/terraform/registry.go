@@ -414,6 +414,28 @@ type ModuleOutputDoc struct {
 	Description string `json:"description"`
 }
 
+// ModuleVersions lists the published versions of a registry module.
+func (r *Registry) ModuleVersions(ctx context.Context, namespace, name, provider string) ([]string, error) {
+	path := fmt.Sprintf("/v1/modules/%s/%s/%s/versions", url.PathEscape(namespace), url.PathEscape(name), url.PathEscape(provider))
+	var resp struct {
+		Modules []struct {
+			Versions []struct {
+				Version string `json:"version"`
+			} `json:"versions"`
+		} `json:"modules"`
+	}
+	if err := r.get(ctx, path, time.Hour, &resp); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, m := range resp.Modules {
+		for _, v := range m.Versions {
+			out = append(out, v.Version)
+		}
+	}
+	return out, nil
+}
+
 // Module fetches a module's interface (latest version when version is empty).
 func (r *Registry) Module(ctx context.Context, namespace, name, provider, version string) (*ModuleInterface, error) {
 	path := fmt.Sprintf("/v1/modules/%s/%s/%s", url.PathEscape(namespace), url.PathEscape(name), url.PathEscape(provider))
