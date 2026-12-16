@@ -526,3 +526,123 @@ func (v *VirtualPlan) Render() string {
 	}
 	return b.String()
 }
+
+// Markdown renders the virtual plan for a pull request comment: the
+// counts, the objects with what changes (destroys first), the moved
+// blocks a reviewer should ask for, data sources, outputs and limits.
+func (v *VirtualPlan) Markdown() string {
+	var b strings.Builder
+	code := func(s string) string { return "`" + strings.ReplaceAll(s, "`", "'") + "`" }
+	if len(v.Errors) > 0 {
+		b.WriteString("Terraform could not plan the change with mocked providers:\n\n")
+		for _, e := range v.Errors {
+			b.WriteString("- " + code(e) + "\n")
+		}
+		b.WriteString("\n")
+		if v.Plan == nil {
+			return b.String()
+		}
+	}
+	if v.BaseMissing {
+		b.WriteString("New root module: every object is new.\n\n")
+	}
+	fmt.Fprintf(&b, "**Plan:** %s.", v.Counts())
+	switch {
+	case !v.Changes() && len(v.Objects) > 0:
+		b.WriteString(" No infrastructure changes: the branch only moves objects or removes them from the state.")
+	case !v.Changes():
+		b.WriteString(" No changes.")
+	}
+	b.WriteString("\n\n")
+	const max = 25
+	var moves []string
+	shown := 0
+	for _, o := range v.Objects {
+		if o.Action == "move" {
+			moves = append(moves, code(o.PreviousAddress)+" → "+code(o.Address))
+			continue
+		}
+		if shown == max {
+			continue
+		}
+		shown++
+		var line string
+		switch o.Action {
+		case "delete":
+			line = "🗑️ destroy " + code(o.Address)
+		case "replace":
+			line = "♻️ replace " + code(o.Address)
+		case "update":
+			line = "✏️ update " + code(o.Address)
+		case "create":
+			line = "➕ create " + code(o.Address)
+		case "forget":
+			line = "📤 " + code(o.Address) + " leaves the state; the object stays (removed block)"
+		}
+		if o.PreviousAddress != "" {
+			line += " (moved from " + code(o.PreviousAddress) + ")"
+		}
+		if o.Risk == "critical" || o.Risk == "high" {
+			line += " **" + o.Risk + "**"
+		}
+		var attrs []string
+		for i, a := range o.Attributes {
+			if i == 3 {
+				attrs = append(attrs, fmt.Sprintf("and %d more", len(o.Attributes)-3))
+				break
+			}
+			attrs = append(attrs, code(a.Path)+": "+code(a.Before)+" → "+code(a.After))
+		}
+		if len(attrs) > 0 {
+			line += ": " + strings.Join(attrs, "; ")
+		}
+		b.WriteString("- " + line + "\n")
+		for _, n := range o.Notes {
+			if strings.Contains(n, "prevent_destroy") {
+				b.WriteString("  - ⚠️ " + n + "\n")
+			}
+		}
+	}
+	if hidden := len(v.Objects) - len(moves) - shown; hidden > 0 {
+		fmt.Fprintf(&b, "- and %d more objects (see the details)\n", hidden)
+	}
+	if len(moves) > 0 {
+		if len(moves) <= 5 {
+			b.WriteString("- ↪️ moved, nothing else changes: " + strings.Join(moves, ", ") + "\n")
+		} else {
+			fmt.Fprintf(&b, "- ↪️ %d objects moved, nothing else changes\n", len(moves))
+		}
+	}
+	b.WriteString("\n")
+	if len(v.MoveHints) > 0 {
+		b.WriteString("If a destroyed object and a new one are the same object, a moved block keeps it:\n\n```hcl\n")
+		b.WriteString(strings.Join(v.MoveHints, "\n\n") + "\n```\n\n")
+	}
+	if len(v.Data) > 0 {
+		var ds []string
+		for _, d := range v.Data {
+			item := code(d.Address)
+			if len(d.Attributes) > 0 {
+				var paths []string
+				for _, a := range d.Attributes {
+					paths = append(paths, a.Path)
+				}
+				item += " (" + strings.Join(paths, ", ") + ")"
+			}
+			ds = append(ds, item)
+		}
+		b.WriteString("Data sources read with other arguments (the real results may differ): " + strings.Join(ds, ", ") + "\n\n")
+	}
+	if len(v.Outputs) > 0 {
+		var os []string
+		for _, o := range v.Outputs {
+			mark := map[string]string{"create": "➕", "delete": "🗑️", "update": "✏️"}[o.Action]
+			os = append(os, mark+" "+code(o.Name))
+		}
+		b.WriteString("Outputs: " + strings.Join(os, ", ") + "\n\n")
+	}
+	if shown < len(v.Objects)-len(moves) || len(moves) > 5 {
+		fmt.Fprintf(&b, "<details><summary>Every object</summary>\n\n```text\n%s```\n\n</details>\n\n", v.Render())
+	}
+	return b.String()
+}
