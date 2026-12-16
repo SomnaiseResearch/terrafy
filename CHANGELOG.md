@@ -22,6 +22,22 @@ All notable changes to this project are documented here. The format follows
   public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
   through DNS, without credentials. Names come out of the environment's variable files; names the project's local
   state holds are its own. `terrafy mcp` serves it.
+- `tf_module_docs` writes a module's reference into its README.md: requirements, providers, module calls, resources,
+  inputs, outputs and a Mermaid dependency diagram, between terraform-docs' markers so the rest of the README stays.
+  The module-authoring skill runs it before a module is done.
+- `tf_write_only` moves secrets into write-only arguments: every argument with a write-only twin in the locked
+  provider's schema is rewritten with its `_wo_version`, and variables used only there become `ephemeral`; what still
+  holds a secret (a `random_password` result, a variable an output reads) is named. `tf_state` op=secrets points at it.
+- `tf_upgrade` checks every module that uses the provider when no module is named, lists the deprecations a module
+  has already next to the new ones, and reads the provider's changelog between the versions: every breaking
+  change, and the notes, bug fixes and enhancements that name a resource or data source type in use.
+- `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
+  needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
+  and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
+- `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
+  module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
+  files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
+  get a `moved` block; a virtual plan must show only moves before anything is written.
 - Confused deputy rules: TFY-AWS-029 flags resource policies (buckets, queues, topics, keys, secrets, repositories)
   that let an AWS service in without `aws:SourceArn`, `aws:SourceAccount` or an organization condition, and
   TFY-AWS-030 Lambda permissions for a service principal without `source_arn` or `source_account`.
