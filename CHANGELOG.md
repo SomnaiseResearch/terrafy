@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Terrafy uses the Terraform version a project needs: when the installed one does not meet the project's
+  `.terraform-version` or the `required_version` of its modules, or none is installed, it takes a matching release
+  from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
+  (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
+  set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
 - Models with a small context window work: below 48,000 tokens the model is offered the core tools and
   `tool_search`, which finds and loads the others when needed (the schemas of all tools take about 9,000 tokens); a
   tool the instructions name runs when called and is offered from then on. `context.tools` sets `auto`, `all` or

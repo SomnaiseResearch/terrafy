@@ -50,7 +50,13 @@ func engineFor(ctx context.Context, dir string) (*tftools.Engine, *tools.Env, er
 	if err != nil {
 		return nil, nil, err
 	}
-	bin, _ := terraform.Detect(ctx, loaded.Config.Terraform.Binary)
+	bin, note, berr := terraform.ResolveBinary(ctx, loaded.Config.Terraform.Binary, loaded.Config.Terraform.Install, loaded.ProjectRoot, filepath.Join(loaded.HomeDir, "cache", "terraform"))
+	switch {
+	case berr != nil && bin != nil:
+		fmt.Fprintln(os.Stderr, "Terraform: "+berr.Error())
+	case note != "":
+		fmt.Fprintln(os.Stderr, note)
+	}
 	e := tftools.NewEngine(loaded.ProjectRoot, loaded.HomeDir, loaded.Config, bin)
 	env := &tools.Env{Root: loaded.ProjectRoot, WorkDir: abs, Files: tools.NewFileTracker(), Checkpoints: tools.NewCheckpoints(), Todos: &tools.TodoList{}, OutputLimit: 1 << 20}
 	return e, env, nil

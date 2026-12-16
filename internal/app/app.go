@@ -186,7 +186,17 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 	}
 
 	// Facts.
-	a.Facts.Terraform, _ = terraform.Detect(ctx, cfg.Terraform.Binary)
+	// The Terraform the project asks for (.terraform-version,
+	// required_version): installed when the one on this machine does not
+	// fit, or there is none.
+	bin, note, berr := terraform.ResolveBinary(ctx, cfg.Terraform.Binary, cfg.Terraform.Install, a.Root, filepath.Join(a.Home, "cache", "terraform"))
+	a.Facts.Terraform = bin
+	switch {
+	case berr != nil && bin != nil:
+		emitNotice(emit, "Terraform: "+berr.Error())
+	case note != "":
+		emitNotice(emit, note)
+	}
 	a.Facts.GitBranch = gitBranch(a.Root)
 
 	// Tool environment and base tools.
