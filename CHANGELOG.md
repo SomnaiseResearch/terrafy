@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   takes them, with AWS `default_tags` and Google `default_labels` counted (for a child module those of every root
   module that calls it), and `allowed_regions` for providers and resources. The quality gate blocks violations, and
   the agent's instructions list the standards, so it writes compliant code from the start.
+- `sandbox_rehearse` lets the agent rehearse a change to a deployed AWS root module in the local sandbox, as
+  `terrafy rehearse` does: the module as it was (the start of the turn, a git revision, or HEAD) is deployed, the
+  change applied on top, planned again and destroyed, which shows forced replacements and failures only an apply on
+  existing infrastructure finds.
 - `tf_eval` evaluates expressions in a module's context, offline: each becomes an output of a copy of the project that
   is planned with every provider mocked, with variable values the agent chooses (others get placeholders). Values
   that depend on variables, locals, mocked data sources and functions come back; what needs a resource's attributes
