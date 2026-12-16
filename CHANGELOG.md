@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The quality gate plans a changed module against the start of the turn (a virtual plan) when the module existed then:
+  it replaces the mocked plan stage, proves refactors that only move objects, tells the agent what the change does to
+  existing objects (updates with their arguments, replacements the real AWS provider forces, destroys of objects whose
+  `prevent_destroy` went with their block) and suggests moved blocks. Replacements and such destroys block once, like
+  other destroys. The agent checks its own change without anyone running a command.
 - Virtual plans name replacements for AWS: after the mocked plan, the real AWS provider plans the change offline against
   the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
   shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
