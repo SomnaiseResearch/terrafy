@@ -5,16 +5,18 @@ evidence behind each item, is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Now
 
-- Installation without Go: a Homebrew tap, signed checksums and a container image next to the release binaries.
-- Brownfield evaluation with real state: provider upgrades with state, renames that force replacement, and a smaller
-  model next to a strong one.
-- Shorter turns on large tasks: fewer verification round trips without weaker checks.
+- Plans people can trust without credentials: exclusions and globs for targeted plans, virtual plans in pull request
+  reviews, and warnings when a change breaks another root module's `terraform_remote_state`.
+- Splitting big states into smaller root modules, proven to change nothing.
+- Supply chain: module sources pinned to commits and lock files for every platform.
 
 ## Next
 
+- Deployment roles proven in the sandbox, drift with its author, and pull requests that adopt drift.
+- Installation without Go: a Homebrew tap, signed checksums and a container image next to the release binaries.
 - Remote runs: read the speculative plan of HCP Terraform, Spacelift or Atlantis into the same plan analysis, and post
   `terrafy review` next to it.
-- Emulator tasks for drift and for imports into modules with `for_each`.
+- Brownfield evaluation with real state, emulator tasks for drift and for imports into modules with `for_each`.
 - The shell sandbox on Linux, and the GitHub Action on Windows runners.
 
 ## Later

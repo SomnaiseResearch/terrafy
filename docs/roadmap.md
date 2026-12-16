@@ -11,42 +11,74 @@ The full history is in `evals/results/README.md`. In short:
 - Verification overhead was the cost: three times slower than the baseline in round 3. Rounds 4 and 8 cut it (fast scanners, just-in-time schemas, batched lookups, docs outlines): fewer tool calls and requests, but large tasks still take minutes.
 - Evaluation runs found more bugs in Terrafy than any review: a TUI crash, a provider cache race, false mocked-plan errors, an over-rated scanner rule that bent the design. Keep running them after every change.
 
+## What practitioners ask for
+
+A survey of the most-reacted open issues of Terraform and OpenTofu and of the tools around them (December 2026) points the same way as the evaluation: the expensive failures are destroys nobody intended, refactors nobody can prove, and plans nobody reads.
+
+- Excluding resources from a plan is the most-reacted open Terraform request ([hashicorp/terraform#2253](https://github.com/hashicorp/terraform/issues/2253), 2105 reactions), globs in `-target` follow ([#2182](https://github.com/hashicorp/terraform/issues/2182), 762).
+- `prevent_destroy` stops nothing once its resource block is deleted ([#17599](https://github.com/hashicorp/terraform/issues/17599), 194).
+- Big root modules ("Terraliths") are hard to split: [opentofu/opentofu#931](https://github.com/opentofu/opentofu/issues/931) (207) and [#2860](https://github.com/opentofu/opentofu/issues/2860) (115).
+- Importing when an object exists and creating it otherwise ([hashicorp/terraform#33633](https://github.com/hashicorp/terraform/issues/33633), 206).
+- After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies with lock files ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)).
+- Least-privilege roles for the pipeline that applies a module come from static analysis ([pike](https://github.com/JamesWoolfenden/pike)) or recorded calls ([iamlive](https://github.com/iann0036/iamlive)); neither proves the role is enough.
+
 ## Next steps, ranked
 
-### 1. Plans explained by their cause
-**Bottleneck:** Agent-written infrastructure changes are larger than human ones, and big plans are where reviews stop reading. A plan lists what changes, not why.
+### 1. Exclusions and globs for targeted plans
+**Bottleneck:** Planning everything except one broken or slow part of a root module needs a hand-written list of `-target` flags, and a target pulls in what it depends on.
 
-**Build:** Group each plan's changes by the diff hunk that causes them (through references: a changed variable default, a module input, a resource block), list first the changes no hunk explains (drift, new provider defaults), and post that in `terrafy review`.
+**Build:** `terrafy plan --exclude` and glob targets for `terrafy plan` and `tf_plan`: Terrafy expands them against the configuration and the state into `-target` flags, leaves out what depends on an excluded object, and says what that was.
 
-### 2. Splitting big states
+### 2. Virtual plans in reviews
+**Bottleneck:** `terrafy review` shows the gate, the destroy risks and the interface checks of a branch, but not what it does to each object unless someone runs a real plan with credentials.
+
+**Build:** The virtual plan of every changed root module in the review comment, grouped by cause, and a warning when a branch changes or removes an output that another root module of the repository reads through `terraform_remote_state`.
+
+### 3. Splitting big states
 **Bottleneck:** States with hundreds of resources plan slowly and make every change risky; the guides advise splitting by how often things change and by stateful against stateless.
 
-**Build:** A `/split` command that proposes the split, writes `removed` blocks with `destroy = false` and `import` blocks for the new root modules, and plans both sides offline against a copy of the state until both show no changes. The user applies.
+**Build:** A `/split` command that proposes the split, writes `removed` blocks with `destroy = false` and `import` blocks for the new root modules, and proves both sides with virtual plans and offline plans against a copy of the state until both show no changes. The user applies.
 
-### 3. Brownfield evaluation with real state
+### 4. Deployment roles proven in the sandbox
+**Bottleneck:** The role a pipeline needs to apply a module is guessed, then widened until the apply works.
+
+**Build:** Record the AWS calls of a sandbox apply and destroy, write the role's policy from them with action names checked against the service reference, and keep it next to the module.
+
+### 5. Pinned dependencies
+**Bottleneck:** Module sources follow tags or branches, and lock files often hold one platform only.
+
+**Build:** `terrafy pin` pins git module sources to commits and registry modules to exact versions, and completes lock files for every platform the team uses; the gate notes unpinned sources.
+
+### 6. Drift with its author
+**Bottleneck:** `terrafy drift` says what changed outside Terraform, not who changed it or how.
+
+**Build:** Look up each drifted object in CloudTrail, the Azure Activity Log or the Google Cloud audit logs (read-only), name who changed it, when and through what (console, CLI, API), and open a pull request that adopts the change when that is the right fix.
+
+### 7. Brownfield evaluation with real state
 **Bottleneck:** Most tasks pass for both variants; the differences show where nobody spells out what a professional does.
 
 **Build:**
 - More state tasks: provider upgrades with state and renames that force replacement (moves across nested modules and module calls from count to for_each are in since rounds 19 and 20).
 - A weaker model next to a strong one: at low reasoning effort the gap grew from SSH alone to 10/10 against 5/10 (round 14); a smaller model would show more. A local model through Ollama works with Terrafy, but none is installed on the evaluation machine yet.
 
-### 4. HCP Terraform runs
+### 8. HCP Terraform runs
 **Bottleneck:** Teams that plan in HCP Terraform, Spacelift or Atlantis see Terrafy's checks only locally.
 
 **Build:** Read the speculative plan of a remote run (HCP API or the HashiCorp Terraform MCP server) into the same plan analysis, and post `terrafy review` next to the runner's plan.
 
-### 5. More emulator tasks
+### 9. More emulator tasks
 **Bottleneck:** One import task runs against real objects; drift and partial imports do not yet.
 
 **Build:** Emulator tasks for drift (an object changed by hand after the setup, to adopt or revert) and for imports into existing modules with `for_each`, checked the same way: the plan against the emulator shows exactly the expected changes.
 
-### 6. Releases
+### 10. Releases
 **Bottleneck:** Releases ship binaries, the GitHub Action and an install script that checks the checksums, but no package manager installs Terrafy yet and the checksums are not signed.
 
 **Build:** A Homebrew tap, signed checksums and a container image published with each release.
 
 ## Done recently
 
+- Virtual plans: `terrafy diff` and `tf_diff` show what a change does to every object without credentials, state or cloud, for every provider, and prove refactors that only move objects.
 - From research into what good Terraform needs (the HashiCorp, Google Cloud and AWS guides, the Azure Verified Modules spec, provider issues and incident reports): a second plan after every sandbox apply finds perpetual diffs; the gate notes secrets the state would hold where the provider offers write-only arguments or ephemeral resources; `tf_test_mutate` and `/test` prove with mutants that tests catch mistakes; `terrafy rehearse` applies a change on top of the deployed base version; `terrafy review` checks a module's interface against its callers and reviews changed tfvars, lock files and tests; a state check catches an older or foreign `terraform.tfstate` before a plan; data-loss and image pinning rules (TFY-AWS-026 to 028); workflow checks for the CI the agent writes (TFY-CI-001 to 007); and a system prompt that asks for all of it from the start.
 - Images: `@diagram.png` in prompts and the read tool show images to the model, so a diagram becomes Terraform.
 - `terrafy upgrade` shows what a provider upgrade breaks before anything changes; background shells for long commands; an install script.
