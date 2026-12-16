@@ -22,6 +22,11 @@ All notable changes to this project are documented here. The format follows
 - Findings the configuration meets in a way the scanner does not know are left out and named: a CloudFront
   distribution with standard logging v2 (`aws_cloudwatch_log_delivery_source`) is no longer reported as without
   logging.
+- `tf_search` finds which resources, data sources and ephemeral resources fit a need, across a provider's whole
+  documentation for the locked version: it ranks pages by name and subcategory, reads the best thirty in parallel,
+  and names the example sections that match with the types they combine. "cloudfront logging v2" finds the
+  distribution's V2 logging example and `aws_cloudwatch_log_delivery`, which the agent had to discover by trial.
+  `terrafy mcp` serves it.
 - Conventions learned from the code reach every session: tag keys and where they come from, `default_tags`, how
   names start, labels in child modules, file layout, variable types and descriptions, version pins, the state
   backend with its key pattern and locking, shared and registry modules, `for_each` or `count`, and KMS keys. Each
