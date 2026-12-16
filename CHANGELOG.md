@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
+  object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
+  the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
+  constraint of module calls (`input.modules[].version`).
 - Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
   trailing commas, Python's `True`/`False`/`None`, a code fence, an object encoded twice) is repaired before the tool
   runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
