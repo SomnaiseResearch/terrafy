@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
   (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
   values. Offline plans against the local state are kept for it, never for `tf_apply`.
+- Three team standards: `require_cmk` requires customer managed KMS keys on AWS data stores (buckets through their
+  encryption configuration), `allowed_module_sources` limits module calls to glob patterns besides local modules, and
+  `protected` names environments (root modules, or workspaces as `dir:workspace`) that `tf_apply` never applies. The
+  gate enforces the first two; the agent reads all three before it writes code.
 - `tf_names` checks globally unique names before an apply fails on them: S3 and Cloud Storage buckets through their
   public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
   through DNS, without credentials. Names come out of the environment's variable files; names the project's local
