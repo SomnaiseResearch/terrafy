@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - A budget: `[cost] max_monthly_increase` and `max_monthly_total`. With Infracost installed, the quality gate prices
   each change of the turn and blocks one over the limits, and otherwise tells the agent what it costs per month;
   `tf_plan` marks a plan over them and `tf_apply` refuses it. An untrusted project may set or lower the limits only.
+- `tf_plan_explain` debugs the last plan of a module: the exact before and after of each attribute, which change forces
+  a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
+  (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
+  values. Offline plans against the local state are kept for it, never for `tf_apply`.
 - Sandbox hygiene: `sandbox_apply` removes leftovers of earlier runs under the configuration's names before the
   apply (they made it fail with "already exists"), keeps what another run kept on purpose, and ends with a destroy
   report: objects still in the run's state, and objects still in the emulator, such as the log group Lambda makes on
