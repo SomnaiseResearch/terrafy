@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/SomnaiseResearch/terrafy/internal/config"
+	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
@@ -50,5 +51,55 @@ func TestStateSecretsOp(t *testing.T) {
 	res := StateTool{E: e}.Run(context.Background(), env, json.RawMessage(`{"op":"secrets"}`))
 	if res.IsError || !strings.Contains(res.Content, "random_password.db result") || strings.Contains(res.Content, "hunter2") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// TestPinCompletesLockFiles runs terraform providers lock for a lock
+// file with checksums of one platform; it downloads the null provider
+// for four platforms: TERRAFY_LOCK_IT=1.
+func TestPinCompletesLockFiles(t *testing.T) {
+	if os.Getenv("TERRAFY_LOCK_IT") == "" {
+		t.Skip("set TERRAFY_LOCK_IT=1 to download provider packages")
+	}
+	bin, err := terraform.Detect(context.Background(), "terraform")
+	if err != nil {
+		t.Skip("terraform not installed")
+	}
+	root := t.TempDir()
+	src := "terraform {\n  required_providers {\n    null = {\n      source  = \"hashicorp/null\"\n      version = \"3.2.4\"\n    }\n  }\n}\n\nresource \"null_resource\" \"x\" {}\n"
+	if err := os.WriteFile(filepath.Join(root, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(root, t.TempDir(), config.Defaults(), bin)
+	if out, err := e.Runner.Init(context.Background(), root, false, false, nil); err != nil || out.ExitCode != 0 {
+		t.Fatalf("init: %v", err)
+	}
+	// Keep only this platform's h1 checksum, as a lock file written
+	// through a plugin cache or a mirror has it.
+	lock := filepath.Join(root, ".terraform.lock.hcl")
+	data, _ := os.ReadFile(lock)
+	var kept []string
+	h1 := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "\"zh:") || (strings.HasPrefix(trimmed, "\"h1:") && h1) {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "\"h1:") {
+			h1 = true
+		}
+		kept = append(kept, line)
+	}
+	if err := os.WriteFile(lock, []byte(strings.Join(kept, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := &tools.Env{Root: root, WorkDir: root, OutputLimit: 1 << 20}
+	res := PinTool{E: e}.Run(context.Background(), env, json.RawMessage(`{}`))
+	if res.IsError || !strings.Contains(res.Content, "added the checksums of linux_amd64") {
+		t.Fatalf("%+v", res)
+	}
+	data, _ = os.ReadFile(lock)
+	if n := strings.Count(string(data), "\"h1:"); n < 4 {
+		t.Fatalf("%d h1 checksums:\n%s", n, data)
 	}
 }

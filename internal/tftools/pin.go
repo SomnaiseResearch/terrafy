@@ -20,7 +20,8 @@ func (PinTool) Description() string {
 	return "Pin what root modules depend on, so the next init cannot pull other code: git module sources on a tag or branch get the " +
 		"commit (git ls-remote; annotated tags resolve to their commit), registry modules with a version range get the exact version " +
 		"init installed or the newest match, each with a comment that says what it followed. Child modules keep their ranges. Also " +
-		"lists lock files with checksums for one platform only. check=true only reports. Use it after adding module calls to a root " +
+		"completes lock files that hold checksums for one platform only (terraform providers lock for linux and darwin, amd64 and arm64), " +
+		"so CI on another platform does not fail. check=true only reports. Use it after adding module calls to a root " +
 		"module, and when the gate notes a module that follows a git tag."
 }
 func (PinTool) Schema() json.RawMessage {
@@ -75,15 +76,17 @@ func (t PinTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 	for _, s := range plan.Skipped {
 		fmt.Fprintf(&b, "cannot pin %s\n", s)
 	}
-	for _, l := range plan.Locks {
-		fmt.Fprintf(&b, "%s has checksums for one platform only (%s): run terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64 there\n",
-			l.File, strings.Join(l.Providers, ", "))
+	lockArgs := []string{"providers", "lock", "-platform=linux_amd64", "-platform=linux_arm64", "-platform=darwin_amd64", "-platform=darwin_arm64"}
+	if in.Check || t.E.Runner.Bin == nil {
+		for _, l := range plan.Locks {
+			fmt.Fprintf(&b, "%s has checksums for one platform only (%s): terraform %s there adds the others\n", l.File, strings.Join(l.Providers, ", "), strings.Join(lockArgs, " "))
+		}
 	}
 	if len(plan.Changes) == 0 && len(plan.Skipped) == 0 && len(plan.Locks) == 0 {
 		return &tools.Result{Content: fmt.Sprintf("Everything is pinned: %d module source(s) follow a commit or an exact version.", plan.Pinned), Summary: "all pinned"}
 	}
-	if in.Check || len(plan.Changes) == 0 {
-		return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("%d to pin", len(plan.Changes))}
+	if in.Check {
+		return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("%d to pin", len(plan.Changes)+len(plan.Locks))}
 	}
 	var changed []string
 	for _, c := range plan.Changes {
@@ -93,11 +96,38 @@ func (t PinTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 		}
 		changed = append(changed, path)
 	}
-	if err := terraform.ApplyPins(ws.Root, plan.Changes); err != nil {
-		return tools.Errorf("%v", err)
+	if len(plan.Changes) > 0 {
+		if err := terraform.ApplyPins(ws.Root, plan.Changes); err != nil {
+			return tools.Errorf("%v", err)
+		}
+	}
+	// Lock files with checksums of one platform make CI on another fail:
+	// add the checksums of the four common ones.
+	fixedLocks := 0
+	if t.E.Runner.Bin != nil {
+		for _, l := range plan.Locks {
+			path := filepath.Join(ws.Root, filepath.FromSlash(l.File))
+			if env.Checkpoints != nil {
+				env.Checkpoints.Snapshot(path)
+			}
+			out, err := t.E.Runner.Run(ctx, filepath.Dir(path), lockArgs, terraform.RunOptions{OnOutput: progressFn(env)})
+			if err != nil || out == nil || out.ExitCode != 0 {
+				msg := "failed"
+				if out != nil {
+					msg = tail(tools.StripANSI(out.Combined()), 400)
+				} else if err != nil {
+					msg = err.Error()
+				}
+				fmt.Fprintf(&b, "%s: adding the checksums of the other platforms failed: %s\n", l.File, strings.TrimSpace(msg))
+				continue
+			}
+			fixedLocks++
+			changed = append(changed, path)
+			fmt.Fprintf(&b, "%s: added the checksums of linux_amd64, linux_arm64, darwin_amd64 and darwin_arm64 for %s\n", l.File, strings.Join(l.Providers, ", "))
+		}
 	}
 	t.E.Invalidate()
-	return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("pinned %d module source(s)", len(plan.Changes)), Changed: dedupe(changed)}
+	return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("pinned %d module source(s), %d lock file(s) completed", len(plan.Changes), fixedLocks), Changed: dedupe(changed)}
 }
 
 func dedupe(list []string) []string {
