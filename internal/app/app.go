@@ -327,10 +327,13 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		GateRounds:      cfg.Gate.MaxRounds,
 		SessionID:       a.Session.ID,
 		ContextMode:     contextMode(cfg),
+		ToolMode:        cfg.Context.Tools,
 	}, emit)
 	if contextMode(cfg) == agent.ContextSelf {
 		a.Tools.Add(a.Agent.ContextTool())
 	}
+	// Offered only when the model's context is small (see context.tools).
+	a.Tools.Add(a.Agent.ToolSearchTool())
 	if !o.Bare {
 		a.Tools.Add(TaskTool{App: a})
 	}

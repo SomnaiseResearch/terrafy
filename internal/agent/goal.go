@@ -104,7 +104,7 @@ func (a *Agent) checkGoal(ctx context.Context, g *Goal) (GoalVerdict, error) {
 		Model:        opts.Model.ID,
 		System:       opts.System,
 		Messages:     msgs,
-		Tools:        opts.Tools.Specs(opts.ToolFilter),
+		Tools:        opts.Tools.Specs(a.offeredNow()),
 		MaxTokens:    4000,
 		Effort:       opts.Effort,
 		ShowThinking: opts.ShowThinking,

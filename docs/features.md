@@ -79,7 +79,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **A guide for every project.** `terrafy init` collects facts from the files (modules, backends, versions, conventions, tooling) and writes an `AGENTS.md` that Terrafy and other coding agents follow.
 - **Every model, your choice.** There is no default model: Terrafy offers every model your keys and local servers have, and you choose (`terrafy models` lists them).
   - Anthropic, OpenAI, DeepSeek, Gemini, Mistral, OpenRouter, Groq, xAI, Together, Fireworks, Cerebras, Moonshot AI, Z.ai, Qwen, MiniMax, Hugging Face, DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, and any endpoint that speaks the OpenAI or Anthropic protocol.
-  - Local models through Ollama, LM Studio or vLLM. Tool calls that smaller models break (raw newlines in strings, trailing commas, calls written as text) are repaired instead of failing.
+  - Local models through Ollama, LM Studio or vLLM. Tool calls that smaller models break (raw newlines in strings, trailing commas, calls written as text) are repaired instead of failing, and a model with a small context window gets the core tools and loads others with `tool_search`, so the tool schemas do not fill its context.
 - **Extensible.**
   - 23 built-in Terraform skills and custom slash commands.
   - Hooks compatible with Claude Code.

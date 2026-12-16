@@ -49,7 +49,7 @@ func (a *Agent) Compact(ctx context.Context, instructions string) error {
 		Model:        opts.Model.ID,
 		System:       opts.System,
 		Messages:     msgs,
-		Tools:        opts.Tools.Specs(opts.ToolFilter),
+		Tools:        opts.Tools.Specs(a.offeredNow()),
 		MaxTokens:    16000,
 		Effort:       opts.Effort,
 		ShowThinking: opts.ShowThinking,

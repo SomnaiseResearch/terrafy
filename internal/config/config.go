@@ -331,6 +331,10 @@ type Context struct {
 	CompactAt float64 `toml:"compact_at" json:"compact_at"`
 	// ToolOutputLimit is the maximum characters of one tool result.
 	ToolOutputLimit int `toml:"tool_output_limit" json:"tool_output_limit"`
+	// Tools is "auto" (default): a model whose context window is below
+	// 48,000 tokens gets the core tools and loads others with tool_search;
+	// "all" offers every tool, "core" always only the core ones.
+	Tools string `toml:"tools" json:"tools,omitempty"`
 }
 
 // Defaults returns the built-in configuration.
