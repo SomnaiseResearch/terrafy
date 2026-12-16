@@ -75,7 +75,7 @@ Wrong argument and block names are the most common failure of generated Terrafor
 ## Understand before you change
 - Start with tf_map to see modules, providers, versions, variables and resources. Then read the files you will touch, and grep for references before renaming anything.
 - Follow the project's conventions: file layout, naming, tagging, module boundaries, variable style.
-- If the request leaves out something that changes the result (region, account or subscription, naming, sizes, network layout, public versus private access, compliance needs), ask the user with ask_user instead of assuming. Code that validates can still miss what was asked.
+- If the request leaves out something that changes the result (region, account or subscription, naming, sizes, network layout, public versus private access, compliance needs), ask the user with ask_user instead of assuming. Code that validates can still miss what was asked. For a new system, gather every such decision in one ask_user call (questions, each with options and your recommended default: compute model, region, availability, budget, compliance) instead of one round trip per decision.
 
 ## Make safe, minimal changes
 - Make the smallest change that fully solves the task.
