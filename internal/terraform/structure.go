@@ -78,7 +78,7 @@ func CheckStructure(m *Module, child bool) []StructureIssue {
 			add(c.File, c.Line, "module-pin", fmt.Sprintf("module %q comes from git without ?ref=; pin a tag or commit", c.Name))
 		case !child && gitSrc.MatchString(src):
 			if _, ref, ok := gitSource(src); ok && !shaRE.MatchString(ref) {
-				add(c.File, c.Line, "module-pin", fmt.Sprintf("module %q follows git ref %s, which can move to other code; pin the commit (terrafy pin)", c.Name, ref))
+				add(c.File, c.Line, "module-pin", fmt.Sprintf("module %q follows git ref %s, which can move to other code; pin the commit (tf_pin)", c.Name, ref))
 			}
 		}
 	}
