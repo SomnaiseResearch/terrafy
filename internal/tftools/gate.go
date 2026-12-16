@@ -346,6 +346,13 @@ func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Even
 			pass = false
 		}
 	}
+	// The root modules that read a changed root module's state.
+	if text, ok := g.checkStateReaders(dirs); text != "" {
+		report.WriteString(text)
+		if !ok {
+			pass = false
+		}
+	}
 	return report.String(), pass
 }
 
@@ -566,6 +573,17 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					found = append(found, gateFinding{false, "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
 				}
 			}
+		}
+	}
+
+	// 2d. Team standards: required tags and allowed regions, blocking.
+	if m != nil && ctx.Err() == nil {
+		if std := g.standardsFindings(ctx, dir, m, files); len(std) > 0 {
+			found = append(found, std...)
+			stage("standards", "fail", fmt.Sprintf("%d violation(s)", len(std)))
+		} else if len(g.E.Cfg.Standards.RequiredTags)+len(g.E.Cfg.Standards.AllowedRegions) > 0 {
+			stage("standards", "pass", "")
+			passed = append(passed, "team standards")
 		}
 	}
 

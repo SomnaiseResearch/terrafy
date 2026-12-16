@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"github.com/SomnaiseResearch/terrafy/internal/agent"
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 )
@@ -130,4 +133,91 @@ func (g *Gate) checkCallers(ctx context.Context, changed []string, emit func(age
 		stage("fail", fmt.Sprintf("%d to fix in root modules that use the change", blocking))
 	}
 	return b.String(), pass
+}
+
+// checkStateReaders checks the root modules whose state other root
+// modules read (terraform_remote_state, tfe_outputs): an output the
+// change removes that a reader still uses blocks, since the reader's next
+// plan fails; a reader that uses an output the change adds must be
+// applied after it, which the agent should tell the user.
+func (g *Gate) checkStateReaders(changed []string) (string, bool) {
+	if g.Review {
+		return "", true
+	}
+	ws, err := terraform.Scan(g.E.Root)
+	if err != nil {
+		return "", true
+	}
+	var tree map[string][]byte
+	if g.Env != nil && g.Env.Checkpoints != nil {
+		tree, _ = g.Env.Checkpoints.Tree()
+	}
+	var b strings.Builder
+	pass := true
+	for _, d := range changed {
+		dir, err := filepath.Abs(d)
+		if err != nil {
+			continue
+		}
+		m := ws.Find(dir)
+		if m == nil || !m.Root {
+			continue
+		}
+		readers := ws.ReadersOf(dir)
+		if len(readers) == 0 {
+			continue
+		}
+		now := map[string]bool{}
+		for _, o := range m.Outputs {
+			now[o.Name] = true
+		}
+		before := outputsAt(tree, dir)
+		rel := g.Env.Rel(dir)
+		var lines []string
+		for _, r := range readers {
+			for _, o := range r.Outputs {
+				switch {
+				case !now[o] && before[o]:
+					pass = false
+					lines = append(lines, fmt.Sprintf("  MUST FIX: %s reads output %q of %s through %s; this change removes it, so the next plan of %s fails. Keep the output until no reader uses it, or change %s in the same change.",
+						g.Env.Rel(r.Dir), o, rel, r.Address, g.Env.Rel(r.Dir), g.Env.Rel(r.Dir)))
+				case now[o] && before != nil && !before[o]:
+					lines = append(lines, fmt.Sprintf("  note: %s reads the new output %q of %s through %s: apply %s first, then %s, and tell the user the order.",
+						g.Env.Rel(r.Dir), o, rel, r.Address, rel, g.Env.Rel(r.Dir)))
+				}
+			}
+		}
+		if len(lines) > 0 {
+			fmt.Fprintf(&b, "Root modules that read the state of %s:\n%s\n", rel, strings.Join(lines, "\n"))
+		}
+	}
+	return b.String(), pass
+}
+
+// outputsAt returns the outputs a module declared in the turn's snapshot,
+// or nil without one.
+func outputsAt(tree map[string][]byte, dir string) map[string]bool {
+	if tree == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for path, data := range tree {
+		if filepath.Dir(path) != filepath.Clean(dir) || !strings.HasSuffix(path, ".tf") {
+			continue
+		}
+		f, diags := hclsyntax.ParseConfig(data, filepath.Base(path), hcl.InitialPos)
+		if diags.HasErrors() {
+			continue
+		}
+		body, ok := f.Body.(*hclsyntax.Body)
+		if !ok {
+			continue
+		}
+		for _, blk := range body.Blocks {
+			if blk.Type == "output" && len(blk.Labels) == 1 {
+				out[blk.Labels[0]] = true
+			}
+		}
+	}
+	return out
 }

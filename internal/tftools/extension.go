@@ -66,6 +66,7 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	a.SetGate(gate)
 	a.Facts.Scanners = scan.Installed()
 	in.Credentials = CredentialsLine()
+	in.Standards = StandardsLines(e.Cfg.Standards)
 	in.MainCloud = CloudName(a.Cfg.Cloud.Main)
 	ws := e.Workspace()
 	if len(ws.Modules) > 0 {
