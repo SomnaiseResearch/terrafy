@@ -106,6 +106,130 @@ type Gate struct {
 	riskSeen  map[string]bool            // module dir + address -> destroy risk reported before
 }
 
+// virtualPlan plans the module against the project as the turn found it
+// (the turn's snapshot of the Terraform files), or returns nil when that
+// is not possible: no snapshot, a module new in this turn, a review,
+// Terraform before 1.11, or a base that does not plan with mocks. The
+// mocked plan of the module alone runs then.
+func (g *Gate) virtualPlan(ctx context.Context, dir string) *terraform.VirtualPlan {
+	if g.Review || g.Env == nil || g.Env.Checkpoints == nil || g.E.Runner.Bin == nil || g.E.Runner.Bin.IsTofu() {
+		return nil
+	}
+	tree, ok := g.Env.Checkpoints.Tree()
+	if !ok {
+		return nil
+	}
+	existed := false
+	for path := range tree {
+		if filepath.Dir(path) == filepath.Clean(dir) && strings.HasSuffix(path, ".tf") {
+			existed = true
+			break
+		}
+	}
+	rel, err := filepath.Rel(g.E.Root, dir)
+	if !existed || err != nil || strings.HasPrefix(rel, "..") {
+		return nil
+	}
+	baseRoot, err := os.MkdirTemp("", "terrafy-gate-base-")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(baseRoot)
+	if copyProject(g.E.Root, baseRoot) != nil || restoreTree(baseRoot, g.E.Root, tree) != nil {
+		return nil
+	}
+	vp, err := g.E.Runner.VirtualPlan(ctx, terraform.VirtualPlanOptions{HeadRoot: g.E.Root, BaseRoot: baseRoot, Module: rel})
+	if err != nil {
+		return nil
+	}
+	if vp.Plan == nil {
+		for _, e := range vp.Errors {
+			if !strings.HasPrefix(e, "base version: ") {
+				return vp // the change itself does not plan: report that
+			}
+		}
+		return nil // the module as the turn found it did not plan with mocks
+	}
+	return vp
+}
+
+// virtualFindings turns a virtual plan into what the agent must hear:
+// replacements the real provider forces and destroys of objects whose
+// prevent_destroy went with their block block once; a summary of what
+// the change does to existing objects is a note, so the agent can check
+// it against what was asked.
+func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFinding {
+	var out []gateFinding
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.riskSeen == nil {
+		g.riskSeen = map[string]bool{}
+	}
+	once := func(addr, text string) {
+		key := dir + "\x00virtual\x00" + addr
+		if g.riskSeen[key] {
+			out = append(out, gateFinding{false, text + " Kept after the warning, so it is treated as intended: say so in your answer."})
+			return
+		}
+		g.riskSeen[key] = true
+		out = append(out, gateFinding{true, text + " If that is intended (the user asked for it), keep the change and say so in your answer."})
+	}
+	var changed []string
+	for _, o := range vp.Objects {
+		switch {
+		case o.Action == "replace":
+			text := "replace: the change replaces " + o.Address
+			if why := firstNote(o.Notes); strings.HasPrefix(why, "the provider replaces it: ") {
+				text += " (" + strings.TrimPrefix(why, "the provider replaces it: ") + ")"
+			}
+			text += "."
+			if o.Risk == "critical" {
+				text += " It holds data, which a replacement loses."
+			}
+			once(o.Address, text)
+		case o.Action == "delete" && strings.Contains(firstNote(o.Notes), "prevent_destroy"):
+			once(o.Address, "destroy: "+o.Address+" had prevent_destroy = true when the turn began; with its block removed, nothing stops its destroy.")
+		}
+		if o.Action == "update" || o.Action == "replace" {
+			var paths []string
+			for i, a := range o.Attributes {
+				if i == 4 {
+					paths = append(paths, "...")
+					break
+				}
+				paths = append(paths, a.Path)
+			}
+			changed = append(changed, fmt.Sprintf("%s %s (%s)", o.Action, o.Address, strings.Join(paths, ", ")))
+		}
+	}
+	if len(changed) > 0 {
+		if len(changed) > 8 {
+			changed = append(changed[:8:8], fmt.Sprintf("and %d more", len(changed)-8))
+		}
+		out = append(out, gateFinding{false, "what the change does to existing objects (virtual plan against the start of this turn: " + vp.Counts() + "): " +
+			strings.Join(changed, "; ") + ". Check that this is what was asked."})
+	}
+	return out
+}
+
+// moveFrom is the from address of a moved block suggestion.
+func moveFrom(hint string) string {
+	f := strings.Fields(hint)
+	for i := 0; i+2 < len(f); i++ {
+		if f[i] == "from" && f[i+1] == "=" {
+			return f[i+2]
+		}
+	}
+	return ""
+}
+
+func firstNote(notes []string) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	return notes[0]
+}
+
 // compareRound records this round's scanner findings for dir and returns
 // which of them are new since the previous check of the same files, and
 // how many earlier findings are gone. Fixes that trade one finding for
@@ -334,8 +458,42 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	// 2b. Offline plan with mocked providers: catches what validate cannot
 	// (for_each over unknown values, index errors, preconditions) without
 	// credentials. Runs only when validate passed.
+	// When the module existed as the turn began, the plan is a virtual
+	// plan: the module as the turn found it is applied with mocks and the
+	// change planned on top. It checks the same, and it also shows what
+	// the change does to the objects that existed.
+	var vp *terraform.VirtualPlan
 	if cfg.MockPlan != "off" && g.E.Runner.Bin != nil && m != nil && validated && ctx.Err() == nil {
 		stage("plan", "running", "mocked providers")
+		vp = g.virtualPlan(ctx, dir)
+	}
+	if vp != nil {
+		var headErrors []string
+		for _, e := range vp.Errors {
+			if !strings.HasPrefix(e, "base version: ") {
+				headErrors = append(headErrors, e)
+			}
+		}
+		if len(headErrors) > 0 {
+			stage("plan", "fail", fmt.Sprintf("%d error(s)", len(headErrors)))
+			for _, e := range headErrors {
+				block := cfg.MockPlan == "block" || mockTypeErrorRE.MatchString(e)
+				text := "plan (mocked providers): " + e
+				if !block {
+					text += " (an offline plan with mock values: check whether this is a real problem before changing code)"
+				}
+				found = append(found, gateFinding{block, text})
+			}
+		} else {
+			stage("plan", "pass", vp.Counts())
+			passed = append(passed, "plan (mocked providers)")
+		}
+		found = append(found, g.virtualFindings(dir, vp)...)
+		if !vp.Changes() && len(vp.Objects) > 0 {
+			passed = append(passed, fmt.Sprintf("refactor proven: %s, nothing else changes", vp.Counts()))
+		}
+	}
+	if vp == nil && cfg.MockPlan != "off" && g.E.Runner.Bin != nil && m != nil && validated && ctx.Err() == nil {
 		mp := terraform.MockPlan(ctx, g.E.Runner, g.E.Root, dir, m)
 		switch {
 		case !mp.Ran:
@@ -371,6 +529,23 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			found = append(found, risks...)
 			if blocking > 0 {
 				stage("plan", "fail", fmt.Sprintf("%d existing object(s) would be destroyed or replaced", len(risks)))
+			}
+		}
+		// Moved blocks the virtual plan suggests, unless the destroy
+		// check already named the object.
+		if vp != nil {
+			for _, h := range vp.MoveHints {
+				from := moveFrom(h)
+				named := false
+				for _, f := range found {
+					if from != "" && strings.Contains(f.text, from) {
+						named = true
+						break
+					}
+				}
+				if !named {
+					found = append(found, gateFinding{false, "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
+				}
 			}
 		}
 	}
