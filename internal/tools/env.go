@@ -377,6 +377,26 @@ func (c *Checkpoints) OriginalsIn(dir string) map[string]*string {
 	return out
 }
 
+// Originals returns every file changed in the current turn with its
+// content from before the change (nil: the file did not exist).
+func (c *Checkpoints) Originals() map[string]*string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]*string{}
+	if len(c.turns) == 0 {
+		return out
+	}
+	for path, data := range c.turns[len(c.turns)-1] {
+		if data == nil {
+			out[path] = nil
+			continue
+		}
+		s := string(*data)
+		out[path] = &s
+	}
+	return out
+}
+
 // Original returns a file's content from before its first change in the
 // current turn. tracked is false when the file was not changed this turn.
 func (c *Checkpoints) Original(abs string) (content string, existed, tracked bool) {
