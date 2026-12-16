@@ -207,7 +207,7 @@ func secretFix(mode, typ string, path []any, loaded map[string]Loaded) string {
 		if mode == "managed" {
 			if sch := l.Schema.ResourceSchemas[typ]; sch != nil && sch.Block != nil {
 				if twin := sch.Block.Attributes[top+"_wo"]; twin != nil && twin.WriteOnly {
-					fix := fmt.Sprintf("use the write-only argument %s_wo, which Terraform never stores (Terraform 1.11 or later)", top)
+					fix := fmt.Sprintf("use the write-only argument %s_wo, which Terraform never stores (Terraform 1.11 or later; tf_write_only rewrites it)", top)
 					if sch.Block.Attributes[top+"_wo_version"] != nil {
 						fix += fmt.Sprintf(", with %s_wo_version to change it", top)
 					}

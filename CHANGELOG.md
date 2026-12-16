@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 - `tf_module_docs` writes a module's reference into its README.md: requirements, providers, module calls, resources,
   inputs, outputs and a Mermaid dependency diagram, between terraform-docs' markers so the rest of the README stays.
   The module-authoring skill runs it before a module is done.
+- `tf_write_only` moves secrets into write-only arguments: every argument with a write-only twin in the locked
+  provider's schema is rewritten with its `_wo_version`, and variables used only there become `ephemeral`; what still
+  holds a secret (a `random_password` result, a variable an output reads) is named. `tf_state` op=secrets points at it.
 - `tf_upgrade` checks every module that uses the provider when no module is named, lists the deprecations a module
   has already next to the new ones, and reads the provider's changelog between the versions: every breaking
   change, and the notes, bug fixes and enhancements that name a resource or data source type in use.

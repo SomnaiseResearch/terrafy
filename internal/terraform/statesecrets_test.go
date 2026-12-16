@@ -62,7 +62,7 @@ func TestStateSecrets(t *testing.T) {
 	}
 	text := strings.Join(got, "\n")
 	for _, want := range []string{
-		`aws_db_instance.main password | use the write-only argument password_wo, which Terraform never stores (Terraform 1.11 or later), with password_wo_version to change it`,
+		`aws_db_instance.main password | use the write-only argument password_wo, which Terraform never stores (Terraform 1.11 or later; tf_write_only rewrites it), with password_wo_version to change it`,
 		`module.app.data.aws_secretsmanager_secret_version.api secret_string | read it with ephemeral "aws_secretsmanager_secret_version"`,
 		`module.app.data.aws_secretsmanager_secret_version.api versions[0].secret`,
 		`output.db_password  | root module outputs are stored in the state`,
