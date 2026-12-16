@@ -205,6 +205,22 @@ Also left out because they depend on an excluded resource: aws_route53_record.ap
 Exclusions name resources or modules and take globs (`aws_instance.*`, `module.*.aws_s3_bucket.logs`); `--target` takes globs too. Objects only the state has, whose configuration was removed, stay in the plan unless an exclusion names them. A targeted plan is partial, so plan everything before an apply.
 `terrafy review` adds a virtual plan for every root module the branch changes, directly or through a module it calls (at most three by default, `--virtual-plans` changes that), and names the root modules that read a changed module's state through `terraform_remote_state` or `tfe_outputs`: a branch that removes an output they read blocks the review, and a changed value is pointed out.
 
+## Split a big state
+
+A root module with hundreds of resources plans slowly and makes every change risky; the guides advise splitting by how often things change and stateful against stateless. `terrafy split` moves resources and module calls (globs allowed) into a new root module:
+
+```sh
+terrafy split envs/prod --move aws_vpc.main --move 'aws_subnet.*' --to envs/network          # show the plan and the proof
+terrafy split envs/prod --move module.db --to envs/db --state state.json --write             # write it
+```
+
+- The data sources, locals and variables the moved blocks use come along, with their values from `terraform.tfvars`.
+- Values that cross between the two become outputs on one side and `terraform_remote_state` reads on the other; outputs that only read moved objects move along. A split where each side would read the other is refused with what crosses, since two states that read each other can never be applied one after the other.
+- The old root gets `removed` blocks with `destroy = false` (Terraform 1.7 or later); the new one gets `import` blocks for every instance in the state, by resource identity where the provider records one (Terraform 1.12 or later; the AWS provider 6 does for many types), else by ID, and a backend with its own key.
+- Then the split is proven in a scratch copy: both root modules validate, and with a state (the module's `terraform.tfstate`, or `terraform state pull` output with `--state`) the state is split in two and each half is planned offline, which must change nothing (AWS; nothing reaches a cloud).
+
+Without `--write` nothing changes. The summary says which root to apply first: the one that writes the outputs the other reads. The agent uses the same through `tf_split`.
+
 ## Explain a plan
 
 A plan lists what changes, not why. `terrafy explain plan.json --base origin/main` reads a plan (`terraform show -json tfplan`) and the branch's change, and groups the plan's changes by their cause: a resource block the branch changed, a variable or local value they use (also through other locals or a `.tfvars` file), the inputs of a module call, or a local module's source. What no part of the branch explains comes first: drift, a new provider default or an upstream module version.
@@ -292,6 +308,7 @@ terrafy pin --check                           # module sources on a tag or a ver
 terrafy plan envs/prod --exclude module.legacy  # everything else, with -target; what depends on module.legacy is left out and named
 terrafy plan --target 'module.*.aws_s3_bucket.logs'  # globs in targets
 terrafy iam envs/dev --out policies           # plan, apply and destroy roles recorded in the sandbox
+terrafy split envs/prod --move module.db --to envs/db   # split a state, proven to change nothing
 terrafy graph modules/network                 # dependency tree of a module
 terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
 terrafy import discover --types aws_s3_bucket,aws_dynamodb_table --out imports.tf   # import blocks for existing objects
