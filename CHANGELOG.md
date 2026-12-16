@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
   (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
   values. Offline plans against the local state are kept for it, never for `tf_apply`.
+- Sandbox hygiene: `sandbox_apply` removes leftovers of earlier runs under the configuration's names before the
+  apply (they made it fail with "already exists"), keeps what another run kept on purpose, and ends with a destroy
+  report: objects still in the run's state, and objects still in the emulator, such as the log group Lambda makes on
+  its first invocation, which it removes.
 - `tf_iam_simulate`, an offline IAM simulator: whether a role or user of the module may do an action on a resource,
   from identity policies, groups, the permissions boundary, resource policies, Lambda permissions and KMS key policies,
   with values only apply knows kept as holes (allowed, conditional, explicit-deny, denied or unknown, with the deciding
