@@ -609,6 +609,10 @@ var pureFunctions = map[string]function.Function{
 	"can":        tryfunc.CanFunc,
 }
 
+// Functions returns the side-effect free functions the static evaluation
+// offers, for other static evaluators. Callers must not change the map.
+func Functions() map[string]function.Function { return pureFunctions }
+
 func appendUnique(list []string, s string) []string {
 	for _, x := range list {
 		if x == s {

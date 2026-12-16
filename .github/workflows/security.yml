@@ -94,8 +94,8 @@ jobs:
         with:
           scan-type: config
           scan-ref: .
-          # Deliberately insecure Terraform that the policy pack and the plan analysis are tested against.
-          skip-dirs: internal/policy/testdata,internal/terraform/testdata
+          # Deliberately insecure Terraform that the policy pack, the plan analysis and the IAM simulation are tested against.
+          skip-dirs: internal/policy/testdata,internal/terraform/testdata,internal/iamsim/testdata
           severity: HIGH,CRITICAL
           format: table
           exit-code: "1"

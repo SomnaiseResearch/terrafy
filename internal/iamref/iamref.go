@@ -552,3 +552,38 @@ func (r *Ref) Lookup(ctx context.Context, prefix, match string, operations []str
 	}
 	return b.String(), nil
 }
+
+// Expand returns the actions a pattern with wildcards covers, such as
+// s3:Get* or s3:*, with their access levels, sorted by name. It covers
+// one service; a pattern for every service returns nothing.
+func (r *Ref) Expand(ctx context.Context, pattern string) ([]Action, error) {
+	prefix, name, ok := strings.Cut(pattern, ":")
+	if !ok || strings.ContainsAny(prefix, "*?") {
+		return nil, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.loadIndex(ctx); err != nil {
+		return nil, err
+	}
+	svc, err := r.service(ctx, strings.ToLower(prefix))
+	if err != nil || svc == nil {
+		return nil, err
+	}
+	expr := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(strings.ToLower(name)))
+	re, err := regexp.Compile("^" + expr + "$")
+	if err != nil {
+		return nil, err
+	}
+	var out []Action
+	for lower, canonical := range svc.actions {
+		if !re.MatchString(lower) {
+			continue
+		}
+		a := svc.details[lower]
+		a.Name = svc.Prefix + ":" + canonical
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
