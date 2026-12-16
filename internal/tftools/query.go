@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
+	"github.com/SomnaiseResearch/terrafy/internal/textsafe"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
@@ -43,10 +44,13 @@ func (t QueryTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Action{}, err
 	}
-	a := tools.Action{Tool: "tf_query", Kind: tools.KindRead, Risk: tools.RiskNormal, Summary: "Query the deployed objects", RuleHint: "tf_query",
-		Reasons: []string{"reads local Terraform states, with sensitive values masked"}}
+	// Local states are read through the mask, which shows no more than
+	// the code and the variable files do: no approval. A remote state
+	// needs the user's credentials.
+	a := tools.Action{Tool: "tf_query", Kind: tools.KindRead, Risk: tools.RiskSafe, Summary: "Query the deployed objects", RuleHint: "tf_query",
+		Reasons: []string{"reads local Terraform states, with secret values masked"}}
 	if in.Remote {
-		a.Kind = tools.KindExecute
+		a.Kind, a.Risk = tools.KindExecute, tools.RiskNormal
 		a.Reasons = append(a.Reasons, "pulls remote states with your credentials (read-only)")
 	}
 	return a, nil
@@ -87,6 +91,7 @@ func (t QueryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 			}
 		}
 	}
+	ws := t.E.Workspace()
 	opts := terraform.QueryOptions{Type: in.Type, Address: in.Address, Attributes: in.Attributes, Contains: in.Contains, Data: in.Data}
 	var b strings.Builder
 	total, roots := 0, 0
@@ -129,7 +134,15 @@ func (t QueryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 			if len(h.Matched) > 0 {
 				matched = " (matches in " + strings.Join(h.Matched, ", ") + ")"
 			}
-			fmt.Fprintf(&b, "  %s%s %s\n", h.Address, matched, line)
+			at := ""
+			if loc, ok := terraform.Locate(ws, dir, h.Address); ok {
+				if loc.File != "" {
+					at = " at " + loc.String()
+				} else {
+					at = " in " + loc.String()
+				}
+			}
+			fmt.Fprintf(&b, "  %s%s%s %s\n", h.Address, at, matched, line)
 		}
 	}
 	if len(skipped) > 0 {
@@ -141,7 +154,10 @@ func (t QueryTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	if total == 0 {
 		b.WriteString(fmt.Sprintf("\nNo deployed object matches (%d state(s) read).", roots))
 	}
-	return &tools.Result{Content: env.Limit(strings.TrimSpace(b.String())), Summary: fmt.Sprintf("%d object(s) in %d state(s)", total, roots)}
+	// State values come from the cloud and anyone who can tag a resource:
+	// invisible characters in them are shown, not passed on.
+	shown, _ := textsafe.Reveal(strings.TrimSpace(b.String()))
+	return &tools.Result{Content: env.Limit(shown), Summary: fmt.Sprintf("%d object(s) in %d state(s)", total, roots)}
 }
 
 func rootName(rel string) string {
