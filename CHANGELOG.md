@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Deployment roles from the sandbox: `terrafy iam [dir]` and `sandbox_apply` with `iam: true` record the AWS
+  provider's requests while the module is applied, planned again and destroyed in the local emulator, and write a
+  read-only plan role, an apply role and a destroy role. The AWS service reference names the actions that authorize
+  each operation (`HeadBucket` is authorized by `s3:ListBucket`); requests it does not know are listed. `--out` writes
+  the policies as JSON files.
+
 - Drift with its author: `terrafy drift` names who changed each drifted object last outside Terraform, when, with
   which operation and through which client (console, CLI, SDK), read-only from AWS CloudTrail, the Azure Activity Log
   or Google Cloud's Admin Activity audit logs through the cloud CLIs; Terraform's own changes are recognized and

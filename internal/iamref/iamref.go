@@ -365,6 +365,29 @@ func (r *Ref) Check(ctx context.Context, actions []string) ([]Problem, error) {
 	return out, nil
 }
 
+// AuthorizedBy returns the IAM actions that authorize an API operation of
+// the service with this prefix: the reference's own mapping of operations
+// to actions (HeadBucket is authorized by s3:ListBucket), else the action
+// of the same name. ok is false when the reference knows neither.
+func (r *Ref) AuthorizedBy(ctx context.Context, prefix, operation string) (actions []string, ok bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.loadIndex(ctx); err != nil {
+		return nil, false, err
+	}
+	svc, err := r.service(ctx, strings.ToLower(prefix))
+	if err != nil || svc == nil {
+		return nil, false, err
+	}
+	if auth := svc.ops[strings.ToLower(operation)]; len(auth) > 0 {
+		return unique(auth), true, nil
+	}
+	if name, ok := svc.actions[strings.ToLower(operation)]; ok {
+		return []string{svc.Prefix + ":" + name}, true, nil
+	}
+	return nil, false, nil
+}
+
 func (s *Service) matchesAny(pattern string) bool {
 	expr := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(strings.ToLower(pattern)))
 	re, err := regexp.Compile("^" + expr + "$")
