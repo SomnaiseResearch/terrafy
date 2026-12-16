@@ -64,8 +64,8 @@ func TestMatchAddress(t *testing.T) {
 		{"aws_instance.web[0]", "aws_instance.web", true},
 		{"aws_instance.web", "aws_instance.web.extra", false},
 	} {
-		if got := matchAddress(c.pattern, c.addr); got != c.want {
-			t.Errorf("matchAddress(%q, %q) = %v", c.pattern, c.addr, got)
+		if got := MatchAddress(c.pattern, c.addr); got != c.want {
+			t.Errorf("MatchAddress(%q, %q) = %v", c.pattern, c.addr, got)
 		}
 	}
 }

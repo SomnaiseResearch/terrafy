@@ -337,6 +337,12 @@ func copyConfig(src, dst string) error {
 	})
 }
 
+// CopyProject copies the Terraform files of a project into dst and links
+// the others (templates, policies, archives), as validate and offline
+// plans of a copy need them. State files and the directories of
+// Terraform, git and Terrafy stay out.
+func CopyProject(src, dst string) error { return copyConfig(src, dst) }
+
 // terraformFile reports whether Terraform reads a file as configuration.
 func terraformFile(name string) bool {
 	for _, suffix := range []string{".tf", ".tf.json", ".tfvars", ".tfvars.json", ".tftest.hcl", ".tftest.json", ".tfmock.hcl", ".tfmock.json"} {
