@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_iam_simulate`, an offline IAM simulator: whether a role or user of the module may do an action on a resource,
+  from identity policies, groups, the permissions boundary, resource policies, Lambda permissions and KMS key policies,
+  with values only apply knows kept as holes (allowed, conditional, explicit-deny, denied or unknown, with the deciding
+  statements). Without actions it summarizes each principal with wildcards expanded and broad grants named. Also served
+  over MCP.
 - Three team standards: `require_cmk` requires customer managed KMS keys on AWS data stores (buckets through their
   encryption configuration), `allowed_module_sources` limits module calls to glob patterns besides local modules, and
   `protected` names environments (root modules, or workspaces as `dir:workspace`) that `tf_apply` never applies. The

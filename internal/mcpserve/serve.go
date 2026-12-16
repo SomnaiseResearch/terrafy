@@ -43,6 +43,7 @@ func Tools(e *tftools.Engine, env *tools.Env, o Options) []tools.Tool {
 		tftools.ValidateTool{E: e}, tftools.PlanTool{E: e}, tftools.DiffTool{E: e}, tftools.ScanTool{E: e}, tftools.CheckTool{G: gate},
 		tftools.IAMActionsTool{E: e}, tftools.UpgradeTool{E: e}, tftools.EvalTool{E: e},
 		tftools.ModuleUpgradeTool{E: e}, tftools.QueryTool{E: e}, tftools.EnvsTool{E: e}, tftools.SearchTool{E: e}, tftools.NamesTool{E: e},
+		tftools.IAMSimulateTool{E: e},
 	}
 	if o.Sandbox {
 		ts = append(ts, tftools.SandboxApplyTool{E: e}, tftools.SandboxTool{E: e})
