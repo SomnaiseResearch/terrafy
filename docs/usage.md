@@ -216,6 +216,21 @@ The plan after the change is empty: it converges.
 
 It finds forced replacements, failures that only an apply shows and perpetual diffs before anything merges. It exits with 0 when the change applies and replaces or deletes nothing critical, 2 when it does or fails to apply, and 1 on an error. Like `sandbox_apply` it serves AWS modules only and never uses real accounts; GitHub's hosted runners have the Docker it needs.
 
+## The role a pipeline needs
+
+Pipelines that apply Terraform usually run with a role that is guessed and then widened until the apply works. `terrafy iam [dir]` records it instead: it applies a copy of the AWS root module in the local sandbox, plans it again and destroys it, with the AWS provider's request log on. Every request names its service and operation, and the AWS service reference names the actions that authorize each operation (`HeadBucket` is authorized by `s3:ListBucket`, `DeleteBucketCors` by `s3:PutBucketCORS`). The result is three policies:
+
+- a read-only **plan role** for `terraform plan`;
+- an **apply role** for `terraform apply`, with the plan's reads;
+- a **destroy role** for `terraform destroy`, with the plan's reads.
+
+```sh
+terrafy iam envs/dev                  # print the three policies
+terrafy iam envs/dev --out policies   # also write plan.json, apply.json and destroy.json
+```
+
+Resources are `"*"`: the log names operations, not the objects they touched, so scope them to the ARNs the module creates. The emulator answers like AWS for what it implements; a real account can need more (KMS for encrypted resources, `iam:PassRole` for roles a service assumes), so test the role once there. No real account is used. The agent gets the same result from `sandbox_apply` with `iam: true`.
+
 ## Provider upgrades
 
 `terrafy upgrade <provider> [dir]` shows what moving a module to another provider version breaks, before anything changes. It checks the code against the schema of the version the module uses and of the target version, and lists what only the target reports: resource types and arguments it removed, arguments it now requires or computes itself, and deprecations, with the provider's upgrade guide from the registry. The target version is loaded in a scratch directory; the module and its lock file stay as they are. It exits with 0 when the code needs no change, 2 when it must change, and 1 on an error.
@@ -241,6 +256,7 @@ terrafy plan modules/app                      # plan with blast radius and moved
 terrafy plan --from plan.json                 # blast radius of an existing plan
 terrafy plan envs/prod --exclude module.legacy  # everything else, with -target; what depends on module.legacy is left out and named
 terrafy plan --target 'module.*.aws_s3_bucket.logs'  # globs in targets
+terrafy iam envs/dev --out policies           # plan, apply and destroy roles recorded in the sandbox
 terrafy graph modules/network                 # dependency tree of a module
 terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
 terrafy import discover --types aws_s3_bucket,aws_dynamodb_table --out imports.tf   # import blocks for existing objects
