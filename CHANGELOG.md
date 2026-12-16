@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Virtual plans: `terrafy diff --base origin/main` and the agent's `tf_diff` show what a change does to every object of
+  a root module without credentials, state or cloud, for every provider. The base version is applied with mocked
+  providers into a test state and the working tree is planned against it, so Terraform follows `moved` and `removed`
+  blocks itself: a refactor proves that it only moves objects, and every other change shows with the arguments it
+  changes, policy documents by statement. Mock values name their object, so a reference that switches objects shows;
+  destroyed objects that match new ones come with the `moved` block to add, and a destroy of an object whose
+  `prevent_destroy` went with its block is flagged. Needs Terraform 1.11 or later; `terrafy mcp serve` offers it too.
+
 ### Fixed
 
 - The install script says that Terrafy needs terraform or tofu only when neither is on the PATH. Before, it said

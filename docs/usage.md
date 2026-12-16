@@ -152,6 +152,29 @@ terrafy drift --issue               # keep a GitHub issue labelled drift up to d
 
 With `--issue`, one open issue labelled `drift` carries the report: opened when drift appears, updated while it stays, closed when everything matches the code again. [docs/examples/terrafy-drift.yml](examples/terrafy-drift.yml) runs this every morning with a read-only role through OIDC. Comment `@terrafy adopt this drift into the code` on the issue, with the agent workflow, to get a pull request that adopts it.
 
+## See what a change does, without credentials
+
+`terrafy diff [dir] --base origin/main` is a virtual plan: it applies the root module as the base has it with mocked providers into a test state, then plans the working tree against that state. It needs no credentials, no state and no cloud, and works for every provider; Terraform 1.11 or later runs it.
+
+```
+Plan: 1 to add, 1 to change, 1 to destroy; 1 moved.
+  - aws_sqs_queue.orders_dlq
+      note: removed from configuration; if it was renamed, add a moved block, to stop managing it use a removed block
+  ~ module.orders.aws_sqs_queue.this (moved from aws_sqs_queue.orders)
+      redrive_policy: (computed) → (known after apply)
+  + module.orders.aws_sqs_queue.dlq
+
+If a destroyed object and a new one are the same object, a moved block keeps it:
+  moved {
+    from = aws_sqs_queue.orders_dlq
+    to   = module.orders.aws_sqs_queue.dlq
+  }
+```
+
+A refactor that changes nothing shows only moves. Everything else shows with the arguments it changes: a policy statement, a tag a module no longer sets, a reference that now points at another object (mock values name their object, so `endpoint: (aws_sqs_queue.jobs.arn) → (aws_sqs_queue.worker.arn)`), objects a `removed` block lets go, data sources read with other arguments and changed outputs. A destroy of an object whose `prevent_destroy` went away with its block is flagged as critical. Variables come from `terraform.tfvars` and `*.auto.tfvars` of each version, and `--var-file` adds more; required variables without a value get placeholders. Import blocks are left out, since a mocked provider cannot import.
+
+`--base HEAD` shows uncommitted changes, `--json` prints the result as data. It exits with 0 when the change only moves objects or removes them from the state, 2 when it changes infrastructure, and 1 when Terraform could not plan it. The agent calls the same check as `tf_diff` to prove its refactors, and other agents get it through `terrafy mcp serve`. Providers are mocked, so a virtual plan cannot tell which updates replace an object or what the provider normalizes; a real plan or `terrafy rehearse` shows that.
+
 ## Explain a plan
 
 A plan lists what changes, not why. `terrafy explain plan.json --base origin/main` reads a plan (`terraform show -json tfplan`) and the branch's change, and groups the plan's changes by their cause: a resource block the branch changed, a variable or local value they use (also through other locals or a `.tfvars` file), the inputs of a module call, or a local module's source. What no part of the branch explains comes first: drift, a new provider default or an upstream module version.

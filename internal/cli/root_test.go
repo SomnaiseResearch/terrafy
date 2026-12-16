@@ -41,8 +41,8 @@ func TestMistypedCommand(t *testing.T) {
 		}
 	}
 	// Short words two steps from a command are prompts: "edit" and "lint"
-	// are two from init, "diff" two from drift.
-	for _, prompt := range [][]string{{"fix the bug"}, {"chek", "the", "bucket"}, {"hello"}, {"edit"}, {"lint"}, {"diff"}} {
+	// are two from init.
+	for _, prompt := range [][]string{{"fix the bug"}, {"chek", "the", "bucket"}, {"hello"}, {"edit"}, {"lint"}} {
 		if _, err := runCmd(t, newRoot(), headlessArgs(t, prompt...)...); err != nil {
 			t.Errorf("prompt %q: %v", prompt, err)
 		}
