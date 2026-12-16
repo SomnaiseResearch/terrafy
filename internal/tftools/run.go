@@ -422,6 +422,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 						Vars: in.Vars, VarFiles: in.VarFiles, Targets: targets, OnOutput: progressFn(env),
 					})
 					if oerr == nil {
+						t.E.RememberViewPlan(dir, off)
 						note := "\nNo cloud credentials here, so Terrafy planned offline against terraform.tfstate without refreshing " +
 							"(dummy credentials, no network). The plan compares the configuration with the recorded state: moves, updates, " +
 							"replacements and destroys are real; changes made outside Terraform are not visible. This plan is never applied."

@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_plan_explain` debugs the last plan of a module: the exact before and after of each attribute, which change forces
+  a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
+  (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
+  values. Offline plans against the local state are kept for it, never for `tf_apply`.
 - `tf_mocks` writes mock data for `terraform test`: `tests/mocks/<provider>/terrafy.tfmock.hcl` with plausible values
   for every attribute the module reads (ARNs of the right service, valid policy JSON, CIDR blocks, Cognito pool ids,
   EC2 ids, domain names, endpoints), and the `mock_provider` blocks that use it. A Lambda module's test that fails
