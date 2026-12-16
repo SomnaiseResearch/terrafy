@@ -394,8 +394,21 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		wsEnv = []string{"TF_WORKSPACE=" + in.Workspace}
 		outDir = filepath.Join(outDir, "workspace-"+sanitize(in.Workspace))
 	}
+	// A workspace's own variable file (env/prod.tfvars) is what the team
+	// passes with -var-file; without it the plan uses the wrong values.
+	varFiles, varNote := in.VarFiles, ""
+	if len(varFiles) == 0 {
+		for _, f := range terraform.WorkspaceVarFiles(dir, workspace) {
+			if rel, err := filepath.Rel(dir, f); err == nil {
+				varFiles = append(varFiles, rel)
+			}
+		}
+		if len(varFiles) > 0 {
+			varNote = "Variable files for workspace " + workspace + ": " + strings.Join(varFiles, ", ") + " (named after it; pass var_files to choose others).\n"
+		}
+	}
 	res, err := t.E.Runner.Plan(ctx, dir, outDir, terraform.PlanOptions{
-		Vars: in.Vars, VarFiles: in.VarFiles, Targets: targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
+		Vars: in.Vars, VarFiles: varFiles, Targets: targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
 		OnOutput: progressFn(env), Env: wsEnv,
 	})
 	if err != nil {
@@ -423,14 +436,14 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 				}
 			}
 		}
-		return tools.Errorf("%s%s", env.Limit(msg), credentialHint(msg))
+		return tools.Errorf("%s%s%s", varNote, env.Limit(msg), credentialHint(msg))
 	}
 	res.StateWarnings = stateWarnings
 	res.Workspace = in.Workspace
 	t.E.RememberPlan(dir, res)
 	t.E.RecordState(dir)
 	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
-	summary := targeting + res.Analysis.Summary() + costText
+	summary := targeting + varNote + res.Analysis.Summary() + costText
 	// Name the workspace when there are several: planning the wrong one
 	// is the mistake it prevents.
 	if others := terraform.LocalWorkspaces(dir); workspace != "default" || len(others) > 0 || in.Workspace != "" {

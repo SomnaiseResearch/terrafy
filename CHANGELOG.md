@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   modules (local states, remote ones with `remote=true`), which include what variables and variable files set and the
   code scan cannot see. Each finding names the code that declares the object, `terrafy:ignore` comments in that code
   apply, and references between objects (a bucket and its public access block) are rebuilt from their ids.
+- `tf_plan` with a workspace and without `var_files` uses the variable file named after the workspace
+  (`env/prod.tfvars` and the like) and names it in the result; before, the plan ran without the values the team
+  passes for that environment.
 - `tf_envs` compares two environments (two root modules, or two workspaces of one): module versions and sources,
   provider constraints and locked versions, the Terraform version and backend, input values from the variable files,
   resources only one side's code declares, deployed objects only one side has, settings of deployed objects that
