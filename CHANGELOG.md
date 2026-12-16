@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Team standards in `[standards]`: `required_tags` (labels on Google Cloud) on every resource whose provider schema
+  takes them, with AWS `default_tags` and Google `default_labels` counted (for a child module those of every root
+  module that calls it), and `allowed_regions` for providers and resources. The quality gate blocks violations, and
+  the agent's instructions list the standards, so it writes compliant code from the start.
 - The quality gate checks the root modules that read a changed root module's state (`terraform_remote_state`,
   `tfe_outputs`): an output they still use that the change removes blocks, and a new output they read comes with the
   order to apply the two in. `terrafy secrets` and `tf_state` op=secrets word a `String` SSM parameter as most likely

@@ -24,6 +24,8 @@ type PromptInput struct {
 	ProjectDocs []ProjectDoc
 	// Memory holds what the user taught the agent in earlier sessions.
 	Memory []string
+	// Standards are the team's rules the gate enforces.
+	Standards []string
 	// WorkspaceMap is a compact overview of the Terraform code.
 	WorkspaceMap string
 	// Skills lists available skills as "name: description".
@@ -202,6 +204,12 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 		}
 		for _, e := range in.Memory {
 			b.WriteString("- " + SanitizeInstructions(e) + "\n")
+		}
+	}
+	if len(in.Standards) > 0 {
+		b.WriteString("\n# Team standards\nThe team set these rules; the quality gate blocks code that breaks them. Follow them in everything you write:\n")
+		for _, l := range in.Standards {
+			b.WriteString("- " + l + "\n")
 		}
 	}
 	if in.Extra != "" {
