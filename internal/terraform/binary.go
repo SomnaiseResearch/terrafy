@@ -77,3 +77,23 @@ func version(ctx context.Context, path string) string {
 	}
 	return "unknown"
 }
+
+// Feature is something Terrafy offers that needs a minimum Terraform.
+type Feature struct {
+	Name      string
+	Available bool
+	// Need says what it needs when it is not available.
+	Need string
+}
+
+// Features lists the Terrafy features that depend on the Terraform version
+// and whether this binary has what they need.
+func (b *Binary) Features() []Feature {
+	terraformAtLeast := func(v string) bool { return b != nil && !b.IsTofu() && meets(b.Version, ">= "+v) }
+	return []Feature{
+		{"virtual plans (terrafy diff, tf_diff, reviews)", terraformAtLeast("1.11.0"), "Terraform 1.11 or later"},
+		{"write-only arguments (password_wo)", terraformAtLeast("1.11.0"), "Terraform 1.11 or later (Terrafy has not checked OpenTofu)"},
+		{"imports by resource identity (terrafy split)", terraformAtLeast("1.12.0"), "Terraform 1.12 or later; imports by ID work before"},
+		{"removed blocks (terrafy split)", b != nil && meets(b.Version, ">= 1.7.0"), "Terraform 1.7 or later"},
+	}
+}
