@@ -1,11 +1,13 @@
 name: Desktop
 
+# The app module builds the CLI's packages through a replace directive, so
+# a new dependency of the CLI or a change to its packages can break it.
 on:
   pull_request:
-    paths: ["desktop/**", "internal/gui/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "internal/**", "go.mod", "go.sum", ".github/workflows/desktop.yml"]
   push:
     branches: [main]
-    paths: ["desktop/**", "internal/gui/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "internal/**", "go.mod", "go.sum", ".github/workflows/desktop.yml"]
 
 permissions:
   contents: read
@@ -22,6 +24,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: desktop/go.sum
+      - name: Module files are tidy
+        working-directory: desktop
+        run: go mod tidy -diff
       - name: Vet
         working-directory: desktop
         run: go vet ./...
