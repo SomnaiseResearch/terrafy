@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy secrets [dir]` lists the sensitive values a state holds in plain text (attributes Terraform marked sensitive
+  that have a value, and sensitive outputs), never printing a value, with how the provider version in use keeps each
+  out: a write-only argument or an ephemeral resource. After an incident at the state's host it is the list to rotate.
 - `terrafy doctor` lists the features that depend on the Terraform version (virtual plans, write-only arguments,
   imports by resource identity, removed blocks) and what each needs.
 
