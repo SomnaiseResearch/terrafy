@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SomnaiseResearch/terrafy/internal/audit"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
@@ -23,14 +24,16 @@ func (CloudTool) Description() string {
 	return "Read-only access to the user's cloud accounts through the aws, az and gcloud CLIs with their existing login. " +
 		"op=identity shows which account, subscription or project is active. op=inventory lists existing resources (optionally of " +
 		"one type and region) so you can reference or import them instead of creating duplicates. op=describe returns the full " +
-		"configuration of one resource, useful for writing import blocks and matching code. Nothing is ever changed."
+		"configuration of one resource, useful for writing import blocks and matching code. op=history lists who changed one object, " +
+		"newest first, from the cloud's audit log (CloudTrail, the Azure Activity Log, Google Cloud's audit logs): principal, operation, " +
+		"time and client (console, CLI, SDK or Terraform), for drift and incidents. Nothing is ever changed."
 }
 func (CloudTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
 "cloud":{"type":"string","enum":["aws","azure","gcp"]},
-"op":{"type":"string","enum":["identity","inventory","describe"]},
+"op":{"type":"string","enum":["identity","inventory","describe","history"]},
 "type":{"type":"string","description":"aws: CloudFormation type such as AWS::EC2::VPC; azure: resource type such as Microsoft.Storage/storageAccounts; gcp: asset type such as storage.googleapis.com/Bucket"},
-"id":{"type":"string","description":"describe: aws identifier (for example vpc-123), azure resource id, gcp asset name"},
+"id":{"type":"string","description":"describe: aws identifier (for example vpc-123), azure resource id, gcp asset name; history: what the audit log knows the object by (aws: an ID or name such as sg-123 or a bucket name; azure: the resource ID; gcp: the resource name such as projects/p/global/firewalls/allow-ssh)"},
 "region":{"type":"string","description":"aws region"},
 "scope":{"type":"string","description":"azure resource group or gcp project id"}},
 "required":["cloud","op"],"additionalProperties":false}`)
@@ -58,11 +61,40 @@ func (in cloudInput) validate() error {
 	return nil
 }
 
+// auditQuery is the audit log query of op=history.
+func (t CloudTool) auditQuery(in cloudInput) audit.Query {
+	cc := t.E.Cfg.Cloud
+	q := audit.Query{Cloud: in.Cloud, Names: []string{in.ID}, Region: in.Region, Project: in.Scope}
+	switch in.Cloud {
+	case "aws":
+		if q.Region == "" {
+			q.Region = cc.AWS.Region
+		}
+		q.Profile = cc.AWS.Profile
+	case "gcp":
+		if q.Project == "" {
+			q.Project = cc.GCP.Project
+		}
+	}
+	return q
+}
+
 func (t CloudTool) command(in cloudInput) ([]string, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
 	cc := t.E.Cfg.Cloud
+	if in.Op == "history" {
+		switch {
+		case in.ID == "":
+			return nil, fmt.Errorf("history needs id: what the audit log knows the object by")
+		case in.Cloud == "aws" && !cc.AWS.Enabled, in.Cloud == "azure" && !cc.Azure.Enabled, in.Cloud == "gcp" && !cc.GCP.Enabled:
+			return nil, fmt.Errorf("cloud context for %s is disabled in the configuration", cloudName(in.Cloud))
+		}
+		if args := audit.Command(t.auditQuery(in), in.ID); args != nil {
+			return args, nil
+		}
+	}
 	switch in.Cloud {
 	case "aws":
 		if !cc.AWS.Enabled {
@@ -173,6 +205,9 @@ func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return tools.Errorf("%s CLI is not installed; tell the user or work without cloud context", argv[0])
 	}
+	if in.Op == "history" {
+		return t.history(ctx, env, in)
+	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
@@ -206,6 +241,51 @@ func (t CloudTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 		}
 	}
 	return &tools.Result{Content: env.Limit(text), Summary: fmt.Sprintf("%s %s (%d bytes)", in.Cloud, in.Op, len(text))}
+}
+
+// history lists the changes the cloud's audit log records for one object.
+func (t CloudTool) history(ctx context.Context, env *tools.Env, in cloudInput) *tools.Result {
+	run := func(ctx context.Context, args []string) ([]byte, error) {
+		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(cctx, args[0], args[1:]...)
+		cmd.Env = tools.CommandEnv(env.ExtraEnv)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		if err := cmd.Run(); err != nil {
+			msg := strings.TrimSpace(errb.String())
+			if msg == "" {
+				msg = err.Error()
+			}
+			return nil, fmt.Errorf("%s: %s", strings.Join(args[:3], " "), firstLine(msg))
+		}
+		return out.Bytes(), nil
+	}
+	events, err := audit.Changes(ctx, run, t.auditQuery(in))
+	if err != nil {
+		if IsCredentialError(err.Error()) {
+			return &tools.Result{Content: "No usable " + cloudName(in.Cloud) + " credentials on this machine to read the audit log: " + err.Error(), Summary: "no credentials"}
+		}
+		return tools.Errorf("%v", err)
+	}
+	if len(events) == 0 {
+		return &tools.Result{Content: fmt.Sprintf("The %s audit log names no change to %s in the last 90 days.", cloudName(in.Cloud), in.ID), Summary: "no changes logged"}
+	}
+	var b strings.Builder
+	if last, ok := audit.LastOutside(events); ok {
+		fmt.Fprintf(&b, "Last change outside Terraform: %s.\n\n", last)
+	} else {
+		b.WriteString("Every logged change came from Terraform or OpenTofu.\n\n")
+	}
+	fmt.Fprintf(&b, "%d change(s), newest first:\n", len(events))
+	for i, e := range events {
+		if i == 25 {
+			fmt.Fprintf(&b, "... and %d more\n", len(events)-25)
+			break
+		}
+		fmt.Fprintf(&b, "- %s\n", e)
+	}
+	return &tools.Result{Content: env.Limit(b.String()), Summary: fmt.Sprintf("%s history: %d change(s)", in.Cloud, len(events))}
 }
 
 // cloudName is how a cloud is called in messages.
