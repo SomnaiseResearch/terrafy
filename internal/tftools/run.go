@@ -300,7 +300,8 @@ func (PlanTool) Schema() json.RawMessage {
 "dir":{"type":"string"},
 "vars":{"type":"object","additionalProperties":{"type":"string"},"description":"-var values"},
 "var_files":{"type":"array","items":{"type":"string"}},
-"targets":{"type":"array","items":{"type":"string"},"description":"-target addresses (use sparingly)"},
+"targets":{"type":"array","items":{"type":"string"},"description":"-target addresses (use sparingly); globs such as module.app.* or aws_instance.* are expanded"},
+"exclude":{"type":"array","items":{"type":"string"},"description":"Resources or modules to leave out (globs allowed): everything else is planned with -target, except what depends on them, which is listed"},
 "destroy":{"type":"boolean","description":"plan a full destroy (only to show what it would remove)"},
 "refresh_only":{"type":"boolean","description":"detect drift without proposing changes"},
 "refresh":{"type":"boolean","description":"false skips refreshing state (faster, offline-friendly)"},
@@ -314,6 +315,7 @@ type planInput struct {
 	Vars        map[string]string `json:"vars"`
 	VarFiles    []string          `json:"var_files"`
 	Targets     []string          `json:"targets"`
+	Exclude     []string          `json:"exclude"`
 	Destroy     bool              `json:"destroy"`
 	RefreshOnly bool              `json:"refresh_only"`
 	Refresh     *bool             `json:"refresh"`
@@ -375,8 +377,16 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	}
 	outDir := filepath.Join(t.E.Home, "plans", sanitize(dir))
 	stateWarnings := t.E.StateWarnings(dir)
+	targets, targeting := in.Targets, ""
+	if terraform.NeedsTargeting(in.Targets, in.Exclude) {
+		tg, err := t.E.Runner.ExpandTargets(ctx, dir, in.Targets, in.Exclude, nil)
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		targets, targeting = tg.Targets, tg.Summary()+" A targeted plan is partial: plan everything before an apply.\n\n"
+	}
 	res, err := t.E.Runner.Plan(ctx, dir, outDir, terraform.PlanOptions{
-		Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
+		Vars: in.Vars, VarFiles: in.VarFiles, Targets: targets, Destroy: in.Destroy, RefreshOnly: in.RefreshOnly, Refresh: in.Refresh, GenerateConfigOut: in.GenConfig,
 		OnOutput: progressFn(env),
 	})
 	if err != nil {
@@ -387,7 +397,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 			if _, ok := terraform.LocalState(dir); ok {
 				if m, merr := terraform.ScanModule(dir); merr == nil {
 					off, oerr := t.E.Runner.OfflineStatePlan(ctx, t.E.Root, dir, outDir+"-offline", m, terraform.PlanOptions{
-						Vars: in.Vars, VarFiles: in.VarFiles, Targets: in.Targets, OnOutput: progressFn(env),
+						Vars: in.Vars, VarFiles: in.VarFiles, Targets: targets, OnOutput: progressFn(env),
 					})
 					if oerr == nil {
 						note := "\nNo cloud credentials here, so Terrafy planned offline against terraform.tfstate without refreshing " +
@@ -395,7 +405,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 							"replacements and destroys are real; changes made outside Terraform are not visible. This plan is never applied."
 						est, costText := t.E.planCost(ctx, filepath.Join(outDir+"-offline", "terrafy.tfplan.json"))
 						return &tools.Result{
-							Content: env.Limit(off.Analysis.Summary() + costText + note),
+							Content: env.Limit(targeting + off.Analysis.Summary() + costText + note),
 							Summary: fmt.Sprintf("offline: +%d ~%d ±%d -%d", off.Analysis.Create, off.Analysis.Update, off.Analysis.Replace, off.Analysis.Delete),
 							Display: &PlanDisplay{Dir: env.Rel(dir) + " (offline, against the local state)", Analysis: off.Analysis, Cost: est},
 						}
@@ -410,7 +420,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	t.E.RememberPlan(dir, res)
 	t.E.RecordState(dir)
 	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
-	summary := res.Analysis.Summary() + costText
+	summary := targeting + res.Analysis.Summary() + costText
 	if len(stateWarnings) > 0 {
 		summary = "STATE WARNING: " + strings.Join(stateWarnings, " ") + " Tell the user before anything else; do not apply this plan.\n\n" + summary
 	}

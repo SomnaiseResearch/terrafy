@@ -74,6 +74,7 @@ The Terraform tools also run as plain commands, for example in CI:
 terrafy check modules/network                # the quality gate; exit 2 on blocking findings
 terrafy scan --format sarif > terrafy.sarif  # for GitHub code scanning
 terrafy plan modules/app                     # blast radius and moved block hints
+terrafy plan envs/prod --exclude module.legacy  # everything else; what depends on it is left out and named
 terrafy diff envs/prod --base origin/main    # what the branch does to every object, no credentials needed
 terrafy review --base origin/main            # gate the modules a branch changed
 ```
