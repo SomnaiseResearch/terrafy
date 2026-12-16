@@ -202,6 +202,18 @@ func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFind
 			changed = append(changed, fmt.Sprintf("%s %s (%s)", o.Action, o.Address, strings.Join(paths, ", ")))
 		}
 	}
+	// Outputs of a root module are an interface: other states, CI jobs and
+	// scripts read them.
+	var gone []string
+	for _, o := range vp.Outputs {
+		if o.Action == "delete" && !strings.HasPrefix(o.Name, "terrafy_") {
+			gone = append(gone, o.Name)
+		}
+	}
+	if len(gone) > 0 {
+		out = append(out, gateFinding{false, "the change removes the output(s) " + strings.Join(gone, ", ") +
+			" of this root module: whatever reads them (other root modules' remote state, CI jobs, scripts) loses them. Say so in your answer, or keep them if the user did not ask to remove them."})
+	}
 	if len(changed) > 0 {
 		if len(changed) > 8 {
 			changed = append(changed[:8:8], fmt.Sprintf("and %d more", len(changed)-8))

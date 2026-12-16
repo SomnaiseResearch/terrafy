@@ -59,6 +59,10 @@ func TestGateVirtualPlan(t *testing.T) {
 	if !strings.Contains(text, "terraform_data.old") || strings.Contains(text, "look like the same object") {
 		t.Errorf("a rename without a moved block is reported once, by the destroy check:\n%s", text)
 	}
+	text = check("resource \"terraform_data\" \"keep\" {\n  input = \"a\"\n}\n\noutput \"id\" {\n  value = terraform_data.keep.id\n}\n", "resource \"terraform_data\" \"keep\" {\n  input = \"a\"\n}\n")
+	if !strings.Contains(text, "the change removes the output(s) id of this root module") {
+		t.Errorf("a removed root output is not named:\n%s", text)
+	}
 	text = check("resource \"terraform_data\" \"keep\" {\n  input = \"a\"\n}\n", "resource \"terraform_data\" \"keep\" {\n  input = \"b\"\n}\n")
 	if !strings.Contains(text, "what the change does to existing objects") || !strings.Contains(text, "update terraform_data.keep (input)") {
 		t.Errorf("the update is named:\n%s", text)
