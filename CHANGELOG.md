@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
   (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
   set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
+- The agent remembers what you teach it: a `memory` tool saves conventions, preferences and corrections in one
+  sentence each, in the project's `.terrafy/memory.md` (shared with the team when committed) or in the user's
+  memory across projects, and every later session starts with them. Entries that look like credentials are refused.
 - Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
   object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
   the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version

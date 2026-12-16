@@ -257,6 +257,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		tools.ShellOutputTool{}, tools.KillShellTool{},
 		tools.TodoTool{},
 		tools.GitHubTool{},
+		tools.MemoryTool{Home: a.Home},
 	)
 	a.RefreshWebTools()
 	if o.Interactive {
@@ -288,6 +289,7 @@ func New(ctx context.Context, o Options, emit func(agent.Event)) (*App, error) {
 		in.TerraformVersion = a.Facts.Terraform.Version
 	}
 	in.ProjectDocs = readProjectDocs(a.Root, cfg.Context.ProjectFiles, a.Perms.IsProtected)
+	in.Memory = readMemory(a.Root, a.Home)
 	for _, fn := range registry {
 		if o.Bare {
 			break
@@ -579,6 +581,29 @@ func gitBranch(root string) string {
 // maxProjectDoc caps one instruction file; the prompt shows at most 40000
 // characters of it anyway.
 const maxProjectDoc = 64 << 10
+
+// readMemory returns what the user taught the agent in earlier sessions:
+// the project's entries first, then the user's, the newest of each kept
+// when there are many.
+func readMemory(root, home string) []string {
+	var out []string
+	for _, e := range lastN(tools.ReadMemory(tools.ProjectMemoryPath(root)), 100) {
+		out = append(out, "(this project) "+e)
+	}
+	if home != "" {
+		for _, e := range lastN(tools.ReadMemory(tools.UserMemoryPath(home)), 50) {
+			out = append(out, "(all projects) "+e)
+		}
+	}
+	return out
+}
+
+func lastN(list []string, n int) []string {
+	if len(list) > n {
+		return list[len(list)-n:]
+	}
+	return list
+}
 
 // readProjectDocs reads the instruction files named in the configuration.
 // Each must be a regular file inside the project once symlinks are
