@@ -227,3 +227,35 @@ func outputsAt(tree map[string][]byte, dir string) map[string]bool {
 	}
 	return out
 }
+
+// resourcesAtTurnStart names the resources (type.name) a module declared
+// when the turn began, from the turn's snapshot; ok is false without one.
+func (g *Gate) resourcesAtTurnStart(dir string) (map[string]bool, bool) {
+	if g.Review || g.Env == nil || g.Env.Checkpoints == nil {
+		return nil, false
+	}
+	tree, ok := g.Env.Checkpoints.Tree()
+	if !ok {
+		return nil, false
+	}
+	out := map[string]bool{}
+	for path, data := range tree {
+		if filepath.Dir(path) != filepath.Clean(dir) || !strings.HasSuffix(path, ".tf") {
+			continue
+		}
+		f, diags := hclsyntax.ParseConfig(data, filepath.Base(path), hcl.InitialPos)
+		if diags.HasErrors() {
+			continue
+		}
+		body, ok := f.Body.(*hclsyntax.Body)
+		if !ok {
+			continue
+		}
+		for _, blk := range body.Blocks {
+			if blk.Type == "resource" && len(blk.Labels) == 2 {
+				out[blk.Labels[0]+"."+blk.Labels[1]] = true
+			}
+		}
+	}
+	return out, true
+}
