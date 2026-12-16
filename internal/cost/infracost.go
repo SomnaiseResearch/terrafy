@@ -157,3 +157,76 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+// FromDir prices a Terraform directory from its code, as when everything
+// in it is new: Infracost reads the HCL and its variable files.
+func FromDir(ctx context.Context, dir string) (*Estimate, error) {
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "infracost", "breakdown", "--path", dir, "--format", "json", "--log-level", "warn")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("infracost: %s", firstLine(msg))
+	}
+	e, err := parse(out)
+	if err != nil {
+		return nil, err
+	}
+	if e.Total != nil && (e.Diff == nil || e.Past == nil || *e.Past == 0) {
+		zero := 0.0
+		e.Past, e.Diff = &zero, e.Total
+	}
+	return e, nil
+}
+
+// Over says how an estimate breaks the limits: the monthly increase and
+// the monthly total; zero limits are not checked. Nothing is over when
+// Infracost could not price it.
+func (e *Estimate) Over(maxIncrease, maxTotal float64) []string {
+	if e == nil {
+		return nil
+	}
+	var out []string
+	if maxIncrease > 0 && e.Diff != nil && *e.Diff > maxIncrease {
+		out = append(out, fmt.Sprintf("it raises the monthly cost by %.2f %s, more than the %.2f %s one change may add", *e.Diff, e.Currency, maxIncrease, e.Currency))
+	}
+	if maxTotal > 0 && e.Total != nil && *e.Total > maxTotal {
+		out = append(out, fmt.Sprintf("the module would cost %.2f %s per month, more than the limit of %.2f %s", *e.Total, e.Currency, maxTotal, e.Currency))
+	}
+	return out
+}
+
+// Compare is the change from one estimate of a module to another, with
+// the resources whose monthly cost changes.
+func Compare(base, head *Estimate) *Estimate {
+	e := &Estimate{Currency: head.Currency, Past: base.Total, Total: head.Total}
+	if base.Total != nil && head.Total != nil {
+		d := *head.Total - *base.Total
+		e.Diff = &d
+	}
+	per := map[string]float64{}
+	for _, c := range head.Changes {
+		per[c.Address] += c.Monthly
+	}
+	for _, c := range base.Changes {
+		per[c.Address] -= c.Monthly
+	}
+	for addr, v := range per {
+		if math.Abs(v) >= 0.005 {
+			e.Changes = append(e.Changes, ResourceCost{Address: addr, Monthly: v})
+		}
+	}
+	sort.SliceStable(e.Changes, func(i, k int) bool {
+		if math.Abs(e.Changes[i].Monthly) != math.Abs(e.Changes[k].Monthly) {
+			return math.Abs(e.Changes[i].Monthly) > math.Abs(e.Changes[k].Monthly)
+		}
+		return e.Changes[i].Address < e.Changes[k].Address
+	})
+	return e
+}

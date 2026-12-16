@@ -53,7 +53,16 @@ type Cost struct {
 	// key: "auto" (default) or "off". Infracost sends resource types and
 	// attributes to its pricing API.
 	Infracost string `toml:"infracost" json:"infracost"`
+	// MaxMonthlyIncrease is how much one change may raise a module's
+	// monthly cost, in the currency Infracost reports; 0 sets no limit.
+	MaxMonthlyIncrease float64 `toml:"max_monthly_increase" json:"max_monthly_increase,omitempty"`
+	// MaxMonthlyTotal is what a module may cost per month after a change;
+	// 0 sets no limit.
+	MaxMonthlyTotal float64 `toml:"max_monthly_total" json:"max_monthly_total,omitempty"`
 }
+
+// Limits says whether a budget is set.
+func (c Cost) Limits() bool { return c.MaxMonthlyIncrease > 0 || c.MaxMonthlyTotal > 0 }
 
 // Policy configures the built-in Rego policy checks.
 // Standards are rules of the team that the quality gate enforces and the

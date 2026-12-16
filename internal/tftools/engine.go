@@ -36,6 +36,9 @@ type Engine struct {
 	ws    *terraform.Workspace
 	dirty bool
 	plans map[string]*terraform.PlanResult
+	// overBudget holds, by module, how its latest plan breaks the cost
+	// limits; tf_apply refuses such a plan.
+	overBudget map[string][]string
 	// schemaFailures remembers provider sets whose schemas could not be
 	// loaded, so writes do not wait on them again and again.
 	schemaFailures map[string]time.Time
@@ -85,6 +88,24 @@ func (e *Engine) RememberPlan(dir string, p *terraform.PlanResult) {
 		e.plans = map[string]*terraform.PlanResult{}
 	}
 	e.plans[dir] = p
+}
+
+// rememberBudget records how a module's latest plan breaks the cost
+// limits, or that it does not.
+func (e *Engine) rememberBudget(dir string, over []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.overBudget == nil {
+		e.overBudget = map[string][]string{}
+	}
+	e.overBudget[dir] = over
+}
+
+// OverBudget says how a module's latest plan breaks the cost limits.
+func (e *Engine) OverBudget(dir string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.overBudget[dir]
 }
 
 // LastPlan returns the latest plan of a module.
