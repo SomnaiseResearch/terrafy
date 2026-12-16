@@ -20,6 +20,11 @@ All notable changes to this project are documented here. The format follows
   gate's verdict, a side panel with changes, gate, tasks and session, approvals and questions as sheets, the model
   picker without a default, and dark and light appearance. Conversations started in one interface continue in the
   other. Nothing listens on the network: the window calls the session in process.
+- `tf_module_upgrade` for registry module upgrades: an overview of the module calls that are behind (and by how many
+  major versions), and for one call a comparison of the module's interface in the version in use and the target
+  version against the calling code, with file and line: removed or retyped inputs the call sets, new required inputs,
+  outputs the code reads that are gone, defaults the call relies on that change, provider requirements the lock file
+  does not meet, and the breaking entries of the module's changelog in between.
 - Terrafy uses the Terraform version a project needs: when the installed one does not meet the project's
   `.terraform-version` or the `required_version` of its modules, or none is installed, it takes a matching release
   from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
