@@ -78,7 +78,14 @@ func StateSecrets(path string, loaded map[string]Loaded) ([]StateSecret, error) 
 				if !hasValue(inst.Attributes, p) {
 					continue
 				}
-				out = append(out, StateSecret{Address: a, Path: pathText(p), Fix: secretFix(r.Mode, r.Type, p, loaded)})
+				fix := secretFix(r.Mode, r.Type, p, loaded)
+				if plainParameter(r.Type, inst.Attributes, p) {
+					// The provider marks every parameter value sensitive;
+					// a String parameter is kept unencrypted in SSM, so it
+					// is most likely configuration, not a secret.
+					fix = "a String parameter, which SSM keeps unencrypted: most likely no secret (the provider marks every value sensitive), so leave it unless it holds one; then make it a SecureString with value_wo"
+				}
+				out = append(out, StateSecret{Address: a, Path: pathText(p), Fix: fix})
 			}
 		}
 	}
@@ -218,4 +225,14 @@ func secretFix(mode, typ string, path []any, loaded map[string]Loaded) string {
 		}
 	}
 	return ""
+}
+
+// plainParameter reports whether a path is the value of an SSM parameter
+// of type String or StringList.
+func plainParameter(typ string, attrs map[string]any, path []any) bool {
+	if typ != "aws_ssm_parameter" || len(path) != 1 || path[0] != "value" {
+		return false
+	}
+	t, _ := attrs["type"].(string)
+	return t == "String" || t == "StringList"
 }

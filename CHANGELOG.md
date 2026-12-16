@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The quality gate checks the root modules that read a changed root module's state (`terraform_remote_state`,
+  `tfe_outputs`): an output they still use that the change removes blocks, and a new output they read comes with the
+  order to apply the two in. `terrafy secrets` and `tf_state` op=secrets word a `String` SSM parameter as most likely
+  configuration (the provider marks every parameter value sensitive) instead of advising a write-only argument.
 - The agent remembers what you teach it: a `memory` tool saves conventions, preferences and corrections in one
   sentence each, in the project's `.terrafy/memory.md` (shared with the team when committed) or in the user's
   memory across projects, and every later session starts with them. Entries that look like credentials are refused.

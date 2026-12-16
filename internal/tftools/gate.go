@@ -334,6 +334,13 @@ func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Even
 			pass = false
 		}
 	}
+	// The root modules that read a changed root module's state.
+	if text, ok := g.checkStateReaders(dirs); text != "" {
+		report.WriteString(text)
+		if !ok {
+			pass = false
+		}
+	}
 	return report.String(), pass
 }
 
