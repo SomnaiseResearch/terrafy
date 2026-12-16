@@ -113,6 +113,12 @@ type Report struct {
 	// Cached is set when the files did not change since an earlier scan
 	// with the same scanners, whose report this is.
 	Cached bool `json:"cached,omitempty"`
+	// Expired are exceptions (terrafy:ignore with until=) whose date has
+	// passed: their findings count again.
+	Expired []string `json:"expired,omitempty"`
+	// Compensated are findings the configuration answers in a way the
+	// scanner does not know, with how.
+	Compensated []string `json:"compensated,omitempty"`
 }
 
 // Clone returns a deep copy of the report, so a cached report cannot be
@@ -260,8 +266,13 @@ func Run(ctx context.Context, dir string, o Options) *Report {
 			if len(r.Ignored) > 0 {
 				ignored[r.Address] = r.Ignored
 			}
+			for _, e := range r.Expired {
+				rep.Expired = append(rep.Expired, fmt.Sprintf("the exception for %s on %s ended on %s: fix the finding, or renew the exception with a new date and a reason",
+					strings.Join(e.IDs, ", "), r.Address, e.Until))
+			}
 		}
 		rep.Findings = ApplyIgnores(rep.Findings, ignored)
+		rep.Findings, rep.Compensated = Compensate(rep.Findings, in)
 	}
 	for _, f := range rep.Findings {
 		rep.Counts[f.Severity]++
@@ -503,6 +514,12 @@ func FormatReport(r *Report, max int) string {
 		if f.Resolution != "" {
 			fmt.Fprintf(&b, "    fix: %s\n", oneLine(f.Resolution, 200))
 		}
+	}
+	for _, e := range r.Expired {
+		fmt.Fprintf(&b, "Expired exception: %s\n", e)
+	}
+	for _, c := range r.Compensated {
+		fmt.Fprintf(&b, "Left out as scanner noise: %s\n", c)
 	}
 	return b.String()
 }

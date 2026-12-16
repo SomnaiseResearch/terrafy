@@ -17,6 +17,14 @@ All notable changes to this project are documented here. The format follows
 - `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
   needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
   and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
+- Confused deputy rules: TFY-AWS-029 flags resource policies (buckets, queues, topics, keys, secrets, repositories)
+  that let an AWS service in without `aws:SourceArn`, `aws:SourceAccount` or an organization condition, and
+  TFY-AWS-030 Lambda permissions for a service principal without `source_arn` or `source_account`.
+- Exceptions can end: `until=2027-03-01` in a `terrafy:ignore` comment makes it hold through that day; after it, the
+  finding counts again and the gate and `scan` name the exception that ended.
+- Findings the configuration meets in a way the scanner does not know are left out and named: a CloudFront
+  distribution with standard logging v2 (`aws_cloudwatch_log_delivery_source`) is no longer reported as without
+  logging.
 - `tf_mocks` writes mock data for `terraform test`: `tests/mocks/<provider>/terrafy.tfmock.hcl` with plausible values
   for every attribute the module reads (ARNs of the right service, valid policy JSON, CIDR blocks, Cognito pool ids,
   EC2 ids, domain names, endpoints), and the `mock_provider` blocks that use it. A Lambda module's test that fails

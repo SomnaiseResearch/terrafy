@@ -36,7 +36,18 @@ resource "aws_s3_bucket" "site" {
 }
 ```
 
+An exception can end: `until=2027-03-01` (or `expires=`) anywhere in the comment makes it hold through that day. After it, the finding counts again, and the gate and `scan` name the exception that ended, so a temporary decision cannot become a permanent one by being forgotten:
+
+```hcl
+# terrafy:ignore:TFY-AWS-005 legacy instance, encrypted copy in migration (OPS-311) until=2027-03-01
+resource "aws_db_instance" "legacy" {
+```
+
 The suppression applies to that resource only. Any rule id of the finding works, also the id another scanner reported (`CKV2_AWS_6`, `AVD-AWS-0086`): Terrafy merges the reports of all scanners about the same problem, and one reasoned comment accepts all of them. The scanners' own syntax (`checkov:skip=`, `trivy:ignore:`, `kics-scan ignore-line`, `tflint-ignore:`) works too and is audited the same way.
+
+## Scanner noise
+
+Scanners' checks lag behind the providers. Terrafy leaves out findings the configuration meets in a way the scanner does not know, and says so in the report: a CloudFront distribution that logs through standard logging v2 (`aws_cloudwatch_log_delivery_source` with the distribution's ARN as `resource_arn`) is not "without logging", though checkov and Trivy look only at its `logging_config`.
 
 ## How the pack reads your code
 
@@ -80,6 +91,8 @@ The rule IDs are stable. "Pinned version" is the CIS control the finding reports
 | TFY-AWS-025 | high or medium | baseline | `aws_iam_policy_attachment` | The attachment is exclusive: it detaches the policy from every other user, role and group (high for AWS managed policies, which are usually attached elsewhere) | none | none |
 | TFY-AWS-026 | medium | baseline | `aws_ecs_task_definition` (each image in `container_definitions`)<br>`aws_lambda_function` (`image_uri`) | Container image has no fixed version: no tag, `latest`, and no digest, so two deployments of the same code can run different images and a rollback does not return to the old one | none | none |
 | TFY-AWS-027 | medium | baseline | `aws_db_instance`, `aws_rds_cluster`, `aws_docdb_cluster` (`deletion_protection`)<br>`aws_dynamodb_table` (`deletion_protection_enabled`) | Database or table has no deletion protection: one destroy, a wrong state file or a renamed resource deletes the data | none | none |
+| TFY-AWS-029 | medium | baseline | `aws_s3_bucket_policy`, `aws_sqs_queue_policy`, `aws_sns_topic_policy`, `aws_kms_key`, `aws_sqs_queue`, `aws_sns_topic`, `aws_secretsmanager_secret_policy`, `aws_ecr_repository_policy` (`policy`) | Resource policy lets an AWS service in without saying whose resource may use it (confused deputy): no `aws:SourceArn`, `aws:SourceAccount` or organization condition (KMS encryption context and `kms:ViaService` count for key policies) | none | none |
+| TFY-AWS-030 | medium | baseline | `aws_lambda_permission` | Lambda permission for a service principal without `source_arn` or `source_account`: the service may invoke the function for any account's resource | none | none |
 | TFY-AWS-028 | medium | baseline | `aws_db_instance`, `aws_rds_cluster` | Destroying the database leaves nothing to restore from: no deletion protection and `skip_final_snapshot = true` (its automated backups go too, as `delete_automated_backups` defaults to true) | none | none |
 | TFY-GEN-001 | high | baseline | any resource | Secret in code: a password, token, key or secret argument has a literal value (also through a variable default) | none | none |
 | TFY-GEN-002 | critical | baseline | `provider` blocks | Credentials in code: a provider sets access keys, secrets or tokens | none | none |
