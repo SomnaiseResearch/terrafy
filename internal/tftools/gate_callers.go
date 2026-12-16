@@ -96,6 +96,12 @@ func (g *Gate) checkCallers(ctx context.Context, changed []string, emit func(age
 			}
 		default:
 			passed = append(passed, "validate")
+			// What the change does to the objects this root module has
+			// deployed: against its local state, the real provider decides
+			// which changes replace an object.
+			if risks := g.destroyRisks(ctx, root); len(risks) > 0 {
+				found = append(found, risks...)
+			}
 			if g.E.Cfg.Gate.MockPlan != "off" {
 				if vp := g.virtualPlan(ctx, root); vp != nil {
 					for _, e := range vp.Errors {
