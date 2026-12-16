@@ -16,6 +16,8 @@ modules/<name>/
   tests/           # *.tftest.hcl (see the terraform-testing skill)
 ```
 
+Existing resources that should become a module: `tf_extract_module` moves them with moved blocks and proves that nothing but moves happens; then shape the new module by these rules.
+
 ## Rules
 - A module declares `required_providers` with a source and a minimum version (`>= 6.0`), but no `provider` blocks. Root modules configure providers and pin tighter (`~> 6.0`).
 - Inputs: prefer a few well-typed objects over dozens of flat strings when values belong together. Use `optional()` attributes with defaults in object types for optional fields.

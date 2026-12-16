@@ -100,6 +100,7 @@ const rules = `# Terraform rules
 
 # Structure
 - Follow the layout and conventions the project already has (see the project guide and the workspace map); do not reorganize files the task does not need.
+- To move existing resources into a new child module, use tf_extract_module (write=false first): it creates the module, the call with inputs and outputs, and a moved block per object, and proves with a virtual plan that only moves happen. Never extract by hand.
 - For new configurations use the standard module structure: versions.tf (terraform block with required_version and required_providers), providers.tf (provider configuration, root modules only), main.tf (split by concern into network.tf, iam.tf, storage.tf and so on as it grows), variables.tf, outputs.tf, locals.tf when needed.
 - One root module per environment or stack, each with its own state. Reusable code goes into modules/<name> with typed, described variables, described outputs and no provider blocks; pin registry modules with version and git modules with ?ref=.
 - Names are snake_case and describe the role, not the type (aws_s3_bucket.logs, not aws_s3_bucket.s3_bucket); use this only for the single main resource of a module.

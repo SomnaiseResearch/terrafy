@@ -26,6 +26,9 @@ moved {
 - One block per moved address; for count to for_each, map every index to its key.
 - Keep moved blocks for a while (other workspaces may not have applied yet); removing them later is safe once every state has moved.
 
+## Extracting a module
+To move resources of a module into a new child module, use `tf_extract_module` (move, to; write=false first): it writes the module with what the resources read passed in as variables and what the rest reads from them as outputs, one moved block per object, and proves with a virtual plan that only moves happen. Do not do this by hand: a missed moved block destroys and recreates the object, and a missed reference breaks the plan.
+
 ## removed (Terraform 1.7+)
 Stop managing a resource but keep it in the cloud:
 ```hcl
