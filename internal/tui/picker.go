@@ -249,8 +249,14 @@ func (m model) modelPicker(it setting) model {
 		for _, mi := range llm.KnownModels(a.ID) {
 			add(mi.Key(), modelDesc(mi))
 		}
-		if d := llm.Presets[a.ID].DefaultModel; d != "" {
-			add(a.ID+"/"+d, "the default model of "+a.ID)
+		// What the provider listed at start or in earlier runs.
+		for _, mi := range llm.Listed(a.ID) {
+			add(mi.Key(), modelDesc(llm.LookupModel(mi.Provider, mi.ID)))
+		}
+	}
+	for _, id := range []string{"ollama", "lmstudio", "vllm"} {
+		for _, mi := range llm.Listed(id) {
+			add(mi.Key(), "local · "+modelDesc(llm.LookupModel(mi.Provider, mi.ID)))
 		}
 	}
 	m.picker = &pickerState{title: "Model", items: items, current: cur, filterable: true, free: true,

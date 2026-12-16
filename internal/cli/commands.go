@@ -100,11 +100,10 @@ func newDoctorCmd() *cobra.Command {
 
 			// Models.
 			var mc []check
-			def, derr := providers.DefaultModel(cfg)
-			if derr != nil {
-				mc = append(mc, check{"default model", "none", derr.Error(), -1})
+			if cfg.Model != "" {
+				mc = append(mc, check{"model", cfg.Model, "", 1})
 			} else {
-				mc = append(mc, check{"default model", def, "", 1})
+				mc = append(mc, check{"model", "not chosen", "there is no default: the interface asks on first start, and terrafy models lists what your keys and local servers offer", 0})
 			}
 			for _, av := range providers.Detect(cfg) {
 				ok := 0

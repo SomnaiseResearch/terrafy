@@ -2,7 +2,6 @@
 package providers
 
 import (
-	"errors"
 	"fmt"
 	"github.com/SomnaiseResearch/terrafy/internal/brand"
 	"os"
@@ -184,28 +183,4 @@ func anthropicProfileExists() bool {
 	}
 	_, err = os.Stat(home + "/.config/anthropic")
 	return err == nil
-}
-
-// DefaultModel picks a model when the user configured none: the first
-// provider with credentials, in a fixed preference order.
-func DefaultModel(cfg *config.Config) (string, error) {
-	if cfg.Model != "" {
-		return cfg.Model, nil
-	}
-	order := []string{"anthropic", "openai", "deepseek", "openrouter", "gemini", "mistral"}
-	avail := map[string]bool{}
-	for _, a := range Detect(cfg) {
-		avail[a.ID] = a.Ready
-	}
-	for _, id := range order {
-		if !avail[id] {
-			continue
-		}
-		p := llm.Presets[id]
-		if p.DefaultModel != "" {
-			return id + "/" + p.DefaultModel, nil
-		}
-	}
-	return "", errors.New("no model configured: set ANTHROPIC_API_KEY (or another provider key), or set `model` in " + config.UserConfigHint() +
-		", e.g. model = \"deepseek/deepseek-flash\", or model = \"ollama/<name>\" for a local model; terrafy doctor lists what it finds")
 }
