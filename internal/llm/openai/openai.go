@@ -255,6 +255,7 @@ func (p *Provider) Stream(ctx context.Context, req *llm.Request, onEvent func(ll
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		resp, emitted, err := p.streamOnce(ctx, req.Model, body, onEvent)
 		if err == nil {
+			textToolCalls(resp, req)
 			return resp, nil
 		}
 		lastErr = err
@@ -460,6 +461,13 @@ func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, on
 		if args == "" {
 			args = "{}"
 		}
+		// Weaker and local models break the JSON in known ways (raw
+		// newlines in strings, trailing commas, Python literals, a second
+		// encoding); repaired here, the call runs instead of costing a
+		// round with an error.
+		if fixed, ok := llm.RepairJSON(args); ok {
+			args = fixed
+		}
 		resp.Message.Parts = append(resp.Message.Parts, llm.Part{
 			Kind:       llm.PartToolCall,
 			ToolCallID: acc.id,
@@ -483,6 +491,43 @@ func (p *Provider) streamOnce(ctx context.Context, model string, body []byte, on
 		}
 	}
 	return resp, emitted, nil
+}
+
+// textToolCalls turns tool calls that a model wrote as text, in the
+// <tool_call> format of open models, into calls: servers without a tool
+// call parser for the model pass them through as text. Only calls of
+// offered tools count.
+func textToolCalls(resp *llm.Response, req *llm.Request) {
+	if resp == nil || len(req.Tools) == 0 || len(resp.Message.ToolCalls()) > 0 {
+		return
+	}
+	known := map[string]bool{}
+	for _, t := range req.Tools {
+		known[t.Name] = true
+	}
+	var parts []llm.Part
+	var calls []llm.Part
+	for _, part := range resp.Message.Parts {
+		if part.Kind == llm.PartText && strings.Contains(part.Text, "<tool_call>") {
+			found, rest := llm.TextToolCalls(part.Text, func(n string) bool { return known[n] })
+			for _, c := range found {
+				calls = append(calls, llm.Part{Kind: llm.PartToolCall, ToolCallID: fmt.Sprintf("call_text_%d_%d", time.Now().UnixNano(), len(calls)),
+					ToolName: c.Name, ToolInput: c.Input})
+			}
+			if len(found) > 0 {
+				part.Text = rest
+			}
+			if part.Text == "" {
+				continue
+			}
+		}
+		parts = append(parts, part)
+	}
+	if len(calls) == 0 {
+		return
+	}
+	resp.Message.Parts = append(parts, calls...)
+	resp.StopReason = llm.StopToolUse
 }
 
 func convertUsage(u *wireUsage) llm.Usage {
