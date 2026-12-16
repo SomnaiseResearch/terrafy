@@ -44,7 +44,7 @@ resource "aws_lambda_function" "f" {
 	}
 	for _, want := range []string{
 		"mock_data \"aws_vpc\" {\n    defaults = {\n      cidr_block = \"10.0.0.0/16\"",
-		"mock_resource \"aws_iam_role\" {\n    defaults = {\n      arn = \"arn:aws:iam::123456789012:role/terrafy-mock\"",
+		"mock_resource \"aws_iam_role\" {\n    defaults = {\n      arn = \"arn:aws:iam::123456789012:role/mock\"",
 	} {
 		if !strings.Contains(test, want) {
 			t.Errorf("missing %q in:\n%s", want, test)
@@ -59,7 +59,15 @@ func TestMockFormatValues(t *testing.T) {
 	for _, c := range []struct{ typ, attr, want string }{
 		{"aws_iam_policy_document", "json", `"{\"Version\":\"2012-10-17\",\"Statement\":[]}"`},
 		{"aws_availability_zones", "names", `["us-east-1a", "us-east-1b", "us-east-1c"]`},
-		{"aws_subnets", "ids", `["mock-0123456789abcdef0", "mock-0123456789abcdef1"]`},
+		{"aws_subnets", "ids", `["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]`},
+		{"aws_iam_role", "arn", `"arn:aws:iam::123456789012:role/mock"`},
+		{"aws_lambda_function", "invoke_arn", `"arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:mock/invocations"`},
+		{"aws_lambda_function", "role", ""},
+		{"aws_iam_role_policy_attachment", "policy_arn", `"arn:aws:iam::123456789012:policy/mock"`},
+		{"aws_cognito_user_pool", "id", `"us-east-1_Mock12345"`},
+		{"aws_vpc", "id", ""},
+		{"aws_cloudfront_distribution", "domain_name", ""},
+		{"aws_kms_key", "arn", `"arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"`},
 		{"aws_partition", "partition", `"aws"`},
 		{"aws_region", "name", `"us-east-1"`},
 		{"azurerm_client_config", "tenant_id", `"00000000-0000-0000-0000-000000000000"`},

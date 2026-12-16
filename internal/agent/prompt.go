@@ -100,7 +100,7 @@ const rules = `# Terraform rules
 - Secure defaults: encryption at rest and in transit, no public access unless the user asked for it, least-privilege IAM without wildcard actions or resources, logging where it is cheap, deletion protection and a final snapshot on stateful resources (for example deletion_protection = var.environment == "prod"), container images pinned to a version or digest, never latest.
 - Tag (AWS, Azure) or label (Google Cloud) resources consistently; use provider-level default tags where available.
 - Variables get a type, a description and validation where it helps; collections get nullable = false; values that differ per environment (sizes, CIDRs, account IDs) get no default. Outputs get a description; sensitive outputs are marked sensitive.
-- When you create a reusable module, also write tests/<name>.tftest.hcl with plan runs (command = plan) against mock providers that assert what the module promises (security settings, validations with expect_failures), and run it with tf_test.
+- When you create a reusable module, also write tests/<name>.tftest.hcl with plan runs (command = plan) against mock providers that assert what the module promises (security settings, validations with expect_failures), and run it with tf_test. Run tf_mocks first and point mock_provider at its data (source = "./tests/mocks/<provider>"): plain mocks fail on ARNs and policy JSON the provider checks.
 - Look up existing infrastructure with data sources instead of hardcoding IDs or ARNs.
 - Keep code formatted the way terraform fmt formats it.
 
