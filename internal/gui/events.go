@@ -1,4 +1,4 @@
-package webui
+package gui
 
 import (
 	"encoding/json"
@@ -7,23 +7,23 @@ import (
 )
 
 var kindNames = map[agent.EventKind]string{
-	agent.EvTurnStart:      "turnStart",
-	agent.EvTextDelta:      "text",
-	agent.EvThinkingDelta:  "thinking",
-	agent.EvAssistantDone:  "assistantDone",
-	agent.EvToolPending:    "toolPending",
-	agent.EvToolStart:      "toolStart",
-	agent.EvToolProgress:   "toolProgress",
-	agent.EvToolEnd:        "toolEnd",
-	agent.EvUsage:          "usage",
-	agent.EvRetry:          "retry",
-	agent.EvNotice:         "notice",
-	agent.EvCompaction:     "compaction",
-	agent.EvGoal:           "goal",
-	agent.EvGate:           "gate",
-	agent.EvTurnEnd:        "turnEnd",
-	agent.EvError:          "error",
-	agent.EvStreamReset:    "streamReset",
+	agent.EvTurnStart:     "turnStart",
+	agent.EvTextDelta:     "text",
+	agent.EvThinkingDelta: "thinking",
+	agent.EvAssistantDone: "assistantDone",
+	agent.EvToolPending:   "toolPending",
+	agent.EvToolStart:     "toolStart",
+	agent.EvToolProgress:  "toolProgress",
+	agent.EvToolEnd:       "toolEnd",
+	agent.EvUsage:         "usage",
+	agent.EvRetry:         "retry",
+	agent.EvNotice:        "notice",
+	agent.EvCompaction:    "compaction",
+	agent.EvGoal:          "goal",
+	agent.EvGate:          "gate",
+	agent.EvTurnEnd:       "turnEnd",
+	agent.EvError:         "error",
+	agent.EvStreamReset:   "streamReset",
 }
 
 var levelNames = map[agent.Level]string{agent.LevelInfo: "info", agent.LevelWarn: "warn", agent.LevelError: "error"}

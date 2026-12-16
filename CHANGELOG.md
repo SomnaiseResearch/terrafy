@@ -14,6 +14,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Terrafy Desktop (beta), a native app (Wails, the system web view) around the same agent, next to the terminal
+  interface, which stays as it is: projects and conversations in a sidebar, search over them (⌘K), the agent's steps
+  folded under *Worked for…* with diffs, plans and gate stages inside, chips for the files a turn changed and the
+  gate's verdict, a side panel with changes, gate, tasks and session, approvals and questions as sheets, the model
+  picker without a default, and dark and light appearance. Conversations started in one interface continue in the
+  other. Nothing listens on the network: the window calls the session in process.
 - `tf_pin` completes lock files that hold checksums for one platform only, as a plugin cache or a mirror writes them:
   it runs `terraform providers lock` for linux and darwin, amd64 and arm64, instead of naming the command, so CI on
   another platform does not fail. `check=true` still only reports.

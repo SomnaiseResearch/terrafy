@@ -67,6 +67,13 @@ The first start asks whether you trust the folder and sets up a model: pick a pr
 
 `shift+tab` switches between normal, accept edits, plan and auto mode, `/` lists the commands and `/settings` changes everything else. For one prompt in a script: `terrafy -p "..."`. More in [docs/usage.md](docs/usage.md).
 
+## Desktop app (beta)
+
+The same agent in a window of its own, next to the terminal: projects and their conversations in a sidebar, the
+agent's steps folded under the answer, diffs, the quality gate and the task list in a side panel, approvals as
+sheets. It shares projects, conversations and settings with `terrafy`. Build it with `desktop/build.sh`; see
+[desktop/README.md](desktop/README.md).
+
 ## Without a model
 
 The Terraform tools also run as plain commands, for example in CI:
