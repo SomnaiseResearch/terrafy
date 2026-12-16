@@ -31,9 +31,12 @@ type PlanOptions struct {
 // PlanResult is a plan with its analysis.
 type PlanResult struct {
 	PlanFile string
-	Plan     *tfjson.Plan
-	Analysis *Analysis
-	Output   string
+	// Workspace is the CLI workspace planned when one was chosen; an apply
+	// of the plan uses it too.
+	Workspace string
+	Plan      *tfjson.Plan
+	Analysis  *Analysis
+	Output    string
 	// StateWarnings say the local state looked like an older copy or one
 	// from another history when the plan was made.
 	StateWarnings []string
@@ -617,4 +620,34 @@ func limit(s []string, n int) []string {
 		return s
 	}
 	return append(s[:n:n], fmt.Sprintf("+%d more", len(s)-n))
+}
+
+// CurrentWorkspace is the CLI workspace terraform uses in dir: TF_WORKSPACE,
+// else the one terraform workspace select recorded, else "default".
+func CurrentWorkspace(dir string) string {
+	if ws := os.Getenv("TF_WORKSPACE"); ws != "" {
+		return ws
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".terraform", "environment")); err == nil {
+		if ws := strings.TrimSpace(string(data)); ws != "" {
+			return ws
+		}
+	}
+	return "default"
+}
+
+// LocalWorkspaces lists the workspaces of a module with local state
+// (terraform.tfstate.d), besides default.
+func LocalWorkspaces(dir string) []string {
+	entries, err := os.ReadDir(filepath.Join(dir, "terraform.tfstate.d"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }
