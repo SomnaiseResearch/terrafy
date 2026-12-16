@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
+  it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
+  use these and `sandbox_apply` with `iam: true` for the pipeline's role.
 - Virtual plans name replacements for AWS: after the mocked plan, the real AWS provider plans the change offline against
   the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
   shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
