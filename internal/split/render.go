@@ -564,7 +564,7 @@ func rewriteBody(body *hclwrite.Body, links map[string]Link, stateName string) b
 			continue
 		}
 		toks := a.Expr().BuildTokens(nil)
-		if out, ok := rewriteTokens(toks, links, stateName); ok {
+		if out, ok := rewriteTokens(toks, links, remoteOutputs(stateName)); ok {
 			body.SetAttributeRaw(name, out)
 			changed = true
 		}
@@ -577,11 +577,18 @@ func rewriteBody(body *hclwrite.Body, links map[string]Link, stateName string) b
 	return changed
 }
 
+// remoteOutputs is where another state's outputs are read.
+func remoteOutputs(stateName string) hcl.Traversal {
+	return hcl.Traversal{hcl.TraverseRoot{Name: "data"}, hcl.TraverseAttr{Name: "terraform_remote_state"}, hcl.TraverseAttr{Name: stateName},
+		hcl.TraverseAttr{Name: "outputs"}}
+}
+
 // rewriteTokens rewrites aws_subnet.private.id, aws_subnet.private[0].id,
 // aws_subnet.private[*].id and module.net.vpc_id into reads of the outputs
-// that carry them: data.terraform_remote_state.<state>.outputs.<output>,
-// with the instance index kept.
-func rewriteTokens(toks hclwrite.Tokens, links map[string]Link, stateName string) (hclwrite.Tokens, bool) {
+// that carry them, below prefix (data.terraform_remote_state.<state>.outputs
+// for another state, module.<name> for a child module), with the instance
+// index kept.
+func rewriteTokens(toks hclwrite.Tokens, links map[string]Link, prefix hcl.Traversal) (hclwrite.Tokens, bool) {
 	var out hclwrite.Tokens
 	changed := false
 	for i := 0; i < len(toks); i++ {
@@ -633,10 +640,7 @@ func rewriteTokens(toks hclwrite.Tokens, links map[string]Link, stateName string
 			out = append(out, t)
 			continue
 		}
-		repl := hclwrite.TokensForTraversal(hcl.Traversal{
-			hcl.TraverseRoot{Name: "data"}, hcl.TraverseAttr{Name: "terraform_remote_state"}, hcl.TraverseAttr{Name: stateName},
-			hcl.TraverseAttr{Name: "outputs"}, hcl.TraverseAttr{Name: l.Output},
-		})
+		repl := hclwrite.TokensForTraversal(append(append(hcl.Traversal{}, prefix...), hcl.TraverseAttr{Name: l.Output}))
 		repl[0].SpacesBefore = t.SpacesBefore
 		out = append(out, repl...)
 		if index != nil && !splat {
