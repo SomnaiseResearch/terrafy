@@ -175,6 +175,23 @@ A refactor that changes nothing shows only moves. Everything else shows with the
 
 `--base HEAD` shows uncommitted changes, `--json` prints the result as data. It exits with 0 when the change only moves objects or removes them from the state, 2 when it changes infrastructure, and 1 when Terraform could not plan it. The agent calls the same check as `tf_diff` to prove its refactors, and other agents get it through `terrafy mcp serve`. Providers are mocked, so a virtual plan cannot tell which updates replace an object or what the provider normalizes; a real plan or `terrafy rehearse` shows that.
 
+## Pin what a module depends on
+
+A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed, or else the newest one that matches, and writes them into the module calls:
+
+```hcl
+module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "5.21.0" # was versions ~> 5.0
+}
+
+module "label" {
+  source = "git::https://github.com/cloudposse/terraform-null-label.git?ref=488ab91e34a24a86957e397d9f7262ec5925586a" # was ref 0.25.0
+}
+```
+
+Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. `terrafy pin --check` changes nothing and exits with 2 when something is not pinned, for CI; the quality gate notes root modules that follow a git tag.
+
 ## Explain a plan
 
 A plan lists what changes, not why. `terrafy explain plan.json --base origin/main` reads a plan (`terraform show -json tfplan`) and the branch's change, and groups the plan's changes by their cause: a resource block the branch changed, a variable or local value they use (also through other locals or a `.tfvars` file), the inputs of a module call, or a local module's source. What no part of the branch explains comes first: drift, a new provider default or an upstream module version.
@@ -227,6 +244,7 @@ terrafy scan --profile cis --fail-on medium   # stricter audit
 terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
 terrafy plan --from plan.json                 # blast radius of an existing plan
+terrafy pin --check                           # module sources on a tag or a version range, lock files for one platform; exit 2
 terrafy graph modules/network                 # dependency tree of a module
 terrafy graph modules/network --format mermaid  # the same as a Mermaid flowchart for docs and pull requests
 terrafy import discover --types aws_s3_bucket,aws_dynamodb_table --out imports.tf   # import blocks for existing objects

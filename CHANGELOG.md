@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy pin` pins the git module sources of root modules to commits (`git ls-remote`, annotated tags to their
+  commit) and their registry modules to exact versions (the version `init` installed, or the newest match), with a
+  comment that says what each followed; child modules keep their ranges. It lists lock files whose providers have
+  checksums for one platform only, and `--check` exits with 2 for CI. The quality gate notes root modules that follow a
+  git tag, which can move.
+
 - Virtual plans: `terrafy diff --base origin/main` and the agent's `tf_diff` show what a change does to every object of
   a root module without credentials, state or cloud, for every provider. The base version is applied with mocked
   providers into a test state and the working tree is planned against it, so Terraform follows `moved` and `removed`
