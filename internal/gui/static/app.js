@@ -1,6 +1,8 @@
 // Terrafy desktop interface. What the model or a tool wrote is put into
 // the page as text nodes, never parsed as HTML.
 
+import { toggleTerminal, newTerminal, retheme, initDrawer } from "./terminal.js";
+
 const D = window.go && window.go.main && window.go.main.Desktop;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -939,6 +941,7 @@ function applyTheme(t) {
   const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   if (D && D.SetTheme) D.SetTheme(dark).catch(() => {});
+  retheme();
   for (const b of $$("#set-theme button")) b.classList.toggle("on", b.dataset.theme === t);
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (S.theme === "system") applyTheme("system"); });
@@ -965,6 +968,7 @@ $("#menu-btn").addEventListener("click", (e) => {
     ["trash", "Clear this conversation", () => api("/api/clear", {}).catch((x) => toast(x.message))],
     "-",
     ["finder", "Show project in Finder", () => S.project && D.Reveal(S.project)],
+    ["terminal", "Terminal", () => Promise.resolve(toggleTerminal()).catch((x) => toast(x.message || String(x)))],
     ["cpu", "Choose model...", openModels],
     ["panel", "Changes, gate and tasks", () => openPanel()],
   ]);
@@ -1049,12 +1053,14 @@ document.addEventListener("keydown", (e) => {
   else if (k === "k") { e.preventDefault(); openSearch(); }
   else if (k === ",") { e.preventDefault(); openSettings(); }
   else if (k === "b") { e.preventDefault(); hideSidebar(!$("#app").classList.contains("side-hidden")); }
+  else if (k === "j") { e.preventDefault(); toggleTerminal().catch?.((x) => toast(x.message)); }
 });
 
 // ---------- Boot ----------
 
 async function boot() {
   hydrateIcons();
+  initDrawer();
   setBusy(false);
   renderChanges();
   renderGate();
@@ -1071,6 +1077,7 @@ async function boot() {
     if (ev.kind === "chooseModel") openModels();
     if (ev.kind === "settings") openSettings();
     if (ev.kind === "search") openSearch();
+    if (ev.kind === "terminal") Promise.resolve(toggleTerminal()).catch((x) => toast(x.message || String(x)));
   });
   const st = await D.Start();
   const prefs = st.prefs || {};

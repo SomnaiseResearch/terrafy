@@ -44,6 +44,8 @@
       if (path === "/api/models") return JSON.stringify([{ model: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", context_window: 1000000, input_price: 4, output_price: 20 }, { model: "deepseek/deepseek-flash", name: "DeepSeek V4.1 Flash", context_window: 1048576 }]);
       return "";
     },
+    TermStart: async () => { setTimeout(() => listeners.term && listeners.term({ id: "t1", data: btoa("dev@mac infrastructure % terraform version\r\nTerraform v1.13.1\r\non darwin_arm64\r\ndev@mac infrastructure % ") }), 100); return "t1"; },
+    TermWrite: async () => {}, TermResize: async () => {}, TermClose: async () => {},
     ChooseProject: async () => "", AttachFiles: async () => [], SetTheme: async () => {}, Trust: async () => {}, ChooseModel: async () => {}, SetPref: async () => {}, Reveal: async () => {}, Attention: async () => {},
   };
   window.go = { main: { Desktop } };
@@ -57,6 +59,7 @@
         listeners.terrafy && listeners.terrafy(JSON.stringify({ kind: "approval", id: "a1", tool: "tf_apply", summary: "Apply the saved plan in envs/prod", risk: "dangerous", reasons: ["changes real infrastructure in the account of your credentials", "3 to add, 0 to change, 0 to destroy"], preview: "aws_s3_bucket.logs: create\naws_s3_bucket_versioning.logs: create\naws_s3_bucket_public_access_block.logs: create", always: false }));
       }
       if (scenario === "panel") document.querySelector("#panel-btn").click();
+      if (scenario === "terminal") document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
       if (scenario === "files") { document.querySelector("#panel-btn").click(); document.querySelector('#seg [data-tab="files"]').click(); setTimeout(() => document.querySelectorAll("#p-files .entry")[3].click(), 200); }
       if (scenario === "expanded") document.querySelector(".turn .work-line").click();
     }, 400);

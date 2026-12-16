@@ -74,13 +74,15 @@ type Desktop struct {
 	home  string
 	first string // a project named on the command line
 
-	mu   sync.Mutex
-	sess *gui.Session
+	mu    sync.Mutex
+	sess  *gui.Session
+	terms terminals
 }
 
 func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx }
 
 func (d *Desktop) shutdown(context.Context) {
+	d.closeTerminals()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.sess != nil {
@@ -103,6 +105,9 @@ func (d *Desktop) menu() *menu.Menu {
 	})
 	file.AddText("Choose Model...", keys.CmdOrCtrl("m"), func(*menu.CallbackData) {
 		runtime.EventsEmit(d.ctx, "desktop", `{"kind":"chooseModel"}`)
+	})
+	file.AddText("Terminal", keys.CmdOrCtrl("j"), func(*menu.CallbackData) {
+		runtime.EventsEmit(d.ctx, "desktop", `{"kind":"terminal"}`)
 	})
 	file.AddText("Settings...", keys.CmdOrCtrl(","), func(*menu.CallbackData) {
 		runtime.EventsEmit(d.ctx, "desktop", `{"kind":"settings"}`)

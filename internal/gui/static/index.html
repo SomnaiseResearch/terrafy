@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Terrafy</title>
 <link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/xterm.css">
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -71,6 +72,16 @@
         </div>
         <div class="chint" id="chint">Enter sends · Shift+Enter new line</div>
       </form>
+      <div class="terminal hidden" id="terminal">
+        <div class="term-grip" id="term-grip"></div>
+        <div class="term-bar">
+          <div class="term-tabs" id="term-tabs"></div>
+          <button class="icon-btn small" id="term-new" title="New terminal" data-icon="plus"></button>
+          <span class="term-note">Not sent to the model</span>
+          <button class="icon-btn small" id="term-hide" title="Hide (⌘J)" data-icon="chevron-down"></button>
+        </div>
+        <div class="term-views" id="term-views"></div>
+      </div>
     </section>
   </main>
 
