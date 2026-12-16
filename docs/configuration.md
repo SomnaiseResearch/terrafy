@@ -113,6 +113,7 @@ Reaching outside the project always asks too, in every mode: file tools on paths
 | `plugin_cache_dir` | `~/.terrafy/cache/plugins` | Shared provider cache, so providers download once |
 | `auto_format` | `true` | Format every `.tf` file the agent writes |
 | `timeout` | `15m` | Limit for one Terraform command |
+| `install` | `auto` | When the installed Terraform does not meet the project's `.terraform-version` or the `required_version` of its modules, or none is installed, use a matching release from `~/.terrafy/cache/terraform` or download the newest that fits from releases.hashicorp.com, with its checksum and HashiCorp's signature verified. `off` uses what is installed. A `binary` set here is always used as it is. |
 
 ## `[gate]`
 

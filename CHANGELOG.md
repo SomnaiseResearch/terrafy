@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Terrafy uses the Terraform version a project needs: when the installed one does not meet the project's
+  `.terraform-version` or the `required_version` of its modules, or none is installed, it takes a matching release
+  from its cache or downloads the newest that fits from releases.hashicorp.com with HashiCorp's `hc-install`
+  (checksum and signature verified), and says so. `terraform.install = "off"` keeps the installed binary; a binary
+  set in the configuration is always used as it is. `terrafy doctor` shows what the project asks for.
 - Tool calls of weaker and local models work: JSON that breaks in known ways (raw newlines or tabs in strings,
   trailing commas, Python's `True`/`False`/`None`, a code fence, an object encoded twice) is repaired before the tool
   runs, instead of costing a round with an error; JSON that was cut off is not completed. Tool calls a model writes
