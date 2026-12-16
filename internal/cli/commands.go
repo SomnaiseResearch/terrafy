@@ -121,8 +121,9 @@ func newDoctorCmd() *cobra.Command {
 
 			// Terraform.
 			var tc []check
-			if b, err := terraform.Detect(ctx, cfg.Terraform.Binary); err == nil {
-				tc = append(tc, check{b.Name, b.Version, b.Path, 1})
+			bin, berr := terraform.Detect(ctx, cfg.Terraform.Binary)
+			if berr == nil {
+				tc = append(tc, check{bin.Name, bin.Version, bin.Path, 1})
 			} else {
 				tc = append(tc, check{"terraform", "missing", "install Terraform or OpenTofu", -1})
 			}
@@ -130,6 +131,17 @@ func newDoctorCmd() *cobra.Command {
 				tc = append(tc, binaryCheck(ctx, name, "--version"))
 			}
 			add("Terraform", tc)
+			if berr == nil {
+				var fc []check
+				for _, f := range bin.Features() {
+					if f.Available {
+						fc = append(fc, check{f.Name, "available", "", 1})
+					} else {
+						fc = append(fc, check{f.Name, "unavailable", "needs " + f.Need, 0})
+					}
+				}
+				add("Features of "+bin.Display(), fc)
+			}
 
 			// Security and lint.
 			var sc []check
