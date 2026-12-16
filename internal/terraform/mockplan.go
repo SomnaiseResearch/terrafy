@@ -39,63 +39,13 @@ func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *
 		// Terraform cannot import from a mock provider.
 		return MockPlanResult{Skipped: "import blocks need the real provider"}
 	}
-	work, err := os.MkdirTemp("", "terrafy-mockplan-")
-	if err != nil {
-		return MockPlanResult{Skipped: err.Error()}
+	mw, skipped := prepareMock(ctx, r, projectRoot, moduleDir, m)
+	if mw == nil {
+		return MockPlanResult{Skipped: skipped}
 	}
-	defer os.RemoveAll(work)
-	if err := copyConfig(projectRoot, work); err != nil {
-		return MockPlanResult{Skipped: "copy: " + err.Error()}
-	}
-	rel, err := filepath.Rel(projectRoot, moduleDir)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		rel = "."
-	}
-	dir := filepath.Join(work, rel)
-	if out, err := r.InitScratch(ctx, dir, nil); err != nil || out.ExitCode != 0 {
-		msg := "init failed"
-		if out != nil {
-			msg += ": " + firstErrorLine(out.Combined())
-		}
-		return MockPlanResult{Skipped: msg}
-	}
-	// Every provider of the configuration is mocked, those of child,
-	// registry and git modules too, which only the lock file names after
-	// init: an unmocked external provider would run its program at plan
-	// time, and a cloud provider would call the API with real credentials.
-	// A mock_provider only replaces a provider the root module declares
-	// (Terraform 1.13): one that only a called module requires would run
-	// for real. Declare those in the copy's root.
-	locked := ReadLockFile(filepath.Join(dir, ".terraform.lock.hcl"))
-	declared := map[string]string{}
-	for name, req := range m.RequiredProviders {
-		declared[FullAddress(req.Source)] = name
-	}
-	var extra []string
-	var decl strings.Builder
-	addrs := make([]string, 0, len(locked))
-	for addr := range locked {
-		addrs = append(addrs, FullAddress(addr))
-	}
-	sort.Strings(addrs)
-	for _, addr := range addrs {
-		if _, ok := declared[addr]; ok {
-			continue
-		}
-		local := addr[strings.LastIndex(addr, "/")+1:]
-		if req, taken := m.RequiredProviders[local]; taken && FullAddress(req.Source) != addr {
-			return MockPlanResult{Skipped: "a called module needs " + addr + ", whose name the root module uses for another provider"}
-		}
-		fmt.Fprintf(&decl, "    %s = { source = %q }\n", local, addr)
-		extra = append(extra, addr)
-	}
-	if decl.Len() > 0 {
-		text := "# Written by Terrafy so the mocked plan also mocks the providers of called modules.\nterraform {\n  required_providers {\n" + decl.String() + "  }\n}\n"
-		if err := os.WriteFile(filepath.Join(dir, "zz_terrafy_mock_providers.tf"), []byte(text), 0o644); err != nil {
-			return MockPlanResult{Skipped: err.Error()}
-		}
-	}
-	test, err := mockTest(m, extra...)
+	defer os.RemoveAll(mw.work)
+	dir, extra := mw.dir, mw.extra
+	test, err := mockTest(m, nil, extra...)
 	if err != nil {
 		return MockPlanResult{Skipped: err.Error()}
 	}
@@ -126,9 +76,84 @@ func MockPlan(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *
 	return res
 }
 
-// mockTest renders the generated test file; extra lists more provider
-// addresses to mock (those of called modules).
-func mockTest(m *Module, extra ...string) (string, error) {
+// mockWork is a copy of a project prepared for a plan with every provider
+// mocked: initialized, with the providers of called modules declared in
+// the module's root so that mock_provider blocks replace them too.
+type mockWork struct {
+	work, dir string
+	extra     []string
+}
+
+// prepareMock copies the project, initializes the module's copy and
+// declares the providers that only called modules require. On failure it
+// returns why; the caller removes mw.work when done.
+func prepareMock(ctx context.Context, r *Runner, projectRoot, moduleDir string, m *Module) (*mockWork, string) {
+	work, err := os.MkdirTemp("", "terrafy-mockplan-")
+	if err != nil {
+		return nil, err.Error()
+	}
+	if err := copyConfig(projectRoot, work); err != nil {
+		os.RemoveAll(work)
+		return nil, "copy: " + err.Error()
+	}
+	rel, err := filepath.Rel(projectRoot, moduleDir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		rel = "."
+	}
+	dir := filepath.Join(work, rel)
+	if out, err := r.InitScratch(ctx, dir, nil); err != nil || out.ExitCode != 0 {
+		msg := "init failed"
+		if out != nil {
+			msg += ": " + firstErrorLine(out.Combined())
+		}
+		os.RemoveAll(work)
+		return nil, msg
+	}
+	// Every provider of the configuration is mocked, those of child,
+	// registry and git modules too, which only the lock file names after
+	// init: an unmocked external provider would run its program at plan
+	// time, and a cloud provider would call the API with real credentials.
+	// A mock_provider only replaces a provider the root module declares
+	// (Terraform 1.13): one that only a called module requires would run
+	// for real. Declare those in the copy's root.
+	locked := ReadLockFile(filepath.Join(dir, ".terraform.lock.hcl"))
+	declared := map[string]string{}
+	for name, req := range m.RequiredProviders {
+		declared[FullAddress(req.Source)] = name
+	}
+	var extra []string
+	var decl strings.Builder
+	addrs := make([]string, 0, len(locked))
+	for addr := range locked {
+		addrs = append(addrs, FullAddress(addr))
+	}
+	sort.Strings(addrs)
+	for _, addr := range addrs {
+		if _, ok := declared[addr]; ok {
+			continue
+		}
+		local := addr[strings.LastIndex(addr, "/")+1:]
+		if req, taken := m.RequiredProviders[local]; taken && FullAddress(req.Source) != addr {
+			os.RemoveAll(work)
+			return nil, "a called module needs " + addr + ", whose name the root module uses for another provider"
+		}
+		fmt.Fprintf(&decl, "    %s = { source = %q }\n", local, addr)
+		extra = append(extra, addr)
+	}
+	if decl.Len() > 0 {
+		text := "# Written by Terrafy so the mocked plan also mocks the providers of called modules.\nterraform {\n  required_providers {\n" + decl.String() + "  }\n}\n"
+		if err := os.WriteFile(filepath.Join(dir, "zz_terrafy_mock_providers.tf"), []byte(text), 0o644); err != nil {
+			os.RemoveAll(work)
+			return nil, err.Error()
+		}
+	}
+	return &mockWork{work: work, dir: dir, extra: extra}, ""
+}
+
+// mockTest renders the generated test file; vars are HCL values for
+// variables (others that need a value get placeholders), extra lists more
+// provider addresses to mock (those of called modules).
+func mockTest(m *Module, vars map[string]string, extra ...string) (string, error) {
 	var b strings.Builder
 	b.WriteString("# Written by Terrafy for an offline plan with mocked providers.\n")
 	providers := map[string]bool{}
@@ -181,16 +206,24 @@ func mockTest(m *Module, extra ...string) (string, error) {
 		}
 	}
 	b.WriteString("\nrun \"terrafy_mock_plan\" {\n  command = plan\n")
-	var required []Variable
+	values := map[string]string{}
 	for _, v := range m.Variables {
 		if !v.HasDefault {
-			required = append(required, v)
+			values[v.Name] = placeholder(v.Name, v.Type)
 		}
 	}
-	if len(required) > 0 {
+	for name, v := range vars {
+		values[name] = v
+	}
+	if len(values) > 0 {
+		names := make([]string, 0, len(values))
+		for name := range values {
+			names = append(names, name)
+		}
+		sort.Strings(names)
 		b.WriteString("  variables {\n")
-		for _, v := range required {
-			fmt.Fprintf(&b, "    %s = %s\n", v.Name, placeholder(v.Name, v.Type))
+		for _, name := range names {
+			fmt.Fprintf(&b, "    %s = %s\n", name, values[name])
 		}
 		b.WriteString("  }\n")
 	}
