@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
   (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
   values. Offline plans against the local state are kept for it, never for `tf_apply`.
+- `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
+  needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
+  and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
 - `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
   module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
   files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
