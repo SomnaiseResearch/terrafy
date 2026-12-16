@@ -43,6 +43,7 @@ type Config struct {
 	Context    Context           `toml:"context" json:"context"`
 	Web        Web               `toml:"web" json:"web"`
 	Policy     Policy            `toml:"policy" json:"policy"`
+	Standards  Standards         `toml:"standards" json:"standards"`
 	Cost       Cost              `toml:"cost" json:"cost"`
 }
 
@@ -55,6 +56,18 @@ type Cost struct {
 }
 
 // Policy configures the built-in Rego policy checks.
+// Standards are rules of the team that the quality gate enforces and the
+// agent follows from the start.
+type Standards struct {
+	// RequiredTags are tag keys every resource that takes tags carries
+	// (labels on Google Cloud): set on the resource, or through the AWS
+	// provider's default_tags or the Google provider's default_labels.
+	RequiredTags []string `toml:"required_tags" json:"required_tags,omitempty"`
+	// AllowedRegions are the regions (AWS, Google Cloud) and locations
+	// (Azure) that providers and resources may use.
+	AllowedRegions []string `toml:"allowed_regions" json:"allowed_regions,omitempty"`
+}
+
 type Policy struct {
 	// Profile is "baseline" (high-confidence rules), "cis" (every rule,
 	// including the CIS controls that are a matter of policy) or "off".
@@ -318,6 +331,10 @@ type Context struct {
 	CompactAt float64 `toml:"compact_at" json:"compact_at"`
 	// ToolOutputLimit is the maximum characters of one tool result.
 	ToolOutputLimit int `toml:"tool_output_limit" json:"tool_output_limit"`
+	// Tools is "auto" (default): a model whose context window is below
+	// 48,000 tokens gets the core tools and loads others with tool_search;
+	// "all" offers every tool, "core" always only the core ones.
+	Tools string `toml:"tools" json:"tools,omitempty"`
 }
 
 // Defaults returns the built-in configuration.

@@ -202,6 +202,18 @@ func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFind
 			changed = append(changed, fmt.Sprintf("%s %s (%s)", o.Action, o.Address, strings.Join(paths, ", ")))
 		}
 	}
+	// Outputs of a root module are an interface: other states, CI jobs and
+	// scripts read them.
+	var gone []string
+	for _, o := range vp.Outputs {
+		if o.Action == "delete" && !strings.HasPrefix(o.Name, "terrafy_") {
+			gone = append(gone, o.Name)
+		}
+	}
+	if len(gone) > 0 {
+		out = append(out, gateFinding{false, "the change removes the output(s) " + strings.Join(gone, ", ") +
+			" of this root module: whatever reads them (other root modules' remote state, CI jobs, scripts) loses them. Say so in your answer, or keep them if the user did not ask to remove them."})
+	}
 	if len(changed) > 0 {
 		if len(changed) > 8 {
 			changed = append(changed[:8:8], fmt.Sprintf("and %d more", len(changed)-8))
@@ -329,6 +341,13 @@ func (g *Gate) Check(ctx context.Context, changed []string, emit func(agent.Even
 	}
 	// The root modules that use a changed module: where the change lands.
 	if text, ok := g.checkCallers(ctx, dirs, emit); text != "" {
+		report.WriteString(text)
+		if !ok {
+			pass = false
+		}
+	}
+	// The root modules that read a changed root module's state.
+	if text, ok := g.checkStateReaders(dirs); text != "" {
 		report.WriteString(text)
 		if !ok {
 			pass = false
@@ -554,6 +573,17 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					found = append(found, gateFinding{false, "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
 				}
 			}
+		}
+	}
+
+	// 2d. Team standards: required tags and allowed regions, blocking.
+	if m != nil && ctx.Err() == nil {
+		if std := g.standardsFindings(ctx, dir, m, files); len(std) > 0 {
+			found = append(found, std...)
+			stage("standards", "fail", fmt.Sprintf("%d violation(s)", len(std)))
+		} else if len(g.E.Cfg.Standards.RequiredTags)+len(g.E.Cfg.Standards.AllowedRegions) > 0 {
+			stage("standards", "pass", "")
+			passed = append(passed, "team standards")
 		}
 	}
 

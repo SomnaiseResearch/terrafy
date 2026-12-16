@@ -52,7 +52,10 @@ type Options struct {
 	Nested bool
 	// ToolFilter limits the tools offered to the model (subagents).
 	ToolFilter func(tools.Tool) bool
-	SessionID  string
+	// ToolMode is ToolsAuto (default), ToolsAll or ToolsCore: whether a
+	// model with a small context window gets the core tools only.
+	ToolMode  string
+	SessionID string
 	// ContextMode is ContextSelf, ContextAuto or ContextOff.
 	ContextMode string
 }
@@ -64,6 +67,9 @@ type Agent struct {
 
 	mu      sync.Mutex
 	history []llm.Message
+	// loadedTools are tools beyond the core ones that the model loaded
+	// with tool_search or called by name, in compact mode.
+	loadedTools map[string]bool
 	// toolImages holds the images tool calls returned, by call id, until
 	// the results go into the conversation.
 	toolImages map[string][]llm.Part
@@ -570,7 +576,7 @@ func (a *Agent) request(ctx context.Context) (*llm.Response, error) {
 		Model:        opts.Model.ID,
 		System:       opts.System,
 		Messages:     append([]llm.Message(nil), a.history...),
-		Tools:        opts.Tools.Specs(opts.ToolFilter),
+		Tools:        opts.Tools.Specs(a.offered()),
 		MaxTokens:    opts.MaxOutputTokens,
 		Effort:       opts.Effort,
 		ShowThinking: opts.ShowThinking,
@@ -705,6 +711,11 @@ func errorPart(call llm.Part, msg string) *llm.Part {
 // part when the call must not run.
 func (a *Agent) authorize(ctx context.Context, call llm.Part) (tools.Tool, json.RawMessage, *llm.Part) {
 	tool, ok := a.opts.Tools.Get(call.ToolName)
+	if ok && (a.opts.ToolFilter == nil || a.opts.ToolFilter(tool)) {
+		// A tool the instructions named runs even when it was not loaded;
+		// from now on it is offered.
+		a.loadTool(call.ToolName)
+	}
 	if !ok || (a.opts.ToolFilter != nil && !a.opts.ToolFilter(tool)) {
 		p := errorPart(call, fmt.Sprintf("Unknown tool %q.", call.ToolName))
 		a.emit(Event{Kind: EvToolEnd, CallID: call.ToolCallID, ToolName: call.ToolName, Result: &tools.Result{Content: p.Text, IsError: true, Summary: "unknown tool"}})

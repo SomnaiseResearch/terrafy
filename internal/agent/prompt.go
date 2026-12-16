@@ -24,6 +24,8 @@ type PromptInput struct {
 	ProjectDocs []ProjectDoc
 	// Memory holds what the user taught the agent in earlier sessions.
 	Memory []string
+	// Standards are the team's rules the gate enforces.
+	Standards []string
 	// WorkspaceMap is a compact overview of the Terraform code.
 	WorkspaceMap string
 	// Skills lists available skills as "name: description".
@@ -78,6 +80,7 @@ Wrong argument and block names are the most common failure of generated Terrafor
 
 ## Verify, and be honest about it
 - Files are formatted automatically when written. When you end your turn with changed Terraform files, ` + brand.Name + `'s quality gate checks every changed module (schema, validate, structure and fast security scanners) and tells you what to fix, so you do not need to run tf_validate, tf_fmt or scan after every edit. For a module that existed when the turn began, it also plans your change against it (a virtual plan) and says what the change does to existing objects: updates with their arguments, replacements and destroys. When you change a module that root modules use, it validates and plans those root modules too, so you see what the change does in every environment. Check that against the request before you answer. Run tf_validate when you need its result to decide the next step, and scan with deep=true only when the user asks for a thorough security review.
+- Root modules with several CLI workspaces (dev, stage, prod in one directory): pass workspace to tf_plan and tf_state for the environment the user means; the result names the workspace it planned, and tf_apply applies that one. Never switch the selected workspace with bash.
 - Run tf_plan when the workspace can be planned (initialized, with credentials for its clouds), read the blast radius and make sure nothing is destroyed or replaced that the user did not ask for. Never use fake credentials, change provider settings or copy the module elsewhere to force a plan; report that it could not run.
 - Fix the security findings the quality gate marks MUST FIX (critical findings, and high ones the built-in policy pack reports or two scanners agree on) by fixing the configuration. A high rating from a single scanner is advisory: fix it only when it applies to what the user asked for, never by adding infrastructure nobody requested. Do not silence a finding with a skip or ignore comment unless the user agrees or it is a clear false positive; then write the reason into the comment. Repairs that make one check pass can leave the real problem in place or break another check, and the gate shows findings that are new since its last check.
 - Security serves the user's goal. Mention medium and low findings as suggestions unless the fix is small and keeps the requested behavior. When a rule conflicts with an explicit requirement (for example a bucket that must be public), keep the requirement, accept the finding with a comment directly above the resource (# terrafy:ignore:<any of its rule ids> <reason>; one comment covers every scanner that reported it) and tell the user. After any security change, the configuration must still validate: functionality comes first.
@@ -201,6 +204,12 @@ func BuildSystem(in PromptInput) []llm.SystemBlock {
 		}
 		for _, e := range in.Memory {
 			b.WriteString("- " + SanitizeInstructions(e) + "\n")
+		}
+	}
+	if len(in.Standards) > 0 {
+		b.WriteString("\n# Team standards\nThe team set these rules; the quality gate blocks code that breaks them. Follow them in everything you write:\n")
+		for _, l := range in.Standards {
+			b.WriteString("- " + l + "\n")
 		}
 	}
 	if in.Extra != "" {

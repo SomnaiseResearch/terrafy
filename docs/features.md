@@ -25,7 +25,9 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - secrets in state: a sensitive argument whose provider offers a write-only twin (`password_wo`), a data source or a generator (`random_password`) that also exists as an ephemeral resource. Marking a value sensitive only hides it in the output; these are found in the exact provider schema and keep the secret out of the state;
   - structure checks: version pins, typed and documented variables and outputs, no providers in child modules, naming;
   - an offline plan with mocked providers, which needs no credentials and works for every cloud. For a module that existed when the turn began it is a virtual plan against the module as the turn found it: the agent hears what its change does to existing objects (updates with their arguments, replacements the AWS provider forces, destroys of protected objects), and a change that only moves objects passes as a proven refactor;
+  - the root modules that read a changed root module's state through `terraform_remote_state` or `tfe_outputs`: an output they use that the change removes blocks, and a new output they read comes with the order to apply them in;
   - the root modules that use a changed module, validated and planned the same way: a change to `modules/vpc` shows what it does in every environment that calls it, and an output removed that one of them reads blocks there;
+  - the team's standards from `[standards]`: required tags on every resource that takes them (default tags count) and allowed regions, blocking;
   - the built-in policy pack, TFLint and Trivy (Checkov and KICS on request);
   - optionally a deployment of AWS root modules in the local sandbox, applied and destroyed again (`gate.deploy`).
 
@@ -37,6 +39,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - Conflicts with explicit requirements get a suppression with a reason, not a silent "fix". Secrets in code are the exception: they cannot be suppressed.
   - Scanner ratings that would bend the design are calibrated, such as open egress, which Trivy rates critical.
 - **Honest fixes.** Suppressions need a reason, and findings that appear after a fix are flagged as possible regressions.
+- **Workspaces.** In a root module with several CLI workspaces, `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one stays), every plan names the workspace it planned, and `tf_apply` applies a plan in the workspace it was made for.
 - **Plans you can read.** `tf_plan` saves the plan and computes a rule-based blast radius:
   - deletes, and replacements with the attributes that force them;
   - changes to IAM, network and data resources;
@@ -76,7 +79,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 - **A guide for every project.** `terrafy init` collects facts from the files (modules, backends, versions, conventions, tooling) and writes an `AGENTS.md` that Terrafy and other coding agents follow.
 - **Every model, your choice.** There is no default model: Terrafy offers every model your keys and local servers have, and you choose (`terrafy models` lists them).
   - Anthropic, OpenAI, DeepSeek, Gemini, Mistral, OpenRouter, Groq, xAI, Together, Fireworks, Cerebras, Moonshot AI, Z.ai, Qwen, MiniMax, Hugging Face, DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, and any endpoint that speaks the OpenAI or Anthropic protocol.
-  - Local models through Ollama, LM Studio or vLLM. Tool calls that smaller models break (raw newlines in strings, trailing commas, calls written as text) are repaired instead of failing.
+  - Local models through Ollama, LM Studio or vLLM. Tool calls that smaller models break (raw newlines in strings, trailing commas, calls written as text) are repaired instead of failing, and a model with a small context window gets the core tools and loads others with `tool_search`, so the tool schemas do not fill its context.
 - **Extensible.**
   - 23 built-in Terraform skills and custom slash commands.
   - Hooks compatible with Claude Code.
