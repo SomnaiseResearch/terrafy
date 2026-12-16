@@ -112,12 +112,20 @@ type Gate struct {
 // Terraform before 1.11, or a base that does not plan with mocks. The
 // mocked plan of the module alone runs then.
 func (g *Gate) virtualPlan(ctx context.Context, dir string) *terraform.VirtualPlan {
+	vp, _ := g.virtualPlanWhy(ctx, dir)
+	return vp
+}
+
+// virtualPlanWhy is virtualPlan, and when a virtual plan was possible but
+// the module as the turn found it did not plan, why: then no replacement
+// of an existing object was checked, which the agent must know.
+func (g *Gate) virtualPlanWhy(ctx context.Context, dir string) (*terraform.VirtualPlan, string) {
 	if g.Review || g.Env == nil || g.Env.Checkpoints == nil || g.E.Runner.Bin == nil || g.E.Runner.Bin.IsTofu() {
-		return nil
+		return nil, ""
 	}
 	tree, ok := g.Env.Checkpoints.Tree()
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	existed := false
 	for path := range tree {
@@ -128,29 +136,32 @@ func (g *Gate) virtualPlan(ctx context.Context, dir string) *terraform.VirtualPl
 	}
 	rel, err := filepath.Rel(g.E.Root, dir)
 	if !existed || err != nil || strings.HasPrefix(rel, "..") {
-		return nil
+		return nil, ""
 	}
 	baseRoot, err := os.MkdirTemp("", "terrafy-gate-base-")
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	defer os.RemoveAll(baseRoot)
 	if copyProject(g.E.Root, baseRoot) != nil || restoreTree(baseRoot, g.E.Root, tree) != nil {
-		return nil
+		return nil, ""
 	}
 	vp, err := g.E.Runner.VirtualPlan(ctx, terraform.VirtualPlanOptions{HeadRoot: g.E.Root, BaseRoot: baseRoot, Module: rel})
 	if err != nil {
-		return nil
+		return nil, whyNoVirtualPlan(err.Error())
 	}
 	if vp.Plan == nil {
+		var base []string
 		for _, e := range vp.Errors {
 			if !strings.HasPrefix(e, "base version: ") {
-				return vp // the change itself does not plan: report that
+				return vp, "" // the change itself does not plan: report that
 			}
+			base = append(base, strings.TrimPrefix(e, "base version: "))
 		}
-		return nil // the module as the turn found it did not plan with mocks
+		// The module as the turn found it did not plan with mocks.
+		return nil, whyNoVirtualPlan(strings.Join(base, "; "))
 	}
-	return vp
+	return vp, ""
 }
 
 // virtualFindings turns a virtual plan into what the agent must hear:
@@ -282,6 +293,17 @@ func (g *Gate) compareRound(dir string, keys map[string]string, files []string) 
 		g.prevFiles[dir] = fs
 	}
 	return isNew, resolved
+}
+
+// whyNoVirtualPlan says in a few words why the turn's start did not plan.
+func whyNoVirtualPlan(err string) string {
+	switch {
+	case strings.Contains(err, "does not match configured version constraint"), strings.Contains(err, "no available releases match"):
+		return "the change moves a provider to a version the code at the turn's start does not allow"
+	case strings.Contains(err, "Module not installed"), strings.Contains(err, "module source"):
+		return "a module of the turn's start could not be installed"
+	}
+	return "the module as the turn found it did not plan: " + oneLine(err, 160)
 }
 
 // findingIDs names a finding by each tool's rule id with its resource, so
@@ -555,7 +577,13 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	var vp *terraform.VirtualPlan
 	if cfg.MockPlan != "off" && g.E.Runner.Bin != nil && m != nil && validated && ctx.Err() == nil {
 		stage("plan", "running", "mocked providers")
-		vp = g.virtualPlan(ctx, dir)
+		var why string
+		vp, why = g.virtualPlanWhy(ctx, dir)
+		if why != "" {
+			found = append(found, gateFinding{false, "plan: no comparison with the module as the turn found it (" + why +
+				"), so no replacement of an existing object was checked. Say so in your answer, and check the change with a plan " +
+				"against the deployed state (tf_plan with credentials, or sandbox_rehearse) before anyone applies it."})
+		}
 	}
 	if vp != nil {
 		var headErrors []string

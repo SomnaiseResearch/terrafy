@@ -167,6 +167,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When the module as the turn found it did not plan (a change that also moves a provider to a new major version),
+  the gate fell back to a plan of the module alone and reported the plan stage as passed, though no replacement of an
+  existing object was checked. It now says so, and asks for a plan against the deployed state before an apply.
+- A change to a shared module was planned against the states of the root modules that use it only with mocked
+  providers, which do not know which changes replace an object. The gate now also plans each of them against its
+  local state with the real provider: renaming queues in `modules/queues` blocks when `envs/prod` has them deployed.
 - The quality gate blocked on findings the module already had, as soon as the turn edited their file: in a dogfood
   run the agent raised a module version and was made to encrypt an unrelated, deployed database, which replaces it.
   Findings the module had when the turn began are notes now (the gate scans the turn's starting point again when
