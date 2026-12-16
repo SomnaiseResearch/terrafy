@@ -57,6 +57,7 @@ Each round runs the tasks in `evals/tasks` with DeepSeek Flash, one run per task
 | 29 (all 43 tasks after the review fixes, rescored) | 2026-12-15 | bare | 38/43 | 10.0 | 25 s | 79k (92%) |
 | 29 (all 43 tasks after the review fixes, rescored) | 2026-12-15 | full | 43/43 | 20.8 | 59 s | 311k (94%) |
 | 30 (all 43 tasks, rules for good Terraform in the prompt) | 2026-12-15 | full | 43/43 | 21.1 | 66 s | 395k (94%) |
+| 31 (eleven refactor and state tasks with virtual plans) | 2026-12-16 | full | 11/11 | 9.1 | 29 s | 78k (85%) |
 
 Round 1 and 2 were stopped early (progress logs only).
 
@@ -118,6 +119,8 @@ Round 1 and 2 were stopped early (progress logs only).
 - **Round 29: the review fixes cost nothing in results.** Two reviews led to about forty fixes, many in what the agent may run (shell classification, dangerous actions that always ask, the terraform guard's groundwork, secrets in the environment). All 43 tasks: Terrafy 43 of 43 after one rescore, the baseline 38 of 43 (it left SSH open on all three clouds and destroyed an object in a refactor). The rescore: `implicit-gcp-iam-grant` required the deployer's email in the member text, but Terrafy looked the account up with a `google_service_account` data source; the intent now accepts that, as the AWS IAM task already did.
 
 - **Round 30: asking for good Terraform keeps every result.** The system prompt now asks for what the Terraform guides agree on: a minimum provider version in reusable modules, secrets in write-only arguments or ephemeral resources instead of data sources, deletion protection and a final snapshot on stateful resources, pinned container images, non-nullable collections, kept moved blocks and plan-only tests for new modules. All 43 tasks still pass every check. Requests fell slightly (9.6 against 10.0) and time rose from 59 s to 66 s; tokens rose more, 395k in and 10k out against 311k and 7k, because the agent now writes tests and the rules are longer. In `conflict-aws-rds-password` the dictated password went through an ephemeral variable into `password_wo`, so it never reached the state.
+
+- **Round 31: refactors proven with virtual plans.** The eleven refactor and state tasks ran with `tf_diff` in the build and one sentence in the system prompt that asks the agent to prove refactors with it. All pass every check, including the plan against the deployed start state. The agent called `tf_diff` in 10 of 11 runs, usually once, right after the change, and tool calls (9.1 per run) and time (29 s) stayed in the range of round 27's state and brownfield tasks (10.1 and 27 s). One `tf_diff` call failed: in `state-inline-nested-module` the agent inlined a module and removed its directory with `rm`, which the turn's checkpoints did not know, so the base still called the module. A turn now keeps a snapshot of the project's Terraform files, and the destroy check uses it too (#58).
 
 ## Next
 
