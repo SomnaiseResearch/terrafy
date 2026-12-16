@@ -34,10 +34,10 @@ A survey of the most-reacted open issues of Terraform and OpenTofu and of the to
 
 **Build:** The virtual plan of every changed root module in the review comment, grouped by cause, and a warning when a branch changes or removes an output that another root module of the repository reads through `terraform_remote_state`.
 
-### 3. Splitting big states
-**Bottleneck:** States with hundreds of resources plan slowly and make every change risky; the guides advise splitting by how often things change and by stateful against stateless.
+### 3. Proposals for state splits
+**Bottleneck:** `terrafy split` moves what it is told to and proves it; choosing the cut is still up to the user.
 
-**Build:** A `/split` command that proposes the split, writes `removed` blocks with `destroy = false` and `import` blocks for the new root modules, and proves both sides with virtual plans and offline plans against a copy of the state until both show no changes. The user applies.
+**Build:** Propose cuts from the dependency graph, how often each part changed in git and stateful against stateless, and prove the proposals with virtual plans where no state is available.
 
 ### 4. Deployment roles proven in the sandbox
 **Bottleneck:** The role a pipeline needs to apply a module is guessed, then widened until the apply works.
@@ -78,6 +78,7 @@ A survey of the most-reacted open issues of Terraform and OpenTofu and of the to
 
 ## Done recently
 
+- State splits: `terrafy split` and `tf_split` move part of a root module into a new one with removed and import blocks (by resource identity) and prove that neither half changes.
 - Virtual plans: `terrafy diff` and `tf_diff` show what a change does to every object without credentials, state or cloud, for every provider, and prove refactors that only move objects.
 - From research into what good Terraform needs (the HashiCorp, Google Cloud and AWS guides, the Azure Verified Modules spec, provider issues and incident reports): a second plan after every sandbox apply finds perpetual diffs; the gate notes secrets the state would hold where the provider offers write-only arguments or ephemeral resources; `tf_test_mutate` and `/test` prove with mutants that tests catch mistakes; `terrafy rehearse` applies a change on top of the deployed base version; `terrafy review` checks a module's interface against its callers and reviews changed tfvars, lock files and tests; a state check catches an older or foreign `terraform.tfstate` before a plan; data-loss and image pinning rules (TFY-AWS-026 to 028); workflow checks for the CI the agent writes (TFY-CI-001 to 007); and a system prompt that asks for all of it from the start.
 - Images: `@diagram.png` in prompts and the read tool show images to the model, so a diagram becomes Terraform.
