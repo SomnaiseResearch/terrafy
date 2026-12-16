@@ -687,12 +687,18 @@ func uniqueFormatValue(addr, typ, attr string) string {
 		return fmt.Sprintf(`"2001:db8:%x::/56"`, n%0xffff)
 	case strings.Contains(a, "cidr"):
 		return fmt.Sprintf(`"10.%d.0.0/16"`, 1+n%250)
-	case strings.HasPrefix(v, `"arn:aws:iam::123456789012:role/`):
+	case strings.HasPrefix(v, `"arn:`) && strings.Contains(v, "mock"):
+		// Each object its own ARN: its address where the name goes.
 		name := nonNameChars.ReplaceAllString(addr, "-")
 		if len(name) > 56 {
 			name = fmt.Sprintf("%s-%08x", name[:47], n)
 		}
-		return `"arn:aws:iam::123456789012:role/` + name + `"`
+		i := strings.LastIndex(v, "mock")
+		return v[:i] + name + v[i+len("mock"):]
+	case regexp.MustCompile(`^"[a-z]+-0123456789abcdef0"$`).MatchString(v):
+		// EC2 ids: vpc-, subnet-, sg- with a hex part per object.
+		prefix := v[1 : strings.IndexByte(v, '-')+1]
+		return fmt.Sprintf(`"%s%017x"`, prefix, uint64(n)*2654435761%(1<<60))
 	case v == `"10.0.0.10"`:
 		return fmt.Sprintf(`"10.%d.%d.%d"`, 1+n%250, 1+(n>>8)%250, 1+(n>>16)%250)
 	case v == `"00000000-0000-0000-0000-000000000000"`:
