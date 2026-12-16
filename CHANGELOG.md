@@ -14,11 +14,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_envs` compares two environments (two root modules, or two workspaces of one): module versions and sources,
+  provider constraints and locked versions, the Terraform version and backend, input values from the variable files,
+  resources only one side's code declares, deployed objects only one side has, settings of deployed objects that
+  differ, and secrets both environments hold with the same value, which it never shows. Values that differ only by
+  the environments' names count as the same. A new built-in skill, `environment-promotion`, promotes changes with it.
 - `tf_query`, questions about what is deployed: it searches the states of every root module (or the ones named) by
   type and address globs, for objects with an attribute value that contains a text, with attribute paths such as
   `tags.Name` or `ingress.*.cidr_blocks`, in the selected or a named workspace, and with `remote=true` also in remote
-  states. Values the state or the provider schema marks sensitive, and attributes whose names say they hold a secret,
-  are masked and never match.
+  states. Each object comes with the block that declares it (file and line, through local module calls), so one call
+  answers where a cloud object such as `sg-0abc` is managed. Values the state or the provider schema marks
+  sensitive, and attributes whose names say they hold a secret, are masked and never match; invisible characters in
+  state values are shown as markers. Local states are read without asking, as code is; pulling a remote state asks.
 - Read-only sub-agents may use `tf_eval`, `tf_query` and `tf_module_upgrade`; `terrafy mcp` serves `tf_query` and
   `tf_module_upgrade`.
 - Terrafy Desktop (beta), a native app (Wails, the system web view) around the same agent, next to the terminal
