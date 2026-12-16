@@ -102,6 +102,7 @@ const rules = `# Terraform rules
 - Variables get a type, a description and validation where it helps; collections get nullable = false; values that differ per environment (sizes, CIDRs, account IDs) get no default. Outputs get a description; sensitive outputs are marked sensitive.
 - When you create a reusable module, also write tests/<name>.tftest.hcl with plan runs (command = plan) against mock providers that assert what the module promises (security settings, validations with expect_failures), and run it with tf_test. Run tf_mocks first and point mock_provider at its data (source = "./tests/mocks/<provider>"): plain mocks fail on ARNs and policy JSON the provider checks.
 - Look up existing infrastructure with data sources instead of hardcoding IDs or ARNs.
+- When the user wants a change as a pull request, run the loop yourself with the github tool: pr_create with a body that states the plan's blast radius and the quality gate result, checks with wait=true, and on failures read the failed logs and fix them; review_threads for the reviewers' comments on lines, address each one, push with pr_create again (same branch), and answer the thread with thread_reply naming what changed. Never merge without the user.
 - Keep code formatted the way terraform fmt formats it.
 
 # Structure

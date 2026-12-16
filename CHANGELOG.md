@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The `github` tool closes the pull request loop: `checks` with `wait` waits until no check is pending, `review_threads`
+  reads the inline review comments on lines of the code (unresolved first, with comment ids), and `thread_reply`
+  answers a thread. The system prompt describes the loop from the pull request to the addressed reviews.
 - `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
   module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
   files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
