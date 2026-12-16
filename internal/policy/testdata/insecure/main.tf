@@ -110,3 +110,24 @@ resource "google_storage_bucket" "legacy" {
   name     = "legacy"
   location = "EU"
 }
+
+# Confused deputy: any account's rule could send to this queue.
+resource "aws_sqs_queue_policy" "events" {
+  queue_url = "https://sqs.us-east-1.amazonaws.com/123456789012/jobs"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = "*"
+    }]
+  })
+}
+
+# Confused deputy: any account's bucket could invoke the function.
+resource "aws_lambda_permission" "from_s3" {
+  action        = "lambda:InvokeFunction"
+  function_name = "resize"
+  principal     = "s3.amazonaws.com"
+}

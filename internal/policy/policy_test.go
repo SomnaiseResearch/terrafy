@@ -46,6 +46,8 @@ func TestBuiltinRulesOnInsecureFixture(t *testing.T) {
 		"TFY-GCP-004 google_compute_firewall.ssh",
 		"TFY-GCP-003 google_storage_bucket_iam_member.public",
 		"TFY-GCP-010 google_kms_crypto_key.k",
+		"TFY-AWS-029 aws_sqs_queue_policy.events",
+		"TFY-AWS-030 aws_lambda_permission.from_s3",
 	}
 	for _, w := range want {
 		if !got[w] {
@@ -903,5 +905,202 @@ resource "aws_dynamodb_table" "safe" {
 		if got[key] != want {
 			t.Errorf("%s: flagged %v, want %v", key, got[key], want)
 		}
+	}
+}
+
+func TestConfusedDeputyRules(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+data "aws_iam_policy_document" "trail_open" {
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["arn:aws:s3:::logs/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "trail_narrow" {
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["arn:aws:s3:::logs/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:cloudtrail:us-east-1:123456789012:trail/main"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "open" {
+  bucket = "logs"
+  policy = data.aws_iam_policy_document.trail_open.json
+}
+
+resource "aws_s3_bucket_policy" "narrow" {
+  bucket = "logs"
+  policy = data.aws_iam_policy_document.trail_narrow.json
+}
+
+resource "aws_sqs_queue_policy" "events_open" {
+  queue_url = "https://sqs.us-east-1.amazonaws.com/123456789012/q"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = "*"
+    }]
+  })
+}
+
+resource "aws_sns_topic_policy" "s3_narrow" {
+  arn = "arn:aws:sns:us-east-1:123456789012:t"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+      Action    = "sns:Publish"
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:SourceAccount" = "123456789012" } }
+    }]
+  })
+}
+
+resource "aws_kms_key" "logs" {
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "logs.us-east-1.amazonaws.com" }
+      Action    = "kms:Encrypt*"
+      Resource  = "*"
+      Condition = { ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:us-east-1:123456789012:*" } }
+    }]
+  })
+}
+
+resource "aws_lambda_permission" "s3_open" {
+  action        = "lambda:InvokeFunction"
+  function_name = "fn"
+  principal     = "s3.amazonaws.com"
+}
+
+resource "aws_lambda_permission" "api" {
+  action        = "lambda:InvokeFunction"
+  function_name = "fn"
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "arn:aws:execute-api:us-east-1:123456789012:abc/*"
+}
+
+resource "aws_lambda_permission" "account" {
+  action        = "lambda:InvokeFunction"
+  function_name = "fn"
+  principal     = "123456789012"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range fs {
+		if f.ID == "TFY-AWS-029" || f.ID == "TFY-AWS-030" {
+			got[f.ID+" "+f.Address] = true
+		}
+	}
+	for key, want := range map[string]bool{
+		"TFY-AWS-029 aws_s3_bucket_policy.open":        true,
+		"TFY-AWS-029 aws_s3_bucket_policy.narrow":      false,
+		"TFY-AWS-029 aws_sqs_queue_policy.events_open": true,
+		"TFY-AWS-029 aws_sns_topic_policy.s3_narrow":   false,
+		"TFY-AWS-029 aws_kms_key.logs":                 false,
+		"TFY-AWS-030 aws_lambda_permission.s3_open":    true,
+		"TFY-AWS-030 aws_lambda_permission.api":        false,
+		"TFY-AWS-030 aws_lambda_permission.account":    false,
+	} {
+		if got[key] != want {
+			t.Errorf("%s: flagged %v, want %v", key, got[key], want)
+		}
+	}
+}
+
+func TestExceptionsEnd(t *testing.T) {
+	defer func(f func() time.Time) { today = f }(today)
+	today = func() time.Time { return time.Date(2027, 3, 2, 12, 0, 0, 0, time.UTC) }
+	dir := t.TempDir()
+	src := `# terrafy:ignore:TFY-AWS-005 legacy instance, migration planned until=2027-03-01
+resource "aws_db_instance" "old" {
+  engine         = "postgres"
+  instance_class = "db.t4g.micro"
+}
+
+# terrafy:ignore:TFY-AWS-005 replica of an encrypted snapshot until=2027-03-02
+resource "aws_db_instance" "today" {
+  engine         = "postgres"
+  instance_class = "db.t4g.micro"
+}
+
+# terrafy:ignore:TFY-AWS-005 read replica
+resource "aws_db_instance" "forever" {
+  engine         = "postgres"
+  instance_class = "db.t4g.micro"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Resource{}
+	for _, r := range in.Resources {
+		by[r.Address] = r
+	}
+	if r := by["aws_db_instance.old"]; len(r.Ignored) != 0 || len(r.Expired) != 1 || r.Expired[0].Until != "2027-03-01" {
+		t.Errorf("old: ignored %v expired %+v", r.Ignored, r.Expired)
+	}
+	if r := by["aws_db_instance.today"]; len(r.Ignored) != 1 || len(r.Expired) != 0 {
+		t.Errorf("an exception ending today no longer holds: %+v", r)
+	}
+	if r := by["aws_db_instance.forever"]; len(r.Ignored) != 1 {
+		t.Errorf("an exception without a date ended: %+v", r)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged := map[string]bool{}
+	for _, f := range fs {
+		if f.ID == "TFY-AWS-005" {
+			flagged[f.Address] = true
+		}
+	}
+	if !flagged["aws_db_instance.old"] || flagged["aws_db_instance.today"] || flagged["aws_db_instance.forever"] {
+		t.Errorf("TFY-AWS-005 flagged on %v", flagged)
 	}
 }

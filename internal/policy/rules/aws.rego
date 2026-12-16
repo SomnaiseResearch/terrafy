@@ -434,3 +434,89 @@ findings contains f if {
 	lib.val(r, "skip_final_snapshot", false) == true
 	f := lib.finding("TFY-AWS-028", r, "medium", "baseline", "Destroying the database leaves nothing to restore from", "Keep a final snapshot (skip_final_snapshot = false with final_snapshot_identifier), turn on deletion_protection, and set delete_automated_backups = false so the automated backups outlive the instance.")
 }
+
+# Confused deputy: a resource policy that lets an AWS service in by its
+# service principal, without naming whose resource may act through it,
+# lets that service act on behalf of any account's resource (another
+# account's bucket notification, trail or rule can then write here).
+# aws:SourceArn, aws:SourceAccount and the organization keys narrow it, as
+# do KMS encryption context and ViaService conditions in key policies.
+narrowing_condition_key(k) if regex.match(`(?i)^aws:source(arn|account|orgid|orgpaths|vpce?)$`, k)
+
+narrowing_condition_key(k) if regex.match(`(?i)^kms:(encryptioncontext:.*|viaservice|callerservice)$`, k)
+
+narrowed_json(cond) if {
+	some _, block in cond
+	some k, _ in block
+	narrowing_condition_key(k)
+}
+
+service_principal(p) if {
+	is_object(p)
+	some s in as_list(object.get(p, "Service", []))
+	endswith(lower(s), ".amazonaws.com")
+}
+
+as_list(x) := x if is_array(x)
+
+as_list(x) := [x] if is_string(x)
+
+deputy_json_statements(policy) := [s |
+	is_string(policy)
+	policy != ""
+	doc := json.unmarshal(policy)
+	some s in statements(doc)
+	object.get(s, "Effect", "Allow") == "Allow"
+	service_principal(object.get(s, "Principal", {}))
+	not narrowed_json(object.get(s, "Condition", {}))
+]
+
+deputy_document(addr) if {
+	some d in lib.datas("aws_iam_policy_document")
+	d.address == addr
+	some s in object.get(d.values, "statement", [])
+	lower(object.get(s, "effect", "Allow")) == "allow"
+	some p in object.get(s, "principals", [])
+	object.get(p, "type", "") == "Service"
+	not narrowed_document(s)
+}
+
+narrowed_document(s) if {
+	some c in object.get(s, "condition", [])
+	narrowing_condition_key(object.get(c, "variable", ""))
+}
+
+deputy_policy(r, key) if count(deputy_json_statements(lib.val(r, key, ""))) > 0
+
+deputy_policy(r, key) if {
+	some addr in object.get(r.refs, key, [])
+	startswith(addr, "data.aws_iam_policy_document.")
+	deputy_document(addr)
+}
+
+deputy_policy(r, key) if {
+	src := object.get(object.get(r, "source", {}), key, "")
+	regex.match(`(?i)service"?\s*[=:]\s*\[?\s*"[a-z0-9.-]+\.amazonaws\.com"`, src)
+	not regex.match(`(?i)aws:source(arn|account|orgid|orgpaths)|kms:(encryptioncontext|viaservice|callerservice)`, src)
+}
+
+findings contains f if {
+	some t in ["aws_s3_bucket_policy", "aws_sqs_queue_policy", "aws_sns_topic_policy", "aws_kms_key", "aws_sqs_queue", "aws_sns_topic", "aws_secretsmanager_secret_policy", "aws_ecr_repository_policy"]
+	some r in lib.resources(t)
+	deputy_policy(r, "policy")
+	f := lib.finding("TFY-AWS-029", r, "medium", "baseline", "Resource policy lets an AWS service in without saying whose resource may use it (confused deputy)", "Add a condition that names the source: aws:SourceArn with the ARN of the trail, rule, bucket or topic that acts, or aws:SourceAccount with your account id (for KMS keys, kms:EncryptionContext or kms:ViaService).")
+}
+
+# A Lambda permission for a service principal without source_arn or
+# source_account lets that service invoke the function for any account's
+# resource.
+findings contains f if {
+	some r in lib.resources("aws_lambda_permission")
+	endswith(lower(lib.val(r, "principal", "")), ".amazonaws.com")
+	not lib.unknown(r, "source_arn")
+	not lib.unknown(r, "source_account")
+	lib.val(r, "source_arn", "") == ""
+	lib.val(r, "source_account", "") == ""
+	not lib.unknown(r, "principal")
+	f := lib.finding("TFY-AWS-030", r, "medium", "baseline", "Lambda permission lets a service invoke the function for any account's resource (no source_arn)", "Set source_arn to the ARN of the API, rule, bucket or topic that invokes the function (for an API: its execution_arn followed by /*), and source_account for S3, whose bucket ARNs do not name the account.")
+}

@@ -14,6 +14,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Confused deputy rules: TFY-AWS-029 flags resource policies (buckets, queues, topics, keys, secrets, repositories)
+  that let an AWS service in without `aws:SourceArn`, `aws:SourceAccount` or an organization condition, and
+  TFY-AWS-030 Lambda permissions for a service principal without `source_arn` or `source_account`.
+- Exceptions can end: `until=2027-03-01` in a `terrafy:ignore` comment makes it hold through that day; after it, the
+  finding counts again and the gate and `scan` name the exception that ended.
+- Findings the configuration meets in a way the scanner does not know are left out and named: a CloudFront
+  distribution with standard logging v2 (`aws_cloudwatch_log_delivery_source`) is no longer reported as without
+  logging.
 - Conventions learned from the code reach every session: tag keys and where they come from, `default_tags`, how
   names start, labels in child modules, file layout, variable types and descriptions, version pins, the state
   backend with its key pattern and locking, shared and registry modules, `for_each` or `count`, and KMS keys. Each
