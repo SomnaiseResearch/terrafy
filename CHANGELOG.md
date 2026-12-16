@@ -14,6 +14,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_extract_module` moves resources and module calls of a module into a new child module without destroying
+  anything: data sources and locals only they use move along, what they read from the rest becomes variables the
+  call passes, what the rest reads from them becomes outputs (a list for count, a map for for_each), `depends_on`
+  on them points at the module, aliased providers are passed, `path.module` becomes `path.root`, import blocks follow,
+  and every object gets a `moved` block. A virtual plan of the result against the module as it is must show only
+  moves; `write=true` writes the files.
 - `tf_envs` compares two environments (two root modules, or two workspaces of one): module versions and sources,
   provider constraints and locked versions, the Terraform version and backend, input values from the variable files,
   resources only one side's code declares, deployed objects only one side has, settings of deployed objects that
