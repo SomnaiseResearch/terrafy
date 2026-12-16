@@ -3,6 +3,7 @@ package llm
 import (
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ModelInfo is static metadata about a model. Prices are USD per million tokens.
@@ -67,7 +68,9 @@ type ProviderPreset struct {
 	ReasoningEffort bool
 	ReplayReasoning bool
 	Local           bool
-	// DefaultModel is suggested when the provider is picked without a model.
+	// DefaultModel is used when the provider is named without a model. Only
+	// the scripted test provider has one: Terrafy has no default model, the
+	// user chooses.
 	DefaultModel string
 }
 
@@ -75,20 +78,30 @@ type ProviderPreset struct {
 // that speaks the Anthropic Messages or OpenAI Chat Completions protocol can
 // be added in the config file.
 var Presets = map[string]ProviderPreset{
-	"anthropic":  {ID: "anthropic", Type: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY", DefaultModel: "claude-opus-5-5"},
-	"openai":     {ID: "openai", Type: "openai", BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", MaxTokensField: "max_completion_tokens", ReasoningEffort: true},
-	"deepseek":   {ID: "deepseek", Type: "openai", BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", DefaultModel: "deepseek-flash", ReasoningEffort: true, ReplayReasoning: true},
-	"openrouter": {ID: "openrouter", Type: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY"},
-	"gemini":     {ID: "gemini", Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY"},
-	"mistral":    {ID: "mistral", Type: "openai", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: "MISTRAL_API_KEY"},
-	"groq":       {ID: "groq", Type: "openai", BaseURL: "https://api.groq.com/openai/v1", APIKeyEnv: "GROQ_API_KEY"},
-	"xai":        {ID: "xai", Type: "openai", BaseURL: "https://api.x.ai/v1", APIKeyEnv: "XAI_API_KEY"},
-	"together":   {ID: "together", Type: "openai", BaseURL: "https://api.together.xyz/v1", APIKeyEnv: "TOGETHER_API_KEY"},
-	"fireworks":  {ID: "fireworks", Type: "openai", BaseURL: "https://api.fireworks.ai/inference/v1", APIKeyEnv: "FIREWORKS_API_KEY"},
-	"ollama":     {ID: "ollama", Type: "openai", BaseURL: "http://localhost:11434/v1", Local: true},
-	"lmstudio":   {ID: "lmstudio", Type: "openai", BaseURL: "http://localhost:1234/v1", Local: true},
-	"vllm":       {ID: "vllm", Type: "openai", BaseURL: "http://localhost:8000/v1", Local: true},
-	"mock":       {ID: "mock", Type: "mock", Local: true, DefaultModel: "scripted"},
+	"anthropic":   {ID: "anthropic", Type: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY"},
+	"openai":      {ID: "openai", Type: "openai", BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", MaxTokensField: "max_completion_tokens", ReasoningEffort: true},
+	"deepseek":    {ID: "deepseek", Type: "openai", BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", ReasoningEffort: true, ReplayReasoning: true},
+	"openrouter":  {ID: "openrouter", Type: "openai", BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY"},
+	"gemini":      {ID: "gemini", Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY"},
+	"mistral":     {ID: "mistral", Type: "openai", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: "MISTRAL_API_KEY"},
+	"groq":        {ID: "groq", Type: "openai", BaseURL: "https://api.groq.com/openai/v1", APIKeyEnv: "GROQ_API_KEY"},
+	"xai":         {ID: "xai", Type: "openai", BaseURL: "https://api.x.ai/v1", APIKeyEnv: "XAI_API_KEY"},
+	"together":    {ID: "together", Type: "openai", BaseURL: "https://api.together.xyz/v1", APIKeyEnv: "TOGETHER_API_KEY"},
+	"fireworks":   {ID: "fireworks", Type: "openai", BaseURL: "https://api.fireworks.ai/inference/v1", APIKeyEnv: "FIREWORKS_API_KEY"},
+	"cerebras":    {ID: "cerebras", Type: "openai", BaseURL: "https://api.cerebras.ai/v1", APIKeyEnv: "CEREBRAS_API_KEY"},
+	"moonshot":    {ID: "moonshot", Type: "openai", BaseURL: "https://api.moonshot.ai/v1", APIKeyEnv: "MOONSHOT_API_KEY"},
+	"zai":         {ID: "zai", Type: "openai", BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY"},
+	"qwen":        {ID: "qwen", Type: "openai", BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", APIKeyEnv: "DASHSCOPE_API_KEY"},
+	"minimax":     {ID: "minimax", Type: "openai", BaseURL: "https://api.minimax.io/v1", APIKeyEnv: "MINIMAX_API_KEY"},
+	"huggingface": {ID: "huggingface", Type: "openai", BaseURL: "https://router.huggingface.co/v1", APIKeyEnv: "HF_TOKEN"},
+	"deepinfra":   {ID: "deepinfra", Type: "openai", BaseURL: "https://api.deepinfra.com/v1/openai", APIKeyEnv: "DEEPINFRA_API_KEY"},
+	"sambanova":   {ID: "sambanova", Type: "openai", BaseURL: "https://api.sambanova.ai/v1", APIKeyEnv: "SAMBANOVA_API_KEY"},
+	"vercel":      {ID: "vercel", Type: "openai", BaseURL: "https://ai-gateway.vercel.sh/v1", APIKeyEnv: "AI_GATEWAY_API_KEY"},
+	"nvidia":      {ID: "nvidia", Type: "openai", BaseURL: "https://integrate.api.nvidia.com/v1", APIKeyEnv: "NVIDIA_API_KEY"},
+	"ollama":      {ID: "ollama", Type: "openai", BaseURL: "http://localhost:11434/v1", Local: true},
+	"lmstudio":    {ID: "lmstudio", Type: "openai", BaseURL: "http://localhost:1234/v1", Local: true},
+	"vllm":        {ID: "vllm", Type: "openai", BaseURL: "http://localhost:8000/v1", Local: true},
+	"mock":        {ID: "mock", Type: "mock", Local: true, DefaultModel: "scripted"},
 }
 
 // PresetIDs returns the preset names in a stable order.
@@ -101,8 +114,42 @@ func PresetIDs() []string {
 	return ids
 }
 
+// listed holds what providers said about their models when they were
+// listed (context window, output limit, prices): it is better than the
+// defaults for models this build does not know.
+var (
+	listedMu sync.RWMutex
+	listed   = map[string]ModelInfo{}
+)
+
+// RememberModels keeps metadata of listed models for LookupModel.
+func RememberModels(models []ModelInfo) {
+	listedMu.Lock()
+	defer listedMu.Unlock()
+	for _, m := range models {
+		if m.Provider != "" && m.ID != "" {
+			listed[m.Key()] = m
+		}
+	}
+}
+
+// Listed returns the remembered models of a provider, sorted by id.
+func Listed(provider string) []ModelInfo {
+	listedMu.RLock()
+	defer listedMu.RUnlock()
+	var out []ModelInfo
+	for _, m := range listed {
+		if m.Provider == provider {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 // LookupModel returns metadata for "provider/model". Unknown models get
-// conservative defaults so the agent still works with any model id.
+// what their provider said when it listed them, else conservative
+// defaults, so the agent works with any model id.
 func LookupModel(provider, id string) ModelInfo {
 	if provider == "anthropic" {
 		for _, m := range anthropicModels {
@@ -141,6 +188,23 @@ func LookupModel(provider, id string) ModelInfo {
 	if p, ok := Presets[provider]; ok && p.ReasoningEffort {
 		info.Reasoning = true
 		info.EffortLevels = []string{"low", "medium", "high"}
+	}
+	listedMu.RLock()
+	l, ok := listed[provider+"/"+id]
+	listedMu.RUnlock()
+	if ok {
+		if l.Name != "" {
+			info.Name = l.Name
+		}
+		if l.ContextWindow > 0 {
+			info.ContextWindow = l.ContextWindow
+		}
+		if l.MaxOutput > 0 {
+			info.MaxOutput = l.MaxOutput
+		}
+		if l.PriceKnown {
+			info.InputPrice, info.OutputPrice, info.PriceKnown = l.InputPrice, l.OutputPrice, true
+		}
 	}
 	return info
 }

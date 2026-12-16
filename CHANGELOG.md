@@ -5,12 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Terrafy has no default model. Without `model` in the configuration or `--model`, the interface lists every model
+  that the keys and running local servers offer and saves the choice; before, it picked the first provider with a
+  key, in a fixed order, with a built-in model. `terrafy -p`, `terrafy eval` and the agent action need the model
+  named (the action's `model` input is now required).
+
 ### Added
 
 - The quality gate checks a changed module where it lands: every root module that uses it, directly or through other
   modules, is validated and planned virtually against the start of the turn (three at most, the others are named).
   A variable removed that a caller passes, a new required one it does not, or an output removed that it reads blocks
   in that root module, and the agent hears what the change does to the objects of each environment.
+- `terrafy models [provider]` lists the chat models of every provider with a key and every local server that runs,
+  with context window and price where the provider says; `/model` offers them too. Models a provider lists bring
+  their limits into Terrafy, so a model this build does not know still gets the right context window.
+- Built-in providers for Cerebras, Moonshot AI, Z.ai, Alibaba Cloud Model Studio (Qwen), MiniMax, Hugging Face,
+  DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, each with its usual key variable.
 
 - The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
   it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
