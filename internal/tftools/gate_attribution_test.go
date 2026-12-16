@@ -2,6 +2,7 @@ package tftools
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,6 +133,85 @@ func TestGateDestroyRisksTheTurnFound(t *testing.T) {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, "aws_sqs_queue.worker[0]") && strings.Contains(line, "as the turn found it") {
 			t.Errorf("a replacement of this change counts as found: %s", line)
+		}
+	}
+}
+
+// TestGateDestroyRisksInCallers changes a shared module the way the agent
+// would for a task in another environment: the root module that uses it
+// has deployed queues (a state recorded in the sandbox, moved below the
+// module call), and renaming them there replaces them. Opt-in like
+// TestGateDestroyRisksTheTurnFound.
+func TestGateDestroyRisksInCallers(t *testing.T) {
+	if os.Getenv("TERRAFY_OFFLINE_PLAN_TEST") == "" {
+		t.Skip("set TERRAFY_OFFLINE_PLAN_TEST=1 (downloads the AWS provider unless it is cached)")
+	}
+	src, err := os.ReadFile("../terraform/testdata/offline/main.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../terraform/testdata/offline/terraform.tfstate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range state["resources"].([]any) {
+		r.(map[string]any)["module"] = "module.q"
+	}
+	moved, _ := json.Marshal(state)
+	module := string(src)
+	module = module[strings.Index(module, "variable \"queues\""):]
+	root := t.TempDir()
+	write := func(rel, s string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := string(src)[:strings.Index(string(src), "variable \"queues\"")]
+	write("modules/queues/main.tf", module)
+	write("envs/prod/main.tf", head+"module \"q\" {\n  source = \"../../modules/queues\"\n}\n")
+	write("envs/prod/terraform.tfstate", string(moved))
+	home := os.Getenv("TERRAFY_HOME")
+	if home == "" {
+		home = t.TempDir()
+	}
+	cfg := config.Defaults()
+	cfg.Gate.Lint = false
+	cfg.Gate.Security = false
+	cfg.Gate.MockPlan = "off"
+	cfg.Terraform.PluginCacheDir = filepath.Join(home, "cache", "plugins")
+	bin, err := terraform.Detect(context.Background(), "")
+	if err != nil || bin == nil {
+		t.Skip("terraform not found")
+	}
+	e := NewEngine(root, home, cfg, bin)
+	cp := tools.NewCheckpoints()
+	cp.BeginTurn()
+	cp.SnapshotTree(root)
+	g := &Gate{E: e, Env: &tools.Env{Root: root, WorkDir: root, Files: tools.NewFileTracker(), Checkpoints: cp}}
+
+	// Renaming the queues in the shared module replaces prod's queues.
+	write("modules/queues/main.tf", strings.Replace(module, `"atlas-${`, `"atlas-v2-${`, 1))
+	text, ok := g.Check(context.Background(), []string{filepath.Join(root, "modules/queues/main.tf")}, nil)
+	if ok || !strings.Contains(text, "Root module envs/prod, which uses a changed module") || !strings.Contains(text, "module.q.aws_sqs_queue.worker[0]") {
+		t.Fatalf("the replacement in the root module that uses the change passed:\n%s", text)
+	}
+}
+
+func TestWhyNoVirtualPlan(t *testing.T) {
+	for err, want := range map[string]string{
+		"init failed: Failed to query available provider packages: locked provider registry.terraform.io/hashicorp/aws 6.75.0 does not match configured version constraint ~> 5.0": "the change moves a provider to a version the code at the turn's start does not allow",
+		"Error: Unsupported argument on main.tf line 3": "the module as the turn found it did not plan: Error: Unsupported argument on main.tf line 3",
+	} {
+		if got := whyNoVirtualPlan(err); got != want {
+			t.Errorf("%q: %q, want %q", err, got, want)
 		}
 	}
 }
