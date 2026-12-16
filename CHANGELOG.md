@@ -20,6 +20,23 @@ All notable changes to this project are documented here. The format follows
   gate's verdict, a side panel with changes, gate, tasks and session, approvals and questions as sheets, the model
   picker without a default, and dark and light appearance. Conversations started in one interface continue in the
   other. Nothing listens on the network: the window calls the session in process.
+- Models with a small context window work: below 48,000 tokens the model is offered the core tools and
+  `tool_search`, which finds and loads the others when needed (the schemas of all tools take about 9,000 tokens); a
+  tool the instructions name runs when called and is offered from then on. `context.tools` sets `auto`, `all` or
+  `core`.
+- Team standards in `[standards]`: `required_tags` (labels on Google Cloud) on every resource whose provider schema
+  takes them, with AWS `default_tags` and Google `default_labels` counted (for a child module those of every root
+  module that calls it), and `allowed_regions` for providers and resources. The quality gate blocks violations, and
+  the agent's instructions list the standards, so it writes compliant code from the start.
+- The quality gate checks the root modules that read a changed root module's state (`terraform_remote_state`,
+  `tfe_outputs`): an output they still use that the change removes blocks, and a new output they read comes with the
+  order to apply the two in. `terrafy secrets` and `tf_state` op=secrets word a `String` SSM parameter as most likely
+  configuration (the provider marks every parameter value sensitive) instead of advising a write-only argument.
+- The quality gate names the outputs a change removes from a root module: other root modules' remote state, CI jobs
+  and scripts read them, so the agent says so or keeps them when the user did not ask to remove them.
+- CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
+  stays as it is), a plan in a root module with several workspaces names the one it planned, and `tf_apply` applies
+  a plan in the workspace it was made for.
 - `tf_pin` completes lock files that hold checksums for one platform only, as a plugin cache or a mirror writes them:
   it runs `terraform providers lock` for linux and darwin, amd64 and arm64, instead of naming the command, so CI on
   another platform does not fail. `check=true` still only reports.

@@ -114,6 +114,15 @@ Reaching outside the project always asks too, in every mode: file tools on paths
 | `auto_format` | `true` | Format every `.tf` file the agent writes |
 | `timeout` | `15m` | Limit for one Terraform command |
 
+## `[standards]`
+
+Rules of the team that the quality gate enforces, and that the agent reads before it writes code. Put them in the project's `.terrafy/config.toml` so everyone works by the same rules.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `required_tags` | none | Tag keys every resource that takes tags carries (labels on Google Cloud), for example `["Name", "Environment", "Project", "ManagedBy"]`. Tags set through the AWS provider's `default_tags` or the Google provider's `default_labels` count, in a child module those that every root module calling it sets. Which resources take tags comes from the provider schema; tags that are not known statically, such as `var.tags`, are not judged. |
+| `allowed_regions` | none | Regions (AWS, Google Cloud, zones included) and locations (Azure, `West Europe` and `westeurope` alike) that providers and resources may use. |
+
 ## `[gate]`
 
 The quality gate runs before the agent finishes a turn that changed `.tf` files.
@@ -192,6 +201,7 @@ Use a read-only identity for this: the tool only reads, but your credentials are
 | `map_budget` | `12000` | Bytes of the workspace map in the system prompt |
 | `compact_at` | `0.8` | Share of the context window that triggers compaction in `auto` mode |
 | `tool_output_limit` | `30000` | Maximum characters of one tool result |
+| `tools` | `auto` | Which tools the model is offered: `auto` gives a model whose context window is below 48,000 tokens the core tools (reading, editing, the shell, schema, validate, plan, check, state) and `tool_search`, which loads others when needed; the schemas of all tools take about 9,000 tokens. `all` offers every tool, `core` always only the core ones. |
 
 ## `[web]`
 

@@ -82,3 +82,43 @@ func section(text, header string) string {
 	}
 	return rest
 }
+
+// TestGateChecksStateReaders: removing an output another root module
+// reads through terraform_remote_state blocks; a new output it reads asks
+// for the apply order.
+func TestGateChecksStateReaders(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	write := func(rel, src string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	network := func(outputs ...string) string {
+		src := "resource \"terraform_data\" \"vpc\" {\n  input = \"vpc\"\n}\n"
+		for _, o := range outputs {
+			src += "\noutput \"" + o + "\" {\n  value = terraform_data.vpc.id\n}\n"
+		}
+		return src
+	}
+	write("network/main.tf", network("vpc_id"))
+	write("app/main.tf", "data \"terraform_remote_state\" \"network\" {\n  backend = \"local\"\n  config = {\n    path = \"../network/terraform.tfstate\"\n  }\n}\n\nresource \"terraform_data\" \"app\" {\n  input = [data.terraform_remote_state.network.outputs.vpc_id, data.terraform_remote_state.network.outputs.subnet_ids]\n}\n")
+	cfg := config.Defaults()
+	e := NewEngine(root, t.TempDir(), cfg, nil)
+	cp := tools.NewCheckpoints()
+	cp.BeginTurn()
+	cp.SnapshotTree(root)
+	write("network/main.tf", network("subnet_ids"))
+	env := &tools.Env{Root: root, WorkDir: root, Checkpoints: cp}
+	text, ok := (&Gate{E: e, Env: env}).checkStateReaders([]string{filepath.Join(root, "network")})
+	if ok || !strings.Contains(text, `MUST FIX: app reads output "vpc_id" of network through data.terraform_remote_state.network; this change removes it`) {
+		t.Errorf("removed output:\n%s", text)
+	}
+	if !strings.Contains(text, `note: app reads the new output "subnet_ids" of network through data.terraform_remote_state.network: apply network first, then app`) {
+		t.Errorf("apply order:\n%s", text)
+	}
+}
