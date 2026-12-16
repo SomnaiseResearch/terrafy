@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_envs` compares two environments (two root modules, or two workspaces of one): module versions and sources,
+  provider constraints and locked versions, the Terraform version and backend, input values from the variable files,
+  resources only one side's code declares, deployed objects only one side has, settings of deployed objects that
+  differ, and secrets both environments hold with the same value, which it never shows. Values that differ only by
+  the environments' names count as the same. A new built-in skill, `environment-promotion`, promotes changes with it.
 - `tf_query`, questions about what is deployed: it searches the states of every root module (or the ones named) by
   type and address globs, for objects with an attribute value that contains a text, with attribute paths such as
   `tags.Name` or `ingress.*.cidr_blocks`, in the selected or a named workspace, and with `remote=true` also in remote
