@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sandbox hygiene: `sandbox_apply` removes leftovers of earlier runs under the configuration's names before the
+  apply (they made it fail with "already exists"), keeps what another run kept on purpose, and ends with a destroy
+  report: objects still in the run's state, and objects still in the emulator, such as the log group Lambda makes on
+  its first invocation, which it removes.
 - `tf_names` checks globally unique names before an apply fails on them: S3 and Cloud Storage buckets through their
   public endpoints, Azure storage accounts, key vaults, container registries and web apps and Cognito domain prefixes
   through DNS, without credentials. Names come out of the environment's variable files; names the project's local
