@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   `terrafy rehearse` does: the module as it was (the start of the turn, a git revision, or HEAD) is deployed, the
   change applied on top, planned again and destroyed, which shows forced replacements and failures only an apply on
   existing infrastructure finds.
+- The agent remembers what you teach it: a `memory` tool saves conventions, preferences and corrections in one
+  sentence each, in the project's `.terrafy/memory.md` (shared with the team when committed) or in the user's
+  memory across projects, and every later session starts with them. Entries that look like credentials are refused.
 - Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
   object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
   the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
