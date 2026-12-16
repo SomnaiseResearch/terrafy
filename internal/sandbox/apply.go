@@ -30,6 +30,9 @@ type ApplyOptions struct {
 	Verify    []string
 	WorkDir   string // where the copy goes
 	Progress  func(string)
+	// RecordCalls records the AWS API requests of the apply, the second
+	// plan and the destroy (Result.Calls), from the provider's debug log.
+	RecordCalls bool
 }
 
 // Result reports what happened.
@@ -53,6 +56,9 @@ type Result struct {
 	SecondPlanChecked bool
 	SecondPlan        []terraform.Change
 	SecondPlanError   string
+	// Calls are the AWS API requests the provider made, one per service,
+	// operation and phase, when the options asked for them.
+	Calls []APICall `json:",omitempty"`
 }
 
 var skipCopy = map[string]bool{".terraform": true, ".git": true, ".terrafy": true, "node_modules": true, ".terragrunt-cache": true}
@@ -222,14 +228,31 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	if len(other) > 0 {
 		return fail("providers", fmt.Errorf("the configuration uses providers the AWS sandbox cannot serve, which would reach a real cloud: %s", strings.Join(other, ", ")), "")
 	}
+	// With RecordCalls, each command logs its requests to its own file in
+	// the copy, read before the copy goes.
+	envFor := func(stage string) []string {
+		if !o.RecordCalls {
+			return env
+		}
+		return callsEnv(env, filepath.Join(copyRoot, "calls-"+stage+".log"))
+	}
+	defer func() {
+		if o.RecordCalls {
+			var calls []APICall
+			for _, stage := range []string{"apply", "plan", "destroy"} {
+				calls = append(calls, readCalls(filepath.Join(copyRoot, "calls-"+stage+".log"), stage)...)
+			}
+			res.Calls = uniqueCalls(calls)
+		}
+	}()
 	args := append([]string{"apply", "-auto-approve", "-input=false", "-no-color"}, o.varArgs()...)
 	progress("terraform apply against " + inst.Engine.Name)
-	out, err = runClean(ctx, r, dir, env, progress, args...)
+	out, err = runClean(ctx, r, dir, envFor("apply"), progress, args...)
 	res.ApplyLog = tail(outText(out), 6000)
 	if err != nil || out.ExitCode != 0 {
 		// A partial apply leaves objects: destroy them even when the run
 		// was cancelled or timed out.
-		cleaned = destroy(cleanupContext(ctx), r, dir, env, o, progress) == nil
+		cleaned = destroy(cleanupContext(ctx), r, dir, envFor("destroy"), o, progress) == nil
 		return fail("apply", errOr(err, out), outText(out))
 	}
 	res.Applied = true
@@ -244,9 +267,9 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 		res.VerifyLog += "$ " + v + "\n" + vout + "\n"
 	}
 	progress("terraform plan again: the apply should leave nothing to change")
-	res.secondPlan(ctx, r, dir, env, o)
+	res.secondPlan(ctx, r, dir, envFor("plan"), o)
 	if !o.Keep {
-		res.Destroyed = destroy(cleanupContext(ctx), r, dir, env, o, progress) == nil
+		res.Destroyed = destroy(cleanupContext(ctx), r, dir, envFor("destroy"), o, progress) == nil
 		cleaned = res.Destroyed
 	}
 	res.Duration = time.Since(start)

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/SomnaiseResearch/terrafy/internal/iamref"
 	"github.com/SomnaiseResearch/terrafy/internal/sandbox"
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
@@ -19,7 +20,9 @@ func (SandboxApplyTool) Description() string {
 	return "Prove that a root module deploys: copy the project, apply it against a local AWS emulator in Docker (never a real " +
 		"account; the provider is pinned to the emulator account), collect outputs, run optional verification commands against the " +
 		"emulator (e.g. aws s3api get-bucket-encryption --bucket NAME) and destroy everything again. Apply errors reveal problems " +
-		"validate and plan cannot see. AWS only; for Azure and Google Cloud use tf_test with mock providers."
+		"validate and plan cannot see. With iam=true it also records the AWS requests of the apply, a second plan and the destroy " +
+		"and returns the IAM policies a pipeline needs to plan, apply and destroy the module (actions from the AWS service " +
+		"reference). AWS only; for Azure and Google Cloud use tf_test with mock providers."
 }
 func (SandboxApplyTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
@@ -28,6 +31,7 @@ func (SandboxApplyTool) Schema() json.RawMessage {
 "var_files":{"type":"array","items":{"type":"string"}},
 "verify":{"type":"array","items":{"type":"string"},"description":"Shell commands run against the emulator after apply (aws CLI is pointed at it)"},
 "keep":{"type":"boolean","description":"Keep the resources in the emulator instead of destroying them"},
+"iam":{"type":"boolean","description":"Record the AWS requests and return the IAM policies for a plan, an apply and a destroy role"},
 "engine":{"type":"string","enum":["aws-emulator","floci","moto","localstack"],"description":"Override the configured emulator"}},
 "additionalProperties":false}`)
 }
@@ -40,6 +44,7 @@ type sandboxInput struct {
 	Verify   []string          `json:"verify"`
 	Keep     bool              `json:"keep"`
 	Engine   string            `json:"engine"`
+	IAM      bool              `json:"iam"`
 }
 
 func (t SandboxApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
@@ -114,10 +119,11 @@ func (t SandboxApplyTool) Run(ctx context.Context, env *tools.Env, input json.Ra
 	}
 	progress := progressFn(env)
 	res, eng, prefix, err := t.E.sandboxDeploy(ctx, env.Root, dir, in.Engine, sandbox.ApplyOptions{
-		Vars:     in.Vars,
-		VarFiles: in.VarFiles,
-		Keep:     in.Keep,
-		Verify:   in.Verify,
+		Vars:        in.Vars,
+		VarFiles:    in.VarFiles,
+		Keep:        in.Keep,
+		Verify:      in.Verify,
+		RecordCalls: in.IAM,
 	}, progress)
 	if err != nil {
 		return tools.Errorf("%v", err)
@@ -126,7 +132,40 @@ func (t SandboxApplyTool) Run(ctx context.Context, env *tools.Env, input json.Ra
 	if !res.Applied {
 		summary = "sandbox apply failed on " + eng.Name
 	}
-	return &tools.Result{Content: env.Limit(prefix + res.Summary()), IsError: !res.Applied, Summary: summary, Display: res}
+	content := prefix + res.Summary()
+	if in.IAM && res.Applied {
+		if roles, err := t.E.RolesFrom(ctx, res.Calls); err != nil {
+			content += "\nIAM roles: " + err.Error() + "\n"
+		} else {
+			content += "\n" + roles.Summary()
+		}
+	}
+	return &tools.Result{Content: env.Limit(content), IsError: !res.Applied, Summary: summary, Display: res}
+}
+
+// RolesFrom turns the requests of a sandbox run into IAM roles, with the
+// actions the AWS service reference names for each operation.
+func (e *Engine) RolesFrom(ctx context.Context, calls []sandbox.APICall) (*sandbox.Roles, error) {
+	ref := iamref.New(filepath.Join(e.Home, "cache", "iam-reference"))
+	return sandbox.RolesFrom(ctx, calls, ref.AuthorizedBy)
+}
+
+// SandboxRoles applies a module in the sandbox with its requests recorded
+// and returns the IAM roles a pipeline needs to plan, apply and destroy
+// it, with the sandbox result.
+func (e *Engine) SandboxRoles(ctx context.Context, root, dir, engineName string, progress func(string)) (*sandbox.Roles, *sandbox.Result, error) {
+	res, _, _, err := e.sandboxDeploy(ctx, root, dir, engineName, sandbox.ApplyOptions{RecordCalls: true}, progress)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !res.Applied {
+		return nil, res, fmt.Errorf("the sandbox apply failed, so the roles would be incomplete: %s", res.Error)
+	}
+	if !res.Destroyed {
+		return nil, res, fmt.Errorf("the sandbox destroy failed, so the destroy role would be incomplete")
+	}
+	roles, err := e.RolesFrom(ctx, res.Calls)
+	return roles, res, err
 }
 
 // SandboxTool starts, stops and reports the emulator.
