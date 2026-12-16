@@ -29,10 +29,19 @@ type gitStatus struct {
 }
 
 func (s *Session) git(ctx context.Context, args ...string) (string, error) {
+	return s.gitIn(ctx, "", args...)
+}
+
+// gitIn runs git with stdin; the arguments are fixed words and paths
+// that git status itself named, never text from the window.
+func (s *Session) gitIn(ctx context.Context, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.quotepath=off", "-c", "color.ui=false"}, args...)...)
 	cmd.Dir = s.app.Root
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -73,6 +82,29 @@ func parseStatus(out string) gitStatus {
 	return st
 }
 
+// known returns the paths of the current git status that the window
+// asked for: the window names files, and only those git lists are used.
+func (s *Session) known(ctx context.Context, asked ...string) ([]string, error) {
+	out, err := s.git(ctx, "status", "--porcelain=v1", "-b", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, a := range asked {
+		want[a] = true
+	}
+	var paths []string
+	for _, f := range parseStatus(out).Files {
+		if want[f.Path] {
+			paths = append(paths, f.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, errors.New("git does not list that file as changed")
+	}
+	return paths, nil
+}
+
 func (s *Session) gitStatus(w http.ResponseWriter, r *http.Request) {
 	out, err := s.git(r.Context(), "status", "--porcelain=v1", "-b", "--untracked-files=all")
 	if err != nil {
@@ -83,11 +115,12 @@ func (s *Session) gitStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Session) gitDiff(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
-	if _, err := s.inside(path); err != nil && !strings.Contains(err.Error(), "no such file") {
+	paths, err := s.known(r.Context(), r.URL.Query().Get("path"))
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	path := paths[0]
 	args := []string{"diff", "--no-ext-diff", "--no-textconv"}
 	if r.URL.Query().Get("staged") == "1" {
 		args = append(args, "--cached")
@@ -113,9 +146,14 @@ func (s *Session) gitStage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no paths", http.StatusBadRequest)
 		return
 	}
-	args := append([]string{"add", "--"}, in.Paths...)
+	paths, err := s.known(r.Context(), in.Paths...)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	args := append([]string{"add", "--"}, paths...)
 	if in.Unstage {
-		args = append([]string{"restore", "--staged", "--"}, in.Paths...)
+		args = append([]string{"restore", "--staged", "--"}, paths...)
 	}
 	if _, err := s.git(r.Context(), args...); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -132,7 +170,8 @@ func (s *Session) gitCommit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "write a commit message", http.StatusBadRequest)
 		return
 	}
-	out, err := s.git(r.Context(), "commit", "-m", in.Message)
+	// The message goes on stdin, not as an argument.
+	out, err := s.gitIn(r.Context(), in.Message, "commit", "-F", "-")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

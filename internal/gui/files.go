@@ -19,20 +19,20 @@ var skipDirs = map[string]bool{".git": true, ".terraform": true, "node_modules":
 // maxPreview bounds a file the preview shows.
 const maxPreview = 1 << 20
 
-func (s *Session) inside(rel string) (string, error) {
-	root, err := filepath.EvalSymlinks(s.app.Root)
-	if err != nil {
-		return "", err
+// root opens the project for reading: os.Root refuses every path that
+// leaves it, with .. or through a symlink.
+func (s *Session) root() (*os.Root, error) { return os.OpenRoot(s.app.Root) }
+
+// local makes a path from the window relative and clean; "" is the root.
+func local(rel string) (string, error) {
+	rel = filepath.Clean(filepath.FromSlash(strings.TrimPrefix(rel, "/")))
+	if rel == "." {
+		return ".", nil
 	}
-	p := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-	real, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return "", err
-	}
-	if r, err := filepath.Rel(root, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(rel) {
 		return "", errors.New("outside the project")
 	}
-	return real, nil
+	return rel, nil
 }
 
 type fileEntry struct {
@@ -44,12 +44,24 @@ type fileEntry struct {
 
 func (s *Session) files(w http.ResponseWriter, r *http.Request) {
 	rel := r.URL.Query().Get("dir")
-	dir, err := s.inside(rel)
+	name, err := local(rel)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	entries, err := os.ReadDir(dir)
+	root, err := s.root()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer root.Close()
+	f, err := root.Open(name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	entries, err := f.ReadDir(-1)
+	f.Close()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -85,12 +97,18 @@ func (s *Session) file(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this file is protected: it can hold secrets", http.StatusForbidden)
 		return
 	}
-	p, err := s.inside(rel)
+	name, err := local(rel)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	info, err := os.Stat(p)
+	root, err := s.root()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer root.Close()
+	info, err := root.Stat(name)
 	if err != nil || info.IsDir() {
 		http.Error(w, "not a file", http.StatusBadRequest)
 		return
@@ -99,7 +117,7 @@ func (s *Session) file(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too large to preview", http.StatusRequestEntityTooLarge)
 		return
 	}
-	data, err := os.ReadFile(p)
+	data, err := root.ReadFile(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
