@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   or Google Cloud's Admin Activity audit logs through the cloud CLIs; Terraform's own changes are recognized and
   skipped. `--who=false` leaves it out. The agent's `cloud_context` gets op=history for the same lookup, and the
   drift-remediation skill asks for it before deciding what to keep.
+- `tf_diff` works without git: `base` = `turn` (the default outside a git repository) compares the working tree with
+  the files as they were when the turn began, so the agent proves its own refactors in any directory.
 
 - Exclusions and globs for targeted plans: `terrafy plan --exclude module.legacy` and `tf_plan` with `exclude` plan
   everything else with `-target` flags from Terraform's dependency graph and the state, and leave out what depends on
