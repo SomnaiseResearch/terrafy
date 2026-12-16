@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows
   `tfe_outputs`): an output they still use that the change removes blocks, and a new output they read comes with the
   order to apply the two in. `terrafy secrets` and `tf_state` op=secrets word a `String` SSM parameter as most likely
   configuration (the provider marks every parameter value sensitive) instead of advising a write-only argument.
+- CLI workspaces: `tf_plan` and `tf_state` take the workspace to use (through `TF_WORKSPACE`, so the selected one
+  stays as it is), a plan in a root module with several workspaces names the one it planned, and `tf_apply` applies
+  a plan in the workspace it was made for.
 - `tf_pin` completes lock files that hold checksums for one platform only, as a plugin cache or a mirror writes them:
   it runs `terraform providers lock` for linux and darwin, amd64 and arm64, instead of naming the command, so CI on
   another platform does not fail. `check=true` still only reports.
