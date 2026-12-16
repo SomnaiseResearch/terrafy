@@ -20,6 +20,7 @@ description: "Build CI/CD for Terraform (GitHub Actions or GitLab CI) with fmt, 
 - Azure: `azure/login` with a federated credential on an app registration or managed identity.
 - Google Cloud: `google-github-actions/auth` with a Workload Identity Provider.
 - Set `permissions: id-token: write, contents: read` in the workflow.
+- The role the pipeline assumes should allow what the module needs, not `AdministratorAccess`. For AWS modules run `sandbox_apply` with `iam: true`: it records the provider's requests while the module is applied, planned again and destroyed in the sandbox, and returns a read-only plan role, an apply role and a destroy role. Use the plan role for pull requests and the apply role for the protected branch, scope `Resource` to the module's ARNs, and say that a real account can need more (KMS, `iam:PassRole`).
 
 ## GitHub Actions skeleton
 ```yaml

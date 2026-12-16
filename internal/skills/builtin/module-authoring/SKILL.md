@@ -27,6 +27,6 @@ modules/<name>/
 - Tagging: accept a `tags` map and merge it (`merge(var.tags, {...})`); AWS root modules should prefer provider `default_tags`.
 
 ## Before you finish
-1. `tf_validate` the module and the example.
+1. `tf_validate` the module and the example. In root modules that call registry or git modules, run `tf_pin`: tags can move and the lock file does not lock modules.
 2. `scan` the module; fix findings in the module so every consumer gets secure defaults.
 3. If tests exist, run `tf_test`.

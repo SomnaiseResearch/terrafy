@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
 - Built-in providers for Cerebras, Moonshot AI, Z.ai, Alibaba Cloud Model Studio (Qwen), MiniMax, Hugging Face,
   DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, each with its usual key variable.
 
+- The agent uses the new capabilities itself: `tf_pin` pins module sources (the gate's note about a git tag leads to
+  it), `tf_state` with op=secrets lists the secrets a state holds, and the CI, security and module skills say when to
+  use these and `sandbox_apply` with `iam: true` for the pipeline's role.
 - The quality gate plans a changed module against the start of the turn (a virtual plan) when the module existed then:
   it replaces the mocked plan stage, proves refactors that only move objects, tells the agent what the change does to
   existing objects (updates with their arguments, replacements the real AWS provider forces, destroys of objects whose
