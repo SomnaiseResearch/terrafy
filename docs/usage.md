@@ -234,6 +234,22 @@ The plan after the change is empty: it converges.
 
 It finds forced replacements, failures that only an apply shows and perpetual diffs before anything merges. It exits with 0 when the change applies and replaces or deletes nothing critical, 2 when it does or fails to apply, and 1 on an error. Like `sandbox_apply` it serves AWS modules only and never uses real accounts; GitHub's hosted runners have the Docker it needs.
 
+## Secrets in the state
+
+Marking a value sensitive hides it in plans and output; the state still holds it in plain text. `terrafy secrets [dir]` lists the sensitive values a state holds, without printing any of them, and says how the provider version in use lets each stay out:
+
+```
+terraform.tfstate holds 3 sensitive values in plain text:
+  aws_db_instance.main  password
+      keep it out: use the write-only argument password_wo, which Terraform never stores (Terraform 1.11 or later), with password_wo_version to change it
+  output.db_password
+      keep it out: root module outputs are stored in the state: read the value where it is needed instead of passing it through an output
+  random_password.db  result
+      keep it out: generate it with ephemeral "random_password", which is never stored (Terraform 1.10 or later)
+```
+
+After an incident at the state's host, the list is what to rotate. It reads the module's `terraform.tfstate`, or a file from `terraform state pull` with `--state`, and exits with 2 when the state holds secrets. The quality gate already notes such arguments in the code while the agent writes it.
+
 ## The role a pipeline needs
 
 Pipelines that apply Terraform usually run with a role that is guessed and then widened until the apply works. `terrafy iam [dir]` records it instead: it applies a copy of the AWS root module in the local sandbox, plans it again and destroys it, with the AWS provider's request log on. Every request names its service and operation, and the AWS service reference names the actions that authorize each operation (`HeadBucket` is authorized by `s3:ListBucket`, `DeleteBucketCors` by `s3:PutBucketCORS`). The result is three policies:
