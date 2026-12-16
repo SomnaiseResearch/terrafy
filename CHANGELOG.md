@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
   EC2 ids, domain names, endpoints), and the `mock_provider` blocks that use it. A Lambda module's test that fails
   with plain mocks on the random role ARN and policy JSON passes with it. Mocked and virtual plans now give each
   service its own ARN format instead of one IAM role ARN for every attribute.
+- Conventions learned from the code reach every session: tag keys and where they come from, `default_tags`, how
+  names start, labels in child modules, file layout, variable types and descriptions, version pins, the state
+  backend with its key pattern and locking, shared and registry modules, `for_each` or `count`, and KMS keys. Each
+  needs three examples and a clear majority. The gate notes new resources that depart from them.
+- Architecture decision records (`docs/adr`, `docs/decisions`, `adr` and the like) are listed in every session by
+  title, for the agent to read before a change they concern.
 - `tf_extract_module` moves resources and module calls of a module into a new child module without destroying
   anything: data sources and locals only they use move along, what they read from the rest becomes variables the
   call passes, what the rest reads from them becomes outputs (a list for count, a map for for_each), `depends_on`

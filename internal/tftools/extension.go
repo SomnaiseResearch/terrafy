@@ -74,8 +74,10 @@ func (x *extension) Setup(ctx context.Context, a *app.App, in *agent.PromptInput
 	in.Standards = StandardsLines(e.Cfg.Standards)
 	in.MainCloud = CloudName(a.Cfg.Cloud.Main)
 	ws := e.Workspace()
+	in.Decisions = decisionRecords(a.Root, 20)
 	if len(ws.Modules) > 0 {
 		in.WorkspaceMap = ws.Map(a.Cfg.Context.MapBudget)
+		in.Conventions = terraform.LearnConventions(ws).Lines
 	} else {
 		in.WorkspaceMap = "No Terraform files in this project yet."
 	}

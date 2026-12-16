@@ -705,6 +705,13 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			}
 			notes = append(notes, fmt.Sprintf("structure: %s: %s", loc, is.Message))
 		}
+		// New resources that depart from the project's habits: the tags
+		// and names the rest of the code uses.
+		if old, ok := g.resourcesAtTurnStart(dir); ok {
+			for _, n := range terraform.LearnConventions(g.E.Workspace()).NewResourceNotes(m, old) {
+				notes = append(notes, "convention: "+n)
+			}
+		}
 		if len(notes) > 8 {
 			notes = append(notes[:8], fmt.Sprintf("structure: and %d more suggestions", len(notes)-8))
 		}
