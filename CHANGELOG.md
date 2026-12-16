@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 - `terrafy doctor` lists the features that depend on the Terraform version (virtual plans, write-only arguments,
   imports by resource identity, removed blocks) and what each needs.
 
+- `terrafy explain --virtual [dir]` explains a virtual plan of the branch by cause: no plan file, credentials or state
+  needed.
 - State splits: `terrafy split [dir] --move <resources> --to <dir>` and the agent's `tf_split` move resources and module
   calls into a new root module. What they use comes along; values that cross become outputs and
   `terraform_remote_state` reads, one way only (a split where each side reads the other is refused); the old root gets
