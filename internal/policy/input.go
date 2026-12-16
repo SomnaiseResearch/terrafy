@@ -98,10 +98,12 @@ type Move struct {
 // ModuleCall is one module block; Args holds each argument's value or
 // expression source as text.
 type ModuleCall struct {
-	Name   string            `json:"name"`
-	Source string            `json:"source"`
-	Args   map[string]string `json:"args,omitempty"`
-	Dir    string            `json:"dir,omitempty"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	// Version is the version constraint of a registry module.
+	Version string            `json:"version,omitempty"`
+	Args    map[string]string `json:"args,omitempty"`
+	Dir     string            `json:"dir,omitempty"`
 }
 
 // Backend is the backend block of a root module, with its arguments as text.
@@ -239,6 +241,11 @@ func FromConfig(dir string) (*Input, error) {
 					}
 				}
 				call := ModuleCall{Name: b.Labels[0], Source: src, Args: map[string]string{}}
+				if a, ok := b.Body.Attributes["version"]; ok {
+					if v, d := a.Expr.Value(nil); !d.HasErrors() && v.Type() == cty.String && v.IsKnown() && !v.IsNull() {
+						call.Version = v.AsString()
+					}
+				}
 				for name, a := range b.Body.Attributes {
 					if name == "source" || name == "version" {
 						continue
