@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_write_only` moves secrets into write-only arguments: every argument with a write-only twin in the locked
+  provider's schema is rewritten with its `_wo_version`, and variables used only there become `ephemeral`; what still
+  holds a secret (a `random_password` result, a variable an output reads) is named. `tf_state` op=secrets points at it.
 - `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
   needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
   and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
