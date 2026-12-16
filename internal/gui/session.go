@@ -119,6 +119,10 @@ func newSession(a *app.App, emit func([]byte)) *Session {
 	mux.HandleFunc("POST /api/undo", s.undo)
 	mux.HandleFunc("GET /api/files", s.files)
 	mux.HandleFunc("GET /api/file", s.file)
+	mux.HandleFunc("GET /api/git", s.gitStatus)
+	mux.HandleFunc("GET /api/git/diff", s.gitDiff)
+	mux.HandleFunc("POST /api/git/stage", s.gitStage)
+	mux.HandleFunc("POST /api/git/commit", s.gitCommit)
 	s.mux = mux
 	return s
 }

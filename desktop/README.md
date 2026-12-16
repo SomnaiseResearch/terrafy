@@ -16,7 +16,9 @@ other.
   changed and for the gate's verdict.
 - **Side panel**: Changes (every file with its diff, and Undo last turn, which puts back what the last turn changed and
   tells the agent), Gate (the last run's stages and details), Files (the project's tree and a preview with line
-  numbers; state files stay out), Tasks (the agent's task list) and Session (model, Terraform, cost, tokens).
+  numbers; state files stay out), Git (the branch, staged and unstaged files with their diffs, stage and unstage,
+  and commits with your Git configuration, signing and hooks), Tasks (the agent's task list) and Session (model,
+  Terraform, cost, tokens).
 - **Terminal** (⌘J): your login shell in the project, in a drawer under the conversation, with tabs; its output stays
   in the window and never goes to the model. Built on xterm.js (MIT, `internal/gui/static/vendor`).
 - **Approvals and questions** as sheets: risk, reasons and a preview; `Y`, `A` and `N` answer.

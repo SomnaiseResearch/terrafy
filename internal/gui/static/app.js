@@ -568,6 +568,57 @@ function mention(path) {
   input.focus();
 }
 
+// ---------- Git ----------
+
+async function showGit() {
+  const box = $("#p-git");
+  let st;
+  try { st = await api("/api/git"); } catch (e) { box.replaceChildren(el("div", { class: "empty-note" }, e.message)); return; }
+  box.replaceChildren();
+  if (!st.repo) { box.append(el("div", { class: "empty-note" }, "This project is not a Git repository.")); $("#n-git").textContent = ""; return; }
+  $("#n-git").textContent = st.files.length ? String(st.files.length) : "";
+  box.append(el("div", { class: "git-head" }, icon("branch"), el("b", {}, st.branch || "(no branch)"), st.ahead ? el("span", { class: "ahead" }, st.ahead) : null,
+    el("button", { class: "icon-btn refresh", title: "Refresh", onclick: showGit }, icon("arrow-down"))));
+  const staged = st.files.filter((f) => f.index && f.index !== "?");
+  const changed = st.files.filter((f) => f.worktree);
+  if (!st.files.length) box.append(el("div", { class: "empty-note" }, "Nothing to commit: the working tree is clean."));
+  const group = (title, files, isStaged) => {
+    if (!files.length) return;
+    const all = el("button", { class: "icon-btn small", title: isStaged ? "Unstage all" : "Stage all", onclick: () => stage(files.map((f) => f.path), isStaged) }, icon(isStaged ? "x" : "plus"));
+    box.append(el("div", { class: "git-group" }, el("span", {}, title + " · " + files.length), all));
+    for (const f of files) {
+      const code = isStaged ? f.index : f.worktree;
+      const diffBox = el("div", { class: "git-diff hidden" });
+      const row = el("div", { class: "git-row", onclick: async (e) => {
+        if (e.target.closest(".icon-btn")) return;
+        if (!diffBox.classList.contains("hidden")) { diffBox.classList.add("hidden"); return; }
+        try {
+          const d = await api("/api/git/diff?staged=" + (isStaged ? "1" : "0") + "&path=" + encodeURIComponent(f.path));
+          diffBox.replaceChildren(diffView(d.diff || "(no textual change)"));
+          diffBox.classList.remove("hidden");
+        } catch (x) { toast(x.message); }
+      } }, el("span", { class: "st " + code }, code === "?" ? "U" : code), el("span", { class: "p", title: f.path }, f.path),
+        el("button", { class: "icon-btn small", title: isStaged ? "Unstage" : "Stage", onclick: () => stage([f.path], isStaged) }, icon(isStaged ? "x" : "plus")));
+      box.append(row, diffBox);
+    }
+  };
+  group("Staged", staged, true);
+  group("Changes", changed, false);
+  if (st.files.length) {
+    const msg = el("textarea", { placeholder: "Commit message" });
+    box.append(el("div", { class: "commit-box" }, msg, el("div", { class: "row" },
+      el("span", {}, staged.length ? staged.length + " staged" : "Stage files to commit them"),
+      el("button", { class: "btn primary", onclick: async () => {
+        if (!staged.length) { toast("Stage the files to commit first."); return; }
+        try { const r = await api("/api/git/commit", { message: msg.value }); toast(r.output.split("\n")[0]); showGit(); loadInfo(); } catch (x) { toast(x.message); }
+      } }, "Commit"))));
+  }
+}
+
+async function stage(paths, unstage) {
+  try { await api("/api/git/stage", { paths, unstage }); showGit(); } catch (e) { toast(e.message); }
+}
+
 function setTodos(items) {
   S.todos = items || [];
   const box = $("#p-tasks");
@@ -676,6 +727,7 @@ function selectTab(tab) {
   for (const b of $$("#seg button")) b.classList.toggle("on", b.dataset.tab === tab);
   for (const p of $$(".panel-body")) p.classList.toggle("hidden", p.dataset.body !== tab);
   if (tab === "files" && !$("#p-files").childNodes.length) showFiles("");
+  if (tab === "git") showGit();
 }
 $("#seg").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) selectTab(b.dataset.tab); });
 $("#panel-btn").addEventListener("click", () => $("#panel").classList.toggle("hidden"));
@@ -1030,7 +1082,7 @@ function handle(ev, replay) {
     case "error": noteInTurn(ev.text || ev.error || "Something went wrong", "error"); break;
     case "usage": break;
     case "turnEnd": finishTurn(ev.stopReason === "canceled"); break;
-    case "idle": if (replay) break; finishTurn(); setBusy(false); loadInfo(); loadProjects(); notifyDone(); break;
+    case "idle": if (replay) break; finishTurn(); setBusy(false); loadInfo(); loadProjects(); notifyDone(); if (!$("#p-git").classList.contains("hidden")) showGit(); break;
     case "approval": showApproval(ev); break;
     case "approved": if ($("#approval").open && approvalId === ev.id) { approvalId = null; $("#approval").close(); } break;
     case "question": showQuestion(ev); break;
