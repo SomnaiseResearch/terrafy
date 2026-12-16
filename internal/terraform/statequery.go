@@ -42,10 +42,10 @@ const masked = "(sensitive)"
 
 // stateObject is one resource instance of a state.
 type stateObject struct {
-	Address    string
-	Mode, Type string
-	Attributes map[string]any
-	Sensitive  [][]any
+	Address          string
+	Mode, Type, Name string
+	Attributes       map[string]any
+	Sensitive        [][]any
 }
 
 // readStateObjects reads the resource instances of a state file
@@ -92,7 +92,7 @@ func readStateObjects(statePath string) ([]stateObject, error) {
 			case string:
 				addr += "[" + strconv.Quote(k) + "]"
 			}
-			out = append(out, stateObject{Address: addr, Mode: r.Mode, Type: r.Type, Attributes: inst.Attributes, Sensitive: sensitivePaths(inst.SensitiveAttributes)})
+			out = append(out, stateObject{Address: addr, Mode: r.Mode, Type: r.Type, Name: r.Name, Attributes: inst.Attributes, Sensitive: sensitivePaths(inst.SensitiveAttributes)})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
@@ -408,4 +408,30 @@ func maskNamed(name string, v any) any {
 		return out
 	}
 	return v
+}
+
+// DeployedObject is a managed resource instance of a state with its
+// values, secrets included: for checks that run in process, such as the
+// policy pack, never for the model.
+type DeployedObject struct {
+	Address string
+	Type    string
+	Name    string
+	Values  map[string]any
+}
+
+// DeployedObjects reads the managed resource instances of a state file.
+func DeployedObjects(statePath string) ([]DeployedObject, error) {
+	objs, err := readStateObjects(statePath)
+	if err != nil {
+		return nil, err
+	}
+	var out []DeployedObject
+	for _, o := range objs {
+		if o.Mode == "data" {
+			continue
+		}
+		out = append(out, DeployedObject{Address: o.Address, Type: o.Type, Name: o.Name, Values: o.Attributes})
+	}
+	return out, nil
 }

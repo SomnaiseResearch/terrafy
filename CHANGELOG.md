@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `scan` with `deployed=true` checks what is deployed: the policy pack against the values in the states of the root
+  modules (local states, remote ones with `remote=true`), which include what variables and variable files set and the
+  code scan cannot see. Each finding names the code that declares the object, `terrafy:ignore` comments in that code
+  apply, and references between objects (a bucket and its public access block) are rebuilt from their ids.
 - `tf_plan` with a workspace and without `var_files` uses the variable file named after the workspace
   (`env/prod.tfvars` and the like) and names it in the result; before, the plan ran without the values the team
   passes for that environment.
