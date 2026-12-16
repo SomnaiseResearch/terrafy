@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"encoding/json"
+	"github.com/SomnaiseResearch/terrafy/internal/policy"
 	"github.com/SomnaiseResearch/terrafy/internal/proc"
 	"github.com/SomnaiseResearch/terrafy/internal/terraform"
 	tfjson "github.com/hashicorp/terraform-json"
@@ -59,6 +61,18 @@ type Result struct {
 	// Calls are the AWS API requests the provider made, one per service,
 	// operation and phase, when the options asked for them.
 	Calls []APICall `json:",omitempty"`
+	// Cleaned are leftovers of earlier runs under this configuration's
+	// names, removed before the apply so it does not fail with "already
+	// exists"; Kept are such names another run kept on purpose.
+	Cleaned []string `json:",omitempty"`
+	Kept    []string `json:",omitempty"`
+	// StateLeft are objects the destroy left in the run's state; Swept
+	// are objects of the run still in the emulator after the destroy (some
+	// made beside Terraform, such as a Lambda's log group), removed; Stuck
+	// those that could not be removed.
+	StateLeft []string `json:",omitempty"`
+	Swept     []string `json:",omitempty"`
+	Stuck     []string `json:",omitempty"`
 }
 
 var skipCopy = map[string]bool{".terraform": true, ".git": true, ".terrafy": true, "node_modules": true, ".terragrunt-cache": true}
@@ -228,6 +242,20 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	if len(other) > 0 {
 		return fail("providers", fmt.Errorf("the configuration uses providers the AWS sandbox cannot serve, which would reach a real cloud: %s", strings.Join(other, ", ")), "")
 	}
+	// Leftovers of earlier runs under the names this configuration gives
+	// make the apply fail with "already exists": remove them first, unless
+	// a run kept them on purpose.
+	planned := namesOf(configNames(dir, o))
+	kept := keptNames(ctx, r.Bin.Path, o.WorkDir, env, copyRoot)
+	for _, n := range planned {
+		if kept[n] {
+			res.Kept = append(res.Kept, n.String())
+		}
+	}
+	if len(planned) > 0 {
+		progress("Clearing leftovers of earlier sandbox runs")
+		res.Cleaned, res.Stuck = sweep(ctx, env, planned, kept)
+	}
 	// With RecordCalls, each command logs its requests to its own file in
 	// the copy, read before the copy goes.
 	envFor := func(stage string) []string {
@@ -252,14 +280,16 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	if err != nil || out.ExitCode != 0 {
 		// A partial apply leaves objects: destroy them even when the run
 		// was cancelled or timed out.
+		names := stateNames(cleanupContext(ctx), r.Bin.Path, dir, env)
 		cleaned = destroy(cleanupContext(ctx), r, dir, envFor("destroy"), o, progress) == nil
+		res.afterDestroy(cleanupContext(ctx), r, dir, env, names, kept)
 		return fail("apply", errOr(err, out), outText(out))
 	}
 	res.Applied = true
 	if out, err := runClean(ctx, r, dir, env, nil, "state", "list"); err == nil {
 		res.Resources = strings.Fields(out.Stdout)
 	}
-	if out, err := runClean(ctx, r, dir, env, nil, "output", "-no-color"); err == nil {
+	if out, err := runClean(ctx, r, dir, env, nil, "output", "-no-color"); err == nil && !strings.Contains(out.Stdout, "No outputs found") {
 		res.Outputs = strings.TrimSpace(out.Stdout)
 	}
 	for _, v := range o.Verify {
@@ -269,11 +299,52 @@ func Apply(ctx context.Context, r *terraform.Runner, inst *Instance, o ApplyOpti
 	progress("terraform plan again: the apply should leave nothing to change")
 	res.secondPlan(ctx, r, dir, envFor("plan"), o)
 	if !o.Keep {
+		names := stateNames(cleanupContext(ctx), r.Bin.Path, dir, env)
 		res.Destroyed = destroy(cleanupContext(ctx), r, dir, envFor("destroy"), o, progress) == nil
 		cleaned = res.Destroyed
+		res.afterDestroy(cleanupContext(ctx), r, dir, env, names, kept)
 	}
 	res.Duration = time.Since(start)
 	return res
+}
+
+// afterDestroy reports what a destroy left: objects still in the run's
+// state, and objects of the run still in the emulator (some made beside
+// Terraform, such as a Lambda's log group), which it removes.
+func (res *Result) afterDestroy(ctx context.Context, r *terraform.Runner, dir string, env []string, names map[string][]string, kept map[named]bool) {
+	if out, err := runClean(ctx, r, dir, env, nil, "state", "list"); err == nil {
+		res.StateLeft = strings.Fields(out.Stdout)
+	}
+	swept, stuck := sweep(ctx, env, namesOf(names), kept)
+	res.Swept = swept
+	res.Stuck = append(res.Stuck, stuck...)
+}
+
+// configNames are the names a configuration gives the objects whose
+// leftovers collide, worked out with the run's variable values.
+func configNames(dir string, o ApplyOptions) map[string][]string {
+	values, _ := terraform.VariableValues(dir, o.VarFiles)
+	if values == nil {
+		values = map[string]string{}
+	}
+	for k, v := range o.Vars {
+		values[k] = strconv.Quote(v)
+	}
+	in, err := policy.FromConfigWithValues(dir, values)
+	if err != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, r := range in.Resources {
+		attr, ok := nameAttr[r.Type]
+		if !ok || r.Mode != "managed" {
+			continue
+		}
+		if v, ok := r.Values[attr].(string); ok && v != "" {
+			out[r.Type] = append(out[r.Type], v)
+		}
+	}
+	return out
 }
 
 // cleanupContext outlives a cancelled run for up to three minutes, long
@@ -352,12 +423,27 @@ func (r *Result) Summary() string {
 		b.WriteString("Known issue: " + k + "\n")
 	}
 	b.WriteString(r.secondPlanText())
+	if len(r.Cleaned) > 0 {
+		b.WriteString("Removed leftovers of earlier sandbox runs under this configuration's names before the apply: " + strings.Join(r.Cleaned, ", ") + "\n")
+	}
+	if len(r.Kept) > 0 {
+		b.WriteString("Kept by an earlier run (keep=true), so the apply collides with them: " + strings.Join(r.Kept, ", ") + ". Destroy that run's objects first.\n")
+	}
 	if r.Applied {
 		if r.Destroyed {
 			b.WriteString("All sandbox resources were destroyed again.\n")
 		} else {
 			b.WriteString("Resources were kept in the sandbox (keep=true or destroy failed).\n")
 		}
+	}
+	if len(r.StateLeft) > 0 {
+		b.WriteString("Destroy report: still in the run's state: " + strings.Join(r.StateLeft, ", ") + "\n")
+	}
+	if len(r.Swept) > 0 {
+		b.WriteString("Destroy report: still in the emulator after the destroy, now removed: " + strings.Join(r.Swept, ", ") + " (made beside Terraform, for example a Lambda's log group on its first invocation; declare it in the code to manage it).\n")
+	}
+	if len(r.Stuck) > 0 {
+		b.WriteString("Could not remove from the emulator: " + strings.Join(r.Stuck, ", ") + "\n")
 	}
 	b.WriteString("Emulators differ from AWS in details; a sandbox apply proves the configuration is deployable in principle, not that AWS accepts every setting.")
 	return b.String()

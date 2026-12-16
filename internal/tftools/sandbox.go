@@ -19,7 +19,9 @@ func (SandboxApplyTool) Name() string { return "sandbox_apply" }
 func (SandboxApplyTool) Description() string {
 	return "Prove that a root module deploys: copy the project, apply it against a local AWS emulator in Docker (never a real " +
 		"account; the provider is pinned to the emulator account), collect outputs, run optional verification commands against the " +
-		"emulator (e.g. aws s3api get-bucket-encryption --bucket NAME) and destroy everything again. Apply errors reveal problems " +
+		"emulator (e.g. aws s3api get-bucket-encryption --bucket NAME) and destroy everything again. Leftovers of earlier runs under " +
+		"the configuration's names are removed first, and a destroy report names what stayed (in the state, or beside Terraform such " +
+		"as a Lambda's log group, which it removes). Apply errors reveal problems " +
 		"validate and plan cannot see. With iam=true it also records the AWS requests of the apply, a second plan and the destroy " +
 		"and returns the IAM policies a pipeline needs to plan, apply and destroy the module (actions from the AWS service " +
 		"reference). AWS only; for Azure and Google Cloud use tf_test with mock providers."
