@@ -787,7 +787,9 @@ func (ScanTool) Description() string {
 		"Trivy: the same as the quality gate, which runs it anyway when the turn ends); deep=true adds checkov and KICS, which take a minute or more: " +
 		"use deep only when the user asks for a full security review or audit. Findings of different tools " +
 		"about the same issue are merged and ranked by severity; high ratings from a single scanner are marked advisory. Fix the " +
-		"configuration rather than suppressing findings."
+		"configuration rather than suppressing findings. deployed=true checks what is deployed instead: the policy pack against " +
+		"the values in the states of the root modules, which include what variables and tfvars set (the code scan sees only " +
+		"var.ssh_cidrs, the state the CIDRs); each finding names the code that declares the object."
 }
 func (ScanTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{
@@ -795,17 +797,33 @@ func (ScanTool) Schema() json.RawMessage {
 "tools":{"type":"array","items":{"type":"string","enum":["policy","trivy","checkov","tflint","kics","tfsec","terrascan"]},"description":"Exactly these scanners"},
 "deep":{"type":"boolean","description":"Run every installed scanner, including the slow checkov and KICS (a minute or more); only for a full review the user asked for"},
 "min_severity":{"type":"string","enum":["critical","high","medium","low","info"],"description":"default low"},
-"files":{"type":"array","items":{"type":"string"},"description":"Only report findings in these files (relative to dir)"}},
+"files":{"type":"array","items":{"type":"string"},"description":"Only report findings in these files (relative to dir)"},
+"deployed":{"type":"boolean","description":"Check what is deployed instead of the code: the policy pack against the states of the root modules (dir: one root module), each finding with the code that declares the object. Finds what variables and tfvars set, which the code scan cannot see"},
+"remote":{"type":"boolean","description":"With deployed: also pull remote states (needs credentials for the backend)"},
+"workspace":{"type":"string","description":"With deployed: the CLI workspace whose state to check; default the selected one"}},
 "additionalProperties":false}`)
 }
 func (ScanTool) Kind() tools.Kind   { return tools.KindExecute }
 func (ScanTool) ParallelSafe() bool { return true }
 func (t ScanTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action, error) {
 	var in struct {
-		Dir string `json:"dir"`
+		Dir      string `json:"dir"`
+		Deployed bool   `json:"deployed"`
+		Remote   bool   `json:"remote"`
 	}
 	_ = tools.Decode(input, &in)
 	abs, _ := env.Resolve(in.Dir)
+	if in.Deployed {
+		// As tf_query: local states are read in process, and no value
+		// reaches the model but in a finding's address.
+		a := tools.Action{Tool: "scan", Kind: tools.KindRead, Risk: tools.RiskSafe, Summary: "Security check of what is deployed", Target: env.Rel(abs),
+			Reasons: []string{"checks the values of local Terraform states against the policy pack, in process"}}
+		if in.Remote {
+			a.Kind, a.Risk = tools.KindExecute, tools.RiskNormal
+			a.Reasons = append(a.Reasons, "pulls remote states with your credentials (read-only)")
+		}
+		return a, nil
+	}
 	return tools.Action{Tool: "scan", Kind: tools.KindExecute, Risk: tools.RiskSafe, Summary: "Security scan of " + env.Rel(abs), Target: env.Rel(abs)}, nil
 }
 
@@ -816,9 +834,15 @@ func (t ScanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 		Deep        bool     `json:"deep"`
 		MinSeverity string   `json:"min_severity"`
 		Files       []string `json:"files"`
+		Deployed    bool     `json:"deployed"`
+		Remote      bool     `json:"remote"`
+		Workspace   string   `json:"workspace"`
 	}
 	if err := tools.Decode(input, &in); err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if in.Deployed {
+		return t.deployedScan(ctx, env, in.Dir, in.Remote, in.Workspace, in.MinSeverity)
 	}
 	dir, _, err := t.E.ModuleDir(env, in.Dir)
 	if err != nil {
