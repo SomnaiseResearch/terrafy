@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 - `tf_upgrade` checks every module that uses the provider when no module is named, lists the deprecations a module
   has already next to the new ones, and reads the provider's changelog between the versions: every breaking
   change, and the notes, bug fixes and enhancements that name a resource or data source type in use.
+- `ask_user` takes several questions at once, each with options and a recommended default: the decisions a new system
+  needs (compute, region, budget, compliance) cost one round trip instead of one each. The recommendation comes first
+  and says so; without a user (a headless run) the defaults stand and the agent states them as assumptions.
 - `tf_rename` renames a resource, data source, module call, variable, local or output with every reference: in the
   module (index, attribute and interpolations kept), in calling modules (inputs passed, outputs read), in the variable
   files of a root module, and in `terraform_remote_state` reads of other root modules. Resources and module calls
