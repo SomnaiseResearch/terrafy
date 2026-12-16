@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Evaluation tasks for what the agent should do by itself: split a root module into two states while it keeps every
+  object (`state-split-root-module`), pin module sources to what init gets today (`implicit-pin-modules`), and name
+  the secrets a leaked state holds and keep them out of it (`brownfield-secrets-in-state`). Policies see the version
+  constraint of module calls (`input.modules[].version`).
+
 - Virtual plans name replacements for AWS: after the mocked plan, the real AWS provider plans the change offline against
   the same state (fake credentials, no refresh, data sources with their mocked values), and an update it would replace
   shows as a replacement with the argument that forces it, such as a new bucket name. Only replacements forced by an
