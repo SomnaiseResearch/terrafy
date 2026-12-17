@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `tf_policy_test` proves the team's own Rego rules: it compiles a directory with the pack's helpers (errors with file
+  and line), runs it on fixture modules, compares the reported rule ids with the expected ones, and says whether the
+  gate runs the directory yet. The policy-authoring skill uses it. Also served over MCP.
 - The `github` tool closes the pull request loop: `checks` with `wait` waits until no check is pending, `review_threads`
   reads the inline review comments on lines of the code (unresolved first, with comment ids), and `thread_reply`
   answers a thread. The system prompt describes the loop from the pull request to the addressed reviews.

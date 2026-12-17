@@ -177,7 +177,7 @@ findings contains f if {
 | `lib.public_cidr(c)`, `lib.public_source(s)` | `0.0.0.0/0`, `::/0`, and Azure's `*`, `Internet`, `Any` |
 | `lib.finding(id, r, severity, profile, title, fix)` | Builds a finding with file and line |
 
-Custom policies run sandboxed: `http.send`, `net.lookup_ip_addr` and `opa.runtime` are not available, so a policy file cannot send data anywhere. Try rules with `terrafy policy --json`.
+Custom policies run sandboxed: `http.send`, `net.lookup_ip_addr` and `opa.runtime` are not available, so a policy file cannot send data anywhere. Try rules with `terrafy policy --json`, or let the agent prove them with `tf_policy_test`: it compiles the directory, runs it on fixture modules and compares the rule ids each one reports with the ids it expects, and says whether the gate runs the directory yet.
 
 ## IAM action names
 
