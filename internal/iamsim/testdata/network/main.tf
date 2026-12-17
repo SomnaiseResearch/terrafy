@@ -258,3 +258,54 @@ resource "aws_lambda_event_source_mapping" "jobs" {
   function_name    = aws_lambda_function.consumer.arn
   event_source_arn = aws_sqs_queue.jobs.arn
 }
+
+resource "aws_security_group" "closed" {
+  name   = "closed"
+  vpc_id = aws_vpc.main.id
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["10.0.0.0/16"]
+  }
+}
+
+resource "aws_security_group" "open" {
+  name   = "open"
+  vpc_id = aws_vpc.main.id
+}
+
+resource "aws_vpc_security_group_egress_rule" "open_https" {
+  security_group_id = aws_security_group.open.id
+  cidr_ipv4         = "0.0.0.0/0"
+  from_port         = 443
+  to_port           = 443
+  ip_protocol       = "tcp"
+}
+
+resource "aws_lambda_function" "closed_fn" {
+  function_name = "closed-fn"
+  role          = aws_iam_role.s3_only.arn
+  vpc_config {
+    subnet_ids         = [aws_subnet.app.id]
+    security_group_ids = [aws_security_group.closed.id]
+  }
+}
+
+resource "aws_lambda_function" "open_fn" {
+  function_name = "open-fn"
+  role          = aws_iam_role.s3_only.arn
+  vpc_config {
+    subnet_ids         = [aws_subnet.app.id]
+    security_group_ids = [aws_security_group.open.id]
+  }
+}
+
+resource "aws_ecs_service" "closed_svc" {
+  name            = "closed-svc"
+  task_definition = aws_ecs_task_definition.web.arn
+  network_configuration {
+    subnets         = [aws_subnet.app.id]
+    security_groups = [aws_security_group.closed.id]
+  }
+}

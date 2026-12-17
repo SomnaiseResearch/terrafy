@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
   reported, as is a Fargate task that cannot reach what it needs to pull its image from ECR or to send `awslogs` logs.
   Routes, route table associations, the main route table, gateway endpoints per route table and interface endpoints
   with private DNS count; a configuration that leaves any of them to another module is not judged.
+- The network stage also reports a Lambda function or ECS service whose security groups have no egress rule at all,
+  inline or as separate rule resources: Terraform removes the allow-all egress rule AWS gives a new security group, so
+  such a workload cannot send anything.
 
 ## [0.5.0] - 2026-12-17
 
