@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 - A budget: `[cost] max_monthly_increase` and `max_monthly_total`. With Infracost installed, the quality gate prices
   each change of the turn and blocks one over the limits, and otherwise tells the agent what it costs per month;
   `tf_plan` marks a plan over them and `tf_apply` refuses it. An untrusted project may set or lower the limits only.
+- The `github` tool closes the pull request loop: `checks` with `wait` waits until no check is pending, `review_threads`
+  reads the inline review comments on lines of the code (unresolved first, with comment ids), and `thread_reply`
+  answers a thread. The system prompt describes the loop from the pull request to the addressed reviews.
 - `tf_plan_explain` debugs the last plan of a module: the exact before and after of each attribute, which change forces
   a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
   (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
