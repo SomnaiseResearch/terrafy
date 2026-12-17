@@ -65,7 +65,12 @@ func (t PlanCompareTool) Run(ctx context.Context, env *tools.Env, input json.Raw
 		return tools.Errorf("%v", err)
 	}
 	dir, _ := env.Resolve(in.Dir)
-	cur := t.E.LastPlan(dir)
+	cur, prev := t.E.LastPlan(dir), t.E.PreviousPlan(dir)
+	if cur == nil {
+		// Without credentials tf_plan plans offline against the local
+		// state; offline plans are compared with offline plans.
+		cur, prev = t.E.OfflinePlans(dir)
+	}
 	if cur == nil || cur.Plan == nil {
 		return tools.Errorf("%s has no plan in this session: run tf_plan first", env.Rel(dir))
 	}
@@ -73,7 +78,6 @@ func (t PlanCompareTool) Run(ctx context.Context, env *tools.Env, input json.Raw
 	var firstName, secondName string
 	switch {
 	case in.With == "":
-		prev := t.E.PreviousPlan(dir)
 		if prev == nil || prev.Plan == nil {
 			return tools.Errorf("%s was planned once in this session: there is no previous plan to compare with", env.Rel(dir))
 		}
@@ -92,6 +96,9 @@ func (t PlanCompareTool) Run(ctx context.Context, env *tools.Env, input json.Raw
 	default:
 		other, _ := env.Resolve(in.With)
 		op := t.E.LastPlan(other)
+		if op == nil {
+			op, _ = t.E.OfflinePlans(other)
+		}
 		if op == nil || op.Plan == nil {
 			return tools.Errorf("%s has no plan in this session: run tf_plan on it first", env.Rel(other))
 		}

@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
   change, findings and destroys that were there before the turn, a destroy kept on purpose, a plan without a comparison
   with the start of the turn, and suppressions the user should agree to. The agent gets one more step, once per turn,
   to tell the user; before, a passing gate dropped every note and the interface showed only their number.
+- Offline plans are compared too: without cloud credentials `tf_plan` plans against the local state, and now says
+  what changed since the previous offline plan of the module; `tf_plan_compare` compares offline plans with each
+  other, never with a plan that read the cloud.
 - Terrafy has no default model. Without `model` in the configuration or `--model`, the interface lists every model
   that the keys and running local servers offer and saves the choice; before, it picked the first provider with a
   key, in a fixed order, with a built-in model. `terrafy -p`, `terrafy eval` and the agent action need the model
