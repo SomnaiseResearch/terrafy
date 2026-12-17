@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - Plans compared: `tf_plan` says what changed since the module's previous plan in the session (actions, reasons for a
   replacement, planned values, secrets masked), and `tf_plan_compare` compares a module's latest plan with its
   previous one, with another environment's latest plan, or with a plan JSON file. Also served over MCP.
+- The quality gate checks the IAM wiring of the workloads a turn touched, offline: a role handed to a service whose
+  trust policy does not let that service assume it blocks, and permissions a workload needs and its role lacks are
+  reported (event source mappings with the queue's KMS key, a function's VPC, dead-letter queue and logs, an ECS
+  task's images, logs and secrets). The requirements follow the AWS documentation and the AWS managed policies.
 - `tf_policy_test` proves the team's own Rego rules: it compiles a directory with the pack's helpers (errors with file
   and line), runs it on fixture modules, compares the reported rule ids with the expected ones, and says whether the
   gate runs the directory yet. The policy-authoring skill uses it. Also served over MCP.
