@@ -81,6 +81,10 @@ func (m *Model) NetworkRequirements() []Requirement {
 			if !ok || len(subnets) == 0 {
 				continue
 			}
+			if r, ok := m.noEgress(o, "vpc_config", "security_group_ids", "the function"); ok {
+				out = append(out, r)
+				continue
+			}
 			eg := m.egressOf(subnets)
 			if !eg.known || eg.allNAT || eg.other {
 				continue
@@ -111,6 +115,9 @@ func (m *Model) NetworkRequirements() []Requirement {
 					"Route 0.0.0.0/0 of those subnets to a NAT gateway, or add VPC endpoints (a gateway endpoint for S3 or DynamoDB, "+
 					"interface endpoints with private DNS for the others).", o.Address, strings.Join(eg.noNAT, ", "), why, strings.Join(missing, ", "))})
 		case "aws_ecs_service":
+			if r, ok := m.noEgress(o, "network_configuration", "security_groups", "the service's tasks"); ok {
+				out = append(out, r)
+			}
 			subnets, ok := m.l.nestedList(o.Address, "network_configuration", "subnets")
 			if !ok || len(subnets) == 0 {
 				continue
@@ -538,4 +545,70 @@ func (m *Model) pollsEncryptedQueue(fn *Object) bool {
 		}
 	}
 	return false
+}
+
+// noEgress reports a workload whose security groups, all in the
+// configuration, have no egress rule at all. Terraform removes the
+// allow-all egress rule AWS gives a new security group in a VPC, so such
+// a workload cannot send anything. what names the workload in the text.
+func (m *Model) noEgress(o *Object, block, attr, what string) (Requirement, bool) {
+	ids, ok := m.l.nestedList(o.Address, block, attr)
+	if !ok || len(ids) == 0 {
+		return Requirement{}, false
+	}
+	var groups []string
+	files := map[string]bool{o.File: true}
+	for _, id := range ids {
+		sg := m.objectNamed("aws_security_group", id)
+		if sg == nil {
+			return Requirement{}, false
+		}
+		n, known := m.egressRules(sg)
+		if !known || n > 0 {
+			return Requirement{}, false
+		}
+		groups = append(groups, sg.Address)
+		files[sg.File] = true
+	}
+	var fs []string
+	for f := range files {
+		if f != "" {
+			fs = append(fs, f)
+		}
+	}
+	sort.Strings(fs)
+	return Requirement{Address: o.Address, Files: fs,
+		Text: fmt.Sprintf("%s: %s has no egress rule, so %s cannot send anything, not even to AWS services; Terraform removes "+
+			"the allow-all egress rule AWS gives a new security group. Add an egress rule, such as an "+
+			"aws_vpc_security_group_egress_rule to 0.0.0.0/0 on port 443 for AWS APIs.", o.Address, strings.Join(groups, " and "), what)}, true
+}
+
+// egressRules counts the egress rules of a security group: inline egress
+// blocks and separate rule resources; known is false when a dynamic
+// block makes the count unknown.
+func (m *Model) egressRules(sg *Object) (int, bool) {
+	blocks, ok := m.l.nestedBlocks(sg.Address, "egress")
+	if !ok {
+		return 0, false
+	}
+	n := len(blocks)
+	if v, present := sg.Values["egress"]; present && v.CanIterateElements() {
+		n += v.LengthInt()
+	}
+	id := m.l.symbolicOf(sg.Address, "id")
+	for _, o := range m.Objects {
+		switch o.Type {
+		case "aws_vpc_security_group_egress_rule":
+			if s, _ := stringValue(o, "security_group_id"); s == id {
+				n++
+			}
+		case "aws_security_group_rule":
+			if t, _ := stringValue(o, "type"); t == "egress" {
+				if s, _ := stringValue(o, "security_group_id"); s == id {
+					n++
+				}
+			}
+		}
+	}
+	return n, true
 }

@@ -59,7 +59,7 @@ func TestNetworkFindings(t *testing.T) {
 	}
 	g := &Gate{E: NewEngine(root, t.TempDir(), config.Defaults(), nil)}
 	_, _, net, checked := g.iamFindings(root, []string{filepath.Join(root, "main.tf")})
-	if !checked || len(net) != 4 {
+	if !checked || len(net) != 6 {
 		t.Fatalf("checked %v, %d findings: %+v", checked, len(net), net)
 	}
 	for _, f := range net {
