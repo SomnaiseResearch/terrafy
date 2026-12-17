@@ -37,7 +37,7 @@ Terrafy needs `terraform` or `tofu` on the PATH. Some features need newer versio
 
 `terrafy update` replaces the running binary with the latest release. It downloads the archive for this platform, checks it against the release's `checksums.txt`, runs the new binary to make sure it starts and reports the expected version, and only then moves it into place in one rename; on any problem nothing changes. `--version v0.4.0` installs a given release (`--force` to go back to an older one), and `--check` only says whether a newer release exists, with exit status 2 when one does. A binary that Homebrew, Nix or Scoop manages is left to its package manager. Provider upgrades are `terrafy upgrade`.
 
-When a release build starts the interface, it asks GitHub at most once a day whether a newer release is out and says so under the header. Builds from source never ask, and `TERRAFY_NO_UPDATE_CHECK=1` turns it off.
+In the interface, `/update` does the same without leaving it; the new version runs from the next start. When a release build starts the interface, it asks GitHub at most once a day whether a newer release is out and says so under the header. Builds from source never ask, and `TERRAFY_NO_UPDATE_CHECK=1` turns it off.
 
 ## Quick start
 

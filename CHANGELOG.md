@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `/update` installs the latest release from inside the interface, as `terrafy update` does; the new version runs
+  from the next start. The notice of a new release names it.
 - The `runbooks-and-decisions` skill: an operations runbook for a root module written from its code (what runs,
   deploying, health, backups and restore, rollback, access and secrets, known problems, a placeholder for contacts),
   and architecture decision records in the project's ADR directory, which later sessions read and follow.
