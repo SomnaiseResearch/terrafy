@@ -56,6 +56,7 @@ var (
 	sqsSourceActions      = []string{"sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"}
 	kinesisSourceActions  = []string{"kinesis:DescribeStream", "kinesis:DescribeStreamSummary", "kinesis:GetRecords", "kinesis:GetShardIterator", "kinesis:ListShards"}
 	dynamoStreamActions   = []string{"dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator"}
+	vpcCoreActions        = []string{"ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface"}
 	vpcAttachmentActions  = []string{"ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"}
 	ecrPullActions        = []string{"ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"}
 	secretsManagerActions = []string{"secretsmanager:GetSecretValue"}
@@ -142,10 +143,18 @@ func (m *Model) Requirements() []Requirement {
 			if lg, ok := l.nestedString(o.Address, "logging_config", "log_group"); ok {
 				group = lg
 			}
-			stream := Target{ARN: "arn:aws:logs:" + m.Region + ":" + m.Account + ":log-group:" + group + ":log-stream:" + hole("log stream")}
-			need(o, p, []string{"logs:PutLogEvents"}, stream, "the function needs to write its logs to "+group)
+			stream := Target{Address: "the log group " + group, ARN: "arn:aws:logs:" + m.Region + ":" + m.Account + ":log-group:" + group + ":log-stream:" + hole("log stream")}
+			need(o, p, []string{"logs:PutLogEvents"}, stream, "the function needs to write its logs")
 			if subnets, ok := l.nestedList(o.Address, "vpc_config", "subnet_ids"); ok && len(subnets) > 0 {
-				need(o, p, vpcAttachmentActions, Target{ARN: "*"}, "Lambda needs on every resource to attach the function to its VPC")
+				// The guide lists six actions. Roles written against its
+				// earlier list have only the three network interface
+				// actions; only a missing one of those is reported.
+				for _, core := range vpcCoreActions {
+					if v := Evaluate(p, core, Target{ARN: "*"}).Verdict; v == "denied" || v == "explicit-deny" {
+						need(o, p, vpcAttachmentActions, Target{ARN: "*"}, "Lambda needs on every resource to attach the function to its VPC")
+						break
+					}
+				}
 			}
 			if dlq, ok := l.nestedString(o.Address, "dead_letter_config", "target_arn"); ok {
 				if t, kind := m.objectByARN(dlq); t != nil {
@@ -230,8 +239,8 @@ func (m *Model) ecsNeeds(o *Object, p *Principal, text string, need func(*Object
 		}
 		if d.LogConfiguration != nil && d.LogConfiguration.LogDriver == "awslogs" {
 			if g := d.LogConfiguration.Options["awslogs-group"]; g != "" {
-				stream := Target{ARN: "arn:aws:logs:" + m.Region + ":" + m.Account + ":log-group:" + g + ":log-stream:" + hole("log stream")}
-				need(o, p, []string{"logs:PutLogEvents"}, stream, "the ECS agent needs to write the container's logs to "+g)
+				stream := Target{Address: "the log group " + g, ARN: "arn:aws:logs:" + m.Region + ":" + m.Account + ":log-group:" + g + ":log-stream:" + hole("log stream")}
+				need(o, p, []string{"logs:PutLogEvents"}, stream, "the ECS agent needs to write the container's logs")
 			}
 		}
 		for _, s := range d.Secrets {
