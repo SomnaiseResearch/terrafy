@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `/update` installs the latest release from inside the interface, as `terrafy update` does; the new version runs
+  from the next start. The notice of a new release names it.
 - `terrafy update` installs the latest release (or `--version` a given one) in place of the running binary: the
   archive is checked against the release's checksums, the new binary must run and report its version, and it takes
   the old one's place in one rename. `--check` exits with 2 when a newer release exists. The interface mentions a new

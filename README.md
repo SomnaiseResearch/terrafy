@@ -54,7 +54,7 @@ The script installs the latest release for macOS or Linux after checking it agai
 
 Terrafy needs `terraform` or `tofu` on the PATH. Docker enables the sandbox. `terrafy doctor` shows what else it found.
 
-Update with `terrafy update`: it installs the latest release in place of the running binary after checking it against the release's checksums and making sure it runs. `terrafy update --check` only says whether there is one. The interface mentions a new release once a day; `TERRAFY_NO_UPDATE_CHECK=1` turns that off.
+Update with `terrafy update`: it installs the latest release in place of the running binary after checking it against the release's checksums and making sure it runs. `terrafy update --check` only says whether there is one, and `/update` updates from inside the interface. The interface mentions a new release once a day; `TERRAFY_NO_UPDATE_CHECK=1` turns that off.
 
 ## Quick start
 
