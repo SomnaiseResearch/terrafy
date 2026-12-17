@@ -70,6 +70,7 @@ var arnFormats = map[string]string{
 	"aws_ecr_repository":        "arn:aws:ecr:{region}:{account}:repository/{name}",
 	"aws_sfn_state_machine":     "arn:aws:states:{region}:{account}:stateMachine:{name}",
 	"aws_cloudwatch_event_bus":  "arn:aws:events:{region}:{account}:event-bus/{name}",
+	"aws_cloudwatch_event_rule": "arn:aws:events:{region}:{account}:rule/{name}",
 	"aws_secretsmanager_secret": "arn:aws:secretsmanager:{region}:{account}:secret:{name}-{suffix}",
 	"aws_ssm_parameter":         "arn:aws:ssm:{region}:{account}:parameter{slashname}",
 	"aws_kms_key":               "arn:aws:kms:{region}:{account}:key/{key_id}",
@@ -635,6 +636,10 @@ func (l *loader) symbolic(in *instance, attr string) string {
 		if typ == "aws_dynamodb_table" {
 			return l.arn(in) + "/stream/" + hole(in.addr+".stream_label")
 		}
+	case "invoke_arn":
+		if typ == "aws_lambda_function" {
+			return "arn:aws:apigateway:" + l.region + ":lambda:path/2015-03-31/functions/" + l.arn(in) + "/invocations"
+		}
 	}
 	return hole(in.addr + "." + attr)
 }
@@ -1062,4 +1067,24 @@ func (l *loader) symbolicOf(addr, attr string) string {
 		return ""
 	}
 	return l.symbolic(in, attr)
+}
+
+// nestedAll evaluates an argument in every nested block of a type and
+// returns the known string values.
+func (l *loader) nestedAll(addr, block, attr string) []string {
+	in := l.instance(addr)
+	if in == nil {
+		return nil
+	}
+	blocks, ok := blocksOf(in.b.body, block, l.instanceCtx(in, l.finalCtx()))
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, b := range blocks {
+		if s, ok := attrString(b, attr); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }

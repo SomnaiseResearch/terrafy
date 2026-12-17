@@ -198,6 +198,7 @@ func (m *Model) Requirements() []Requirement {
 			m.ecsNeeds(o, p, text, need)
 		}
 	}
+	out = append(out, m.integrations()...)
 	return out
 }
 
@@ -288,7 +289,7 @@ func (m *Model) functionFor(value string) *Object {
 			continue
 		}
 		name, _ := stringValue(o, "function_name")
-		if value == name || value == o.ARN || strings.HasPrefix(value, o.ARN+":") {
+		if value == name || value == o.ARN || strings.HasPrefix(value, o.ARN+":") || strings.Contains(value, "/functions/"+o.ARN+"/invocations") {
 			return o
 		}
 	}
@@ -352,9 +353,17 @@ func (m *Model) repositoryOf(image string) *Object {
 func (m *Model) Workloads() int {
 	n := 0
 	for _, o := range m.Objects {
-		if _, ok := serviceRoles[o.Type]; ok || o.Type == "aws_lambda_event_source_mapping" {
+		if _, ok := serviceRoles[o.Type]; ok || o.Type == "aws_lambda_event_source_mapping" || integrationTypes[o.Type] {
 			n++
 		}
 	}
 	return n
+}
+
+// integrationTypes are the resources that set up a delivery between
+// services, which integrations checks.
+var integrationTypes = map[string]bool{
+	"aws_s3_bucket_notification": true, "aws_sns_topic_subscription": true, "aws_cloudwatch_event_target": true,
+	"aws_apigatewayv2_integration": true, "aws_api_gateway_integration": true, "aws_cloudwatch_log_subscription_filter": true,
+	"aws_lb_target_group_attachment": true,
 }
