@@ -124,6 +124,8 @@ type Principal struct {
 	Address string `json:"address"`
 	Kind    string `json:"kind"` // role or user
 	ARN     string `json:"arn"`
+	Name    string `json:"name"`
+	File    string `json:"file"`
 	// Account is the account the principal lives in.
 	Account  string      `json:"-"`
 	Identity []Statement `json:"-"`
