@@ -62,6 +62,51 @@ func checkUpdate(home string) tea.Cmd {
 // updateLine is the notice for a newer release.
 func updateLine(msg updateMsg) string {
 	t := ui.Current()
-	return t.Fg(t.Warning).Render("▏") + " " + brand.Binary + " " + msg.latest + " is out (this is " + msg.current + "): quit and run " +
-		t.Code.Render(brand.Binary+" update")
+	return t.Fg(t.Warning).Render("▏") + " " + brand.Binary + " " + msg.latest + " is out (this is " + msg.current + "): type " +
+		t.Code.Render("/update") + ", or quit and run " + t.Code.Render(brand.Binary+" update")
+}
+
+// updateDoneMsg carries what /update did.
+type updateDoneMsg struct{ text string }
+
+// selfUpdate installs the latest release in place of the running binary,
+// as terrafy update does; the running program keeps its version until it
+// starts again.
+func selfUpdate() tea.Cmd {
+	return func() tea.Msg {
+		t := ui.Current()
+		fail := func(err error) tea.Msg {
+			return updateDoneMsg{t.Fg(t.Error).Render("  Update failed: " + err.Error())}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		client := &http.Client{Timeout: 3 * time.Minute}
+		cur := buildinfo.Get().Version
+		r, err := selfupdate.Find(ctx, client, "")
+		if err != nil {
+			return fail(err)
+		}
+		switch n, _ := selfupdate.Compare(cur, r.Tag); {
+		case n == 0:
+			return updateDoneMsg{"  " + brand.Binary + " " + cur + " is the latest release."}
+		case n < 0:
+			return updateDoneMsg{"  This " + brand.Binary + " (" + cur + ") is newer than the latest release (" + r.Version() + ")."}
+		}
+		exe, err := selfupdate.Executable()
+		if err != nil {
+			return fail(err)
+		}
+		if pm := selfupdate.Managed(exe); pm != "" {
+			return updateDoneMsg{"  " + pm + " manages " + exe + ": update " + brand.Binary + " with " + pm + "'s own upgrade command."}
+		}
+		if err := selfupdate.Install(ctx, client, r, exe, nil); err != nil {
+			return fail(err)
+		}
+		text := "  Installed " + brand.Binary + " " + r.Version() + " (checked against the release's checksums). Quit and start " +
+			brand.Binary + " again to use it."
+		if r.URL != "" {
+			text += "\n  " + t.Faint.Render("What changed: "+r.URL)
+		}
+		return updateDoneMsg{text}
+	}
 }
