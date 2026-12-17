@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+Terrafy now checks what a change does before anyone applies it, without credentials: the quality gate plans a changed
+module against the start of the turn, with the real AWS provider for replacements; checks every root module that uses
+a changed module or reads its state; simulates IAM offline, so a role a service cannot assume, a permission a workload
+lacks or a delivery between services that its target's policy does not let in is found before the apply; prices the
+change against a budget; and enforces the team's standards. For the work after the first deploy the agent gains
+questions about what is deployed, environment comparisons, drift with its author, plan explanations and comparisons,
+renames, module extraction and state splits proven by a plan, provider and module upgrades with their changelogs,
+secrets moved to write-only arguments, and module documentation. There is no default model any more, more providers and
+small or local models work, a desktop app is in beta, and `terrafy update` (or `/update`) keeps Terrafy current.
+
 ### Changed
 
 - Notes of a passing quality gate that the user must hear are passed on: IAM wiring problems, the monthly cost of a
@@ -558,7 +570,8 @@ The first release.
   `import discover`, `schema`, `docs`, `sandbox`), a GitHub Action, a pre-commit hook and a Dockerfile.
 - `terrafy eval`, which compares Terrafy with a generic coding agent on 43 Terraform tasks.
 
-[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/SomnaiseResearch/terrafy/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SomnaiseResearch/terrafy/compare/v0.1.0...v0.2.0
