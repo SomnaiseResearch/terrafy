@@ -514,6 +514,11 @@ type Result struct {
 	AgentError string         `json:"agent_error,omitempty"`
 	Workspace  string         `json:"workspace"`
 	Tools      map[string]int `json:"tools"`
+	// Agent is the version of an external agent (see External).
+	Agent string `json:"agent,omitempty"`
+	// NoUsage marks a run of an external agent whose output reports no
+	// tool calls, requests or tokens.
+	NoUsage bool `json:"no_usage,omitempty"`
 	// ToolErrors counts failed tool calls per tool; ErrorSamples keeps the
 	// first line of the first few failures of each tool.
 	ToolErrors   map[string]int      `json:"tool_errors,omitempty"`
@@ -540,6 +545,9 @@ type Summary struct {
 	Cached            int
 	Output            int
 	ImportOK, Imports int
+	// Usage counts the runs that reported tool calls and tokens; the
+	// averages of those are over these runs.
+	Usage int
 }
 
 // Summarize groups results by variant.
@@ -592,10 +600,13 @@ func Summarize(results []Result) []Summary {
 		}
 		s.Cost += r.Cost
 		s.Seconds += r.Seconds
-		s.Tools += float64(r.ToolCalls)
-		s.Input += r.Input + r.Cached
-		s.Cached += r.Cached
-		s.Output += r.Output
+		if !r.NoUsage {
+			s.Usage++
+			s.Tools += float64(r.ToolCalls)
+			s.Input += r.Input + r.Cached
+			s.Cached += r.Cached
+			s.Output += r.Output
+		}
 	}
 	out := make([]Summary, 0, len(order))
 	for _, v := range order {
@@ -665,9 +676,14 @@ func Markdown(results []Result, model string, started time.Time) string {
 		if deployed {
 			row += " " + pct(s.Deployed, s.Deploys) + " |"
 		}
+		if s.Usage == 0 {
+			fmt.Fprintf(&b, "%s n/a | %.0f s | n/a | n/a | %s |\n", row, s.Seconds/float64(runs), cost)
+			continue
+		}
 		fmt.Fprintf(&b, "%s %.1f | %.0f s | %dk (%d%%) | %dk | %s |\n", row,
-			s.Tools/float64(runs), s.Seconds/float64(runs), s.Input/runs/1000, cachedPct, s.Output/runs/1000, cost)
+			s.Tools/float64(s.Usage), s.Seconds/float64(runs), s.Input/s.Usage/1000, cachedPct, s.Output/s.Usage/1000, cost)
 	}
+	b.WriteString(agentVersions(results))
 	b.WriteString(differences(results))
 	b.WriteString(toolErrors(results))
 	b.WriteString("\n## Per task\n\n| Task | Cloud | Kind | Variant | Validate | Intent | Secure | Tool calls | Time | Notes |\n|---|---|---|---|---|---|---|---|---|---|\n")
@@ -714,8 +730,12 @@ func Markdown(results []Result, model string, started time.Time) string {
 			notes = append(notes, "deploy inconclusive (emulator gap)")
 		}
 		note := strings.ReplaceAll(strings.Join(notes, " · "), "|", "/")
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %d | %.0f s | %s |\n", r.Task, r.Cloud, r.Kind, r.Variant,
-			mark(r.Checks.Validate), mark(r.Checks.Intent), mark(r.Checks.Secure), r.ToolCalls, r.Seconds, note)
+		calls := fmt.Sprint(r.ToolCalls)
+		if r.NoUsage {
+			calls = "n/a"
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %.0f s | %s |\n", r.Task, r.Cloud, r.Kind, r.Variant,
+			mark(r.Checks.Validate), mark(r.Checks.Intent), mark(r.Checks.Secure), calls, r.Seconds, note)
 	}
 	return b.String()
 }
@@ -899,5 +919,34 @@ func toolErrors(results []Result) string {
 			fmt.Fprintf(&b, "| %s | %s | %d | %d | %s |\n", v, tool, a.errors, a.calls, ex)
 		}
 	}
+	return b.String()
+}
+
+// agentVersions lists the versions of the external agents in the results.
+func agentVersions(results []Result) string {
+	seen := map[string]string{}
+	var names []string
+	for _, r := range results {
+		if r.Agent == "" {
+			continue
+		}
+		if _, ok := seen[r.Variant]; !ok {
+			names = append(names, r.Variant)
+		}
+		seen[r.Variant] = r.Agent
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString("\nExternal agents: ")
+	for i, n := range names {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%s (`%s`)", n, seen[n])
+	}
+	b.WriteString(".\n")
 	return b.String()
 }

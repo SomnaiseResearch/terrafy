@@ -41,6 +41,9 @@ type Options struct {
 	// Imports checks emulator tasks; Run sets it and deploys their setups.
 	Imports *ImportChecker
 	setups  map[string]*emulatorSetup
+	// External holds other coding agents by variant name (evals/agents.yaml).
+	External map[string]External
+	versions map[string]string
 }
 
 // emulatorSetup is the deployed setup of one emulator task: the
@@ -72,6 +75,12 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 	}
 	if o.Timeout == 0 {
 		o.Timeout = 20 * time.Minute
+	}
+	o.versions = map[string]string{}
+	for _, v := range o.Variants {
+		if x, ok := o.External[v]; ok {
+			o.versions[v] = AgentVersion(ctx, x)
+		}
 	}
 	cfg := config.Defaults()
 	bin, _ := terraform.Detect(ctx, cfg.Terraform.Binary)
@@ -253,8 +262,11 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		res.AgentError = err.Error()
 		return res
 	}
-	// A project marker keeps the workspace its own project root.
-	_ = os.MkdirAll(filepath.Join(ws, ".terrafy"), 0o755)
+	x, external := o.External[variant]
+	if !external {
+		// A project marker keeps the workspace its own project root.
+		_ = os.MkdirAll(filepath.Join(ws, ".terrafy"), 0o755)
+	}
 	if err := WriteFiles(ws, t.Files); err != nil {
 		res.AgentError = err.Error()
 		return res
@@ -309,6 +321,35 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 		extraEnv = setup.env
 	}
 
+	if external {
+		res.Agent = o.versions[variant]
+		runExternal(ctx, x, ws, t.Prompt, o.Model, extraEnv, o.Timeout, &res)
+	} else if !runTerrafy(ctx, o, t, variant, ws, extraEnv, &res) {
+		return res
+	}
+
+	// Check a copy, so the agent's .terraform directory and lock file do
+	// not hide problems a fresh init would show.
+	checkDir := ws + "-check"
+	_ = os.RemoveAll(checkDir)
+	if err := copyTerraform(ws, checkDir); err == nil {
+		res.Checks = Check(ctx, t, checkDir, runner)
+		if t.State && o.States != nil {
+			o.States.Check(ctx, t, ws, startStatePath(ws), &res.Checks)
+		}
+		if t.Emulator != nil && o.Imports != nil {
+			o.Imports.Check(ctx, t, checkDir, &res.Checks)
+		}
+	} else {
+		res.Checks = Check(ctx, t, ws, runner)
+	}
+	return res
+}
+
+// runTerrafy runs Terrafy (variant full) or the general agent without the
+// Terraform engine (bare) on one task in ws. It reports false when the
+// agent could not start, so there is nothing to check.
+func runTerrafy(ctx context.Context, o Options, t Task, variant, ws string, extraEnv []string, res *Result) bool {
 	var mu sync.Mutex
 	emit := func(ev agent.Event) {
 		mu.Lock()
@@ -347,7 +388,7 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 	}, emit)
 	if err != nil {
 		res.AgentError = err.Error()
-		return res
+		return false
 	}
 	runCtx, cancel := context.WithTimeout(ctx, o.Timeout)
 	err = a.Agent.Run(runCtx, t.Prompt)
@@ -364,23 +405,7 @@ func runOne(ctx context.Context, o Options, t Task, variant string, run int, run
 	res.Output = usage.OutputTokens
 	res.Cost = cost
 	res.Requests = requests
-
-	// Check a copy, so the agent's .terraform directory and lock file do
-	// not hide problems a fresh init would show.
-	checkDir := ws + "-check"
-	_ = os.RemoveAll(checkDir)
-	if err := copyTerraform(ws, checkDir); err == nil {
-		res.Checks = Check(ctx, t, checkDir, runner)
-		if t.State && o.States != nil {
-			o.States.Check(ctx, t, ws, startStatePath(ws), &res.Checks)
-		}
-		if t.Emulator != nil && o.Imports != nil {
-			o.Imports.Check(ctx, t, checkDir, &res.Checks)
-		}
-	} else {
-		res.Checks = Check(ctx, t, ws, runner)
-	}
-	return res
+	return true
 }
 
 // copyTerraform copies the workspace without .terraform and state.

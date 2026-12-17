@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy eval` runs other coding agents on the same tasks, start states and checks as Terrafy:
+  `--variant hermes,opencode,claude-code` takes them from `evals/agents.yaml` (Hermes Agent, OpenCode, and Claude
+  Code through DeepSeek's Anthropic endpoint). Each run gets a fresh home of its own, keeps only the model's API key
+  and, on macOS, runs in a sandbox that allows writes only to temporary folders. Tool calls, requests and tokens are
+  read from the output of Claude Code and OpenCode; the report names each agent's version.
 - The quality gate checks the network wiring of workloads in a VPC, offline: a Lambda function or ECS service whose
   subnets have no route to a NAT gateway and whose VPC has no endpoint for a service it calls (read from its role) is
   reported, as is a Fargate task that cannot reach what it needs to pull its image from ECR or to send `awslogs` logs.
