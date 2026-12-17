@@ -1,6 +1,8 @@
 package iamsim
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -104,5 +106,42 @@ func TestGlobsIntersect(t *testing.T) {
 		if got := globsIntersect(c.p, c.q); got != c.want {
 			t.Errorf("globsIntersect(%q, %q) = %v", c.p, c.q, got)
 		}
+	}
+}
+
+// TestLocalsFollowNamesAsTheyBecomeKnown: a local that reads an ARN is
+// first evaluated before the name behind it is known; it must follow
+// once the name is, or a policy linked through it is lost.
+func TestLocalsFollowNamesAsTheyBecomeKnown(t *testing.T) {
+	dir := t.TempDir()
+	src := `locals {
+  topic_arn = aws_sns_topic.topic.arn
+}
+
+resource "aws_sns_topic" "topic" {
+  name = "events"
+}
+
+resource "aws_sns_topic_policy" "topic" {
+  arn = local.topic_arn
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "s3.amazonaws.com" }, Action = "SNS:Publish", Resource = "arn:aws:sns:*:*:events" }]
+  })
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic := m.Objects["aws_sns_topic.topic"]
+	if len(topic.Policies) != 1 {
+		t.Fatalf("topic policies: %+v", topic.Policies)
+	}
+	if got := ServiceMay("s3.amazonaws.com", "sns:Publish", topic.Target()); got != "allowed" {
+		t.Errorf("S3 may publish: %s", got)
 	}
 }

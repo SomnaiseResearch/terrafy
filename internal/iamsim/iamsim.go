@@ -30,8 +30,10 @@ type Statement struct {
 	// Service:lambda.amazonaws.com) or "*"; empty in identity policies.
 	Principals []string
 	// Conditions name the condition operators and keys, which the
-	// simulation cannot check offline.
+	// simulation cannot check offline, with their values in CondValues
+	// (by operator and lower-case key: "ArnLike aws:sourcearn").
 	Conditions []string
+	CondValues map[string][]string
 	// Source names where it comes from: aws_iam_role_policy.app, statement 1.
 	Source string
 }
@@ -84,10 +86,12 @@ func ParseJSON(doc, source string) ([]Statement, error) {
 			sort.Strings(st.Principals)
 		}
 		if c, ok := s["Condition"].(map[string]any); ok {
+			st.CondValues = map[string][]string{}
 			for op, block := range c {
 				if m, ok := block.(map[string]any); ok {
-					for k := range m {
+					for k, v := range m {
 						st.Conditions = append(st.Conditions, op+" "+k)
+						st.CondValues[op+" "+strings.ToLower(k)] = strs(v)
 					}
 				}
 			}

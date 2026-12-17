@@ -250,9 +250,14 @@ func (l *loader) model() *Model {
 		} else {
 			st.Principals = []string{"AWS:" + principal}
 		}
+		st.CondValues = map[string][]string{}
 		for attr, cond := range map[string]string{"source_arn": "ArnLike AWS:SourceArn", "source_account": "StringEquals AWS:SourceAccount", "principal_org_id": "StringEquals aws:PrincipalOrgID"} {
 			if _, ok := in.b.body.Attributes[attr]; ok {
 				st.Conditions = append(st.Conditions, cond)
+				if v, ok := in.stringOf(attr); ok {
+					op, key, _ := strings.Cut(cond, " ")
+					st.CondValues[op+" "+strings.ToLower(key)] = []string{v}
+				}
 			}
 		}
 		sort.Strings(st.Conditions)
