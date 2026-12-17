@@ -49,7 +49,7 @@ func (g *Gate) standardsFindings(ctx context.Context, dir string, m *terraform.M
 	}
 	var out []gateFinding
 	for _, msg := range checkStandards(in, std, hasAttr, inherited, scope) {
-		out = append(out, gateFinding{true, "standards: " + msg})
+		out = append(out, gateFinding{blocking: true, text: "standards: " + msg})
 	}
 	return out
 }

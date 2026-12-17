@@ -46,7 +46,7 @@ func (g *Gate) budgetFindings(ctx context.Context, dir string) (found []gateFind
 	}
 	head := g.price("head:"+headKey+":"+rel, func() (*cost.Estimate, error) { return cost.FromDir(ctx, dir) })
 	if head.err != nil {
-		return []gateFinding{{false, "cost: Infracost could not price the change (" + oneLine(head.err.Error(), 160) + ")"}}, "skip", "Infracost failed"
+		return []gateFinding{{blocking: false, text: "cost: Infracost could not price the change (" + oneLine(head.err.Error(), 160) + ")"}}, "skip", "Infracost failed"
 	}
 	est := head.est
 	tree, snapshot := g.turnTree()
@@ -72,7 +72,7 @@ func (g *Gate) budgetFindings(ctx context.Context, dir string) (found []gateFind
 			return cost.FromDir(ctx, filepath.Join(baseRoot, rel))
 		})
 		if base.err != nil {
-			return []gateFinding{{false, "cost: Infracost could not price the module as the turn found it (" + oneLine(base.err.Error(), 160) + ")"}}, "skip", "Infracost failed"
+			return []gateFinding{{blocking: false, text: "cost: Infracost could not price the module as the turn found it (" + oneLine(base.err.Error(), 160) + ")"}}, "skip", "Infracost failed"
 		}
 		est = cost.Compare(base.est, head.est)
 	}
@@ -83,20 +83,20 @@ func (g *Gate) budgetFindings(ctx context.Context, dir string) (found []gateFind
 	if est.Diff == nil {
 		line := fmt.Sprintf("the module costs %.2f %s per month, estimated by Infracost", *est.Total, est.Currency)
 		if len(over) > 0 {
-			return []gateFinding{{true, "cost: " + strings.Join(over, "; ") + " (" + line + "). Make it cheaper, or ask the user whether to raise [cost] max_monthly_total in their own configuration."}}, "fail", fmt.Sprintf("%.2f %s/month", *est.Total, est.Currency)
+			return []gateFinding{{blocking: true, text: "cost: " + strings.Join(over, "; ") + " (" + line + "). Make it cheaper, or ask the user whether to raise [cost] max_monthly_total in their own configuration."}}, "fail", fmt.Sprintf("%.2f %s/month", *est.Total, est.Currency)
 		}
 		return nil, "pass", fmt.Sprintf("%.2f %s/month", *est.Total, est.Currency)
 	}
 	change := fmt.Sprintf("%+.2f %s/month", *est.Diff, est.Currency)
 	if len(over) > 0 {
-		return []gateFinding{{true, "cost: " + strings.Join(over, "; ") + ". " + est.Summary() + ". Make the change cheaper (a smaller " +
+		return []gateFinding{{blocking: true, text: "cost: " + strings.Join(over, "; ") + ". " + est.Summary() + ". Make the change cheaper (a smaller " +
 			"class or size, fewer instances, lifecycle rules for storage), or ask the user whether to raise [cost] max_monthly_increase " +
 			"or max_monthly_total in their own configuration."}}, "fail", change
 	}
 	if math.Abs(*est.Diff) < 0.005 {
 		return nil, "pass", "no cost change"
 	}
-	return []gateFinding{{false, "cost: " + est.Summary() + ". Tell the user what the change costs per month."}}, "pass", change
+	return []gateFinding{{blocking: false, relay: true, text: "cost: " + est.Summary() + ". Tell the user what the change costs per month."}}, "pass", change
 }
 
 // turnTree is the turn's snapshot of the Terraform files.

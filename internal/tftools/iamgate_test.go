@@ -29,6 +29,9 @@ func TestIAMFindings(t *testing.T) {
 		if f.blocking {
 			blocking++
 		}
+		if f.relay == f.blocking {
+			t.Errorf("a note must reach the user, a blocking finding is fixed instead: %+v", f)
+		}
 		texts = append(texts, f.text)
 	}
 	all := strings.Join(texts, "\n")

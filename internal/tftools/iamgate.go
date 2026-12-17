@@ -40,7 +40,7 @@ func (g *Gate) iamFindings(dir string, files []string) (found []gateFinding, che
 		if !r.Blocking {
 			text += " Check with tf_iam_simulate."
 		}
-		found = append(found, gateFinding{r.Blocking, text})
+		found = append(found, gateFinding{blocking: r.Blocking, text: text, relay: !r.Blocking})
 	}
 	return found, true
 }

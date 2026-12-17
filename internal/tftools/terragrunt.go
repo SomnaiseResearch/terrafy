@@ -192,7 +192,7 @@ func terragruntSyntax(files []string) []gateFinding {
 			if d.Subject != nil {
 				line = d.Subject.Start.Line
 			}
-			out = append(out, gateFinding{true, fmt.Sprintf("schema: %s:%d: %s: %s", f, line, d.Summary, d.Detail)})
+			out = append(out, gateFinding{blocking: true, text: fmt.Sprintf("schema: %s:%d: %s: %s", f, line, d.Summary, d.Detail)})
 		}
 	}
 	return out

@@ -94,14 +94,14 @@ func (g *Gate) deployStage(ctx context.Context, dir string, m *terraform.Module,
 			passed: fmt.Sprintf("deploy (%d resources applied and destroyed in the %s sandbox)", len(res.Resources), eng.Name)}
 		if !res.Destroyed {
 			out.passed = fmt.Sprintf("deploy (%d resources applied in the %s sandbox)", len(res.Resources), eng.Name)
-			out.findings = append(out.findings, gateFinding{false, "deploy: the sandbox could not destroy every resource; they stay in the emulator until it restarts (terrafy sandbox stop)."})
+			out.findings = append(out.findings, gateFinding{blocking: false, text: "deploy: the sandbox could not destroy every resource; they stay in the emulator until it restarts (terrafy sandbox stop)."})
 		}
 		if res.CopyDir != "" && res.Destroyed {
 			_ = os.RemoveAll(res.CopyDir)
 		}
 	case len(res.KnownIssues) > 0:
 		out = deployOutcome{status: "note", detail: "emulator gap on " + eng.Name}
-		out.findings = append(out.findings, gateFinding{false, "deploy: the " + eng.Name + " sandbox does not support part of this configuration (" +
+		out.findings = append(out.findings, gateFinding{blocking: false, text: "deploy: the " + eng.Name + " sandbox does not support part of this configuration (" +
 			oneLine(strings.Join(res.KnownIssues, " "), 200) + "). This says nothing about AWS; do not change code for it."})
 	case dctx.Err() != nil:
 		return skip(fmt.Sprintf("the sandbox deployment took longer than %s", timeout))
@@ -116,7 +116,7 @@ func (g *Gate) deployStage(ctx context.Context, dir string, m *terraform.Module,
 			if !block {
 				text += " (an AWS emulator: check whether AWS would reject this too before changing code)"
 			}
-			out.findings = append(out.findings, gateFinding{block, text})
+			out.findings = append(out.findings, gateFinding{blocking: block, text: text})
 		}
 	}
 	if hashed {

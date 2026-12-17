@@ -76,9 +76,9 @@ func (g *Gate) checkCallers(ctx context.Context, changed []string, emit func(age
 		res, err := g.E.Runner.ValidateCopy(ctx, g.E.Root, root)
 		switch {
 		case err != nil && configInvalid(err.Error()):
-			found = append(found, gateFinding{true, "validate: init rejected the configuration: " + initErrors(err.Error())})
+			found = append(found, gateFinding{blocking: true, text: "validate: init rejected the configuration: " + initErrors(err.Error())})
 		case err != nil:
-			found = append(found, gateFinding{false, "validate could not run: " + oneLine(err.Error(), 200)})
+			found = append(found, gateFinding{blocking: false, text: "validate could not run: " + oneLine(err.Error(), 200)})
 		case !res.Valid:
 			for _, d := range res.Diagnostics {
 				if d.Severity != "error" {
@@ -92,7 +92,7 @@ func (g *Gate) checkCallers(ctx context.Context, changed []string, emit func(age
 					}
 					loc = fmt.Sprintf("%s:%d: ", name, d.Range.Start.Line)
 				}
-				found = append(found, gateFinding{true, "validate: " + loc + d.Summary + ". " + oneLine(d.Detail, 300)})
+				found = append(found, gateFinding{blocking: true, text: "validate: " + loc + d.Summary + ". " + oneLine(d.Detail, 300)})
 			}
 		default:
 			passed = append(passed, "validate")
@@ -106,7 +106,7 @@ func (g *Gate) checkCallers(ctx context.Context, changed []string, emit func(age
 				if vp := g.virtualPlan(ctx, root); vp != nil {
 					for _, e := range vp.Errors {
 						if !strings.HasPrefix(e, "base version: ") {
-							found = append(found, gateFinding{mockTypeErrorRE.MatchString(e), "plan (mocked providers): " + e})
+							found = append(found, gateFinding{blocking: mockTypeErrorRE.MatchString(e), text: "plan (mocked providers): " + e})
 						}
 					}
 					found = append(found, g.virtualFindings(root, vp)...)

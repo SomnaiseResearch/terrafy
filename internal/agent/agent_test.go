@@ -361,3 +361,34 @@ func TestGateWarnsWhenRoundsRunOut(t *testing.T) {
 		t.Fatal("no warning about the findings left after the last round")
 	}
 }
+
+// relayGate passes, with a note the user must hear.
+type relayGate struct{ calls int }
+
+func (g *relayGate) Check(ctx context.Context, changed []string, emit func(Event)) (string, bool) {
+	g.calls++
+	return "Module . (main.tf):\n  note: structure: a suggestion\n  " + GateRelayMark + "iam: S3 may not invoke the function, so the apply fails\n", true
+}
+
+// TestPassingGateRelaysNotesOnce: a passing gate's notes for the user go
+// to the model once, as one more step; plain notes do not.
+func TestPassingGateRelaysNotesOnce(t *testing.T) {
+	a, p, _, _ := newTestAgent(t,
+		mock.Turn{Calls: []mock.Call{{Name: "write", Input: map[string]any{"path": "main.tf", "content": "resource \"x\" \"y\" {}\n"}}}},
+		mock.Turn{Text: "written"},
+		mock.Turn{Text: "Note: the S3 notification will fail at apply."},
+	)
+	g := &relayGate{}
+	a.opts.Gate = g
+	if err := a.Run(context.Background(), "write main.tf"); err != nil {
+		t.Fatal(err)
+	}
+	if g.calls != 1 || len(p.Requests) != 3 {
+		t.Fatalf("gate ran %d times, %d requests", g.calls, len(p.Requests))
+	}
+	last := p.Requests[2].Messages[len(p.Requests[2].Messages)-1].Text()
+	if !strings.Contains(last, "- iam: S3 may not invoke the function, so the apply fails") || strings.Contains(last, "a suggestion") ||
+		!strings.Contains(last, "Tell the user about them") {
+		t.Fatalf("relayed:\n%s", last)
+	}
+}
