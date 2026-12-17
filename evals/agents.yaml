@@ -1,0 +1,36 @@
+# Other coding agents for `terrafy eval --variant <name>`. Each runs in the
+# task's workspace, with the same start state and the same checks as Terrafy.
+#
+# Placeholders: {prompt} is the task's prompt, {model} the evaluation model
+# as provider/model, {provider} and {model_id} its parts. ${VAR} reads the
+# evaluator's environment, so keys stay out of this file.
+#
+# agents/sandbox.sh gives every run a fresh home of its own and, on macOS,
+# a sandbox that lets the agent write only to temporary folders. The
+# agents run without approval prompts, as nobody can answer them.
+#
+# The claude-code entry follows DeepSeek's guide for Claude Code
+# (https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code)
+# and works only with DeepSeek models.
+agents:
+  hermes:
+    command: [agents/sandbox.sh, hermes, hermes, chat, -q, "{prompt}", -Q, --provider, "{provider}", -m, "{model_id}", --yolo, --ignore-user-config, --source, tool]
+    version: [hermes, --version]
+  opencode:
+    command: [agents/sandbox.sh, opencode, opencode, run, --format, json, --model, "{model}", "{prompt}"]
+    output: opencode-json
+    version: [opencode, --version]
+  claude-code:
+    command: [agents/sandbox.sh, claude-code, claude, -p, "{prompt}", --output-format, stream-json, --verbose, --dangerously-skip-permissions]
+    output: claude-stream-json
+    version: [claude, --version]
+    env:
+      ANTHROPIC_BASE_URL: https://api.deepseek.com/anthropic
+      ANTHROPIC_AUTH_TOKEN: ${DEEPSEEK_API_KEY}
+      ANTHROPIC_MODEL: "{model_id}[1m]"
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "{model_id}[1m]"
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "{model_id}[1m]"
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "{model_id}"
+      CLAUDE_CODE_SUBAGENT_MODEL: "{model_id}"
+      CLAUDE_CODE_EFFORT_LEVEL: max
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "786432"

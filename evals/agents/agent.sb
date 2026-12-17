@@ -1,0 +1,30 @@
+(version 1)
+; macOS sandbox for other coding agents in `terrafy eval` (see sandbox.sh).
+(allow default)
+; Writes only to temporary folders, the workspace, the agent's home and the
+; shared Terraform plugin cache.
+(deny file-write*
+  (require-all
+    (require-not (subpath "/private/tmp"))
+    (require-not (subpath "/private/var/folders"))
+    (require-not (subpath "/dev"))
+    (require-not (subpath (param "WORKSPACE")))
+    (require-not (subpath (param "AGENT_HOME")))
+    (require-not (subpath (param "TF_CACHE")))))
+; No reading of credentials or of the user's agent configurations.
+(deny file-read*
+  (subpath (string-append (param "REAL_HOME") "/.ssh"))
+  (subpath (string-append (param "REAL_HOME") "/.aws"))
+  (subpath (string-append (param "REAL_HOME") "/.azure"))
+  (subpath (string-append (param "REAL_HOME") "/.config/gcloud"))
+  (subpath (string-append (param "REAL_HOME") "/.config/gh"))
+  (subpath (string-append (param "REAL_HOME") "/.gnupg"))
+  (subpath (string-append (param "REAL_HOME") "/.netrc"))
+  (subpath (string-append (param "REAL_HOME") "/.terrafy/credentials.toml"))
+  (subpath (string-append (param "REAL_HOME") "/.claude"))
+  (subpath (string-append (param "REAL_HOME") "/.claude.json"))
+  (subpath (string-append (param "REAL_HOME") "/.codex"))
+  (subpath (string-append (param "REAL_HOME") "/.hermes"))
+  (subpath (string-append (param "REAL_HOME") "/.config/opencode"))
+  (subpath (string-append (param "REAL_HOME") "/.local/share/opencode"))
+  (subpath (string-append (param "REAL_HOME") "/Library/Keychains")))

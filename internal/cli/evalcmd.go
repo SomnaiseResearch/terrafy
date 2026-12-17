@@ -7,6 +7,7 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/llm/providers"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 func init() { extraCommands = append(extraCommands, newEvalCmd) }
 
 func newEvalCmd() *cobra.Command {
-	var tasksDir, model, effort, out, only, deploy string
+	var tasksDir, model, effort, out, only, deploy, agentsFile string
 	var variants []string
 	var runs, parallel, maxTurns int
 	var timeout time.Duration
@@ -49,6 +50,10 @@ func newEvalCmd() *cobra.Command {
 			if len(tasks) == 0 {
 				return fmt.Errorf("no tasks selected")
 			}
+			external, err := externalAgents(variants, agentsFile)
+			if err != nil {
+				return err
+			}
 			if model == "" {
 				cwd, _ := os.Getwd()
 				loaded, err := config.Load(config.Options{Cwd: cwd})
@@ -72,7 +77,7 @@ func newEvalCmd() *cobra.Command {
 			defer cancel()
 			results, err := eval.Run(ctx, eval.Options{
 				Tasks: tasks, Variants: variants, Model: model, Effort: effort, Runs: runs, Parallel: parallel,
-				MaxTurns: maxTurns, Timeout: timeout, WorkDir: work, DeployEngine: deploy,
+				MaxTurns: maxTurns, Timeout: timeout, WorkDir: work, DeployEngine: deploy, External: external,
 				Progress: func(s string) { fmt.Fprintln(os.Stderr, s) },
 			})
 			if werr := eval.WriteJSONL(filepath.Join(out, "results.jsonl"), results); werr != nil {
@@ -91,7 +96,8 @@ func newEvalCmd() *cobra.Command {
 	cmd.Flags().StringVar(&only, "only", "", "comma-separated task ids, clouds (aws, azure, gcp) or kinds")
 	cmd.Flags().StringVarP(&model, "model", "m", "", "model as provider/model (default: model from the configuration)")
 	cmd.Flags().StringVar(&effort, "effort", "", "reasoning effort")
-	cmd.Flags().StringSliceVar(&variants, "variant", []string{"full", "bare"}, "variants: full, bare")
+	cmd.Flags().StringSliceVar(&variants, "variant", []string{"full", "bare"}, "variants: full, bare, or another coding agent from --agents")
+	cmd.Flags().StringVar(&agentsFile, "agents", filepath.Join("evals", "agents.yaml"), "file with other coding agents to run as variants")
 	cmd.Flags().IntVar(&runs, "runs", 1, "runs per task and variant")
 	cmd.Flags().IntVar(&parallel, "parallel", 3, "runs at the same time")
 	cmd.Flags().IntVar(&maxTurns, "max-turns", 80, "model requests per run")
@@ -200,4 +206,30 @@ func newRescoreCmd() *cobra.Command {
 	cmd.Flags().StringVar(&deploy, "deploy", "", "also deploy AWS results in this local sandbox engine and destroy them (floci, aws-emulator, moto, localstack); needs Docker")
 	cmd.Flags().Lookup("deploy").NoOptDefVal = "floci"
 	return cmd
+}
+
+// externalAgents loads the agents file when a variant is neither full nor
+// bare, and refuses variants it does not define.
+func externalAgents(variants []string, path string) (map[string]eval.External, error) {
+	var agents map[string]eval.External
+	for _, v := range variants {
+		if v == "full" || v == "bare" {
+			continue
+		}
+		if agents == nil {
+			var err error
+			if agents, err = eval.LoadAgents(path); err != nil {
+				return nil, err
+			}
+		}
+		if _, ok := agents[v]; !ok {
+			names := make([]string, 0, len(agents))
+			for n := range agents {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			return nil, fmt.Errorf("unknown variant %q: use full, bare or an agent from %s (%s)", v, path, strings.Join(names, ", "))
+		}
+	}
+	return agents, nil
 }

@@ -12,6 +12,22 @@ terrafy eval report evals/results/round14-low-effort            # write report.m
 
 The model key comes from the environment (`DEEPSEEK_API_KEY` for the default `deepseek/deepseek-flash`), never from files.
 
+## Other agents
+
+`evals/agents.yaml` defines other coding agents that run as variants with the same tasks, start states and checks:
+
+```sh
+terrafy eval --variant full,hermes,opencode,claude-code --model deepseek/deepseek-flash
+```
+
+Each agent must be on the PATH (`hermes`, `opencode`, `claude`). `evals/agents/sandbox.sh` starts it in the task's
+workspace with a fresh home of its own per run, removes API keys other than those in `EVAL_AGENT_KEYS` (default
+`DEEPSEEK_API_KEY`) and, on macOS, runs it in a sandbox (`evals/agents/agent.sb`) that allows writes only to temporary
+folders, the workspace and the Terraform plugin cache, and no reading of cloud credentials or the user's agent
+configurations. The agents run without approval prompts, since nobody can answer them. Their output is kept next to
+each workspace (`<workspace>.log`); for Claude Code and OpenCode the report counts tool calls, requests and tokens from
+it, for Hermes Agent it shows `n/a`.
+
 ## Checks
 
 Every run is checked on a fresh copy of its workspace:
