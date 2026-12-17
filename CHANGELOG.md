@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - The `runbooks-and-decisions` skill: an operations runbook for a root module written from its code (what runs,
   deploying, health, backups and restore, rollback, access and secrets, known problems, a placeholder for contacts),
   and architecture decision records in the project's ADR directory, which later sessions read and follow.
+- `terrafy update` installs the latest release (or `--version` a given one) in place of the running binary: the
+  archive is checked against the release's checksums, the new binary must run and report its version, and it takes
+  the old one's place in one rename. `--check` exits with 2 when a newer release exists. The interface mentions a new
+  release once a day (`TERRAFY_NO_UPDATE_CHECK=1` turns that off). `go install` builds now report their module version.
 - Plans compared: `tf_plan` says what changed since the module's previous plan in the session (actions, reasons for a
   replacement, planned values, secrets masked), and `tf_plan_compare` compares a module's latest plan with its
   previous one, with another environment's latest plan, or with a plan JSON file. Also served over MCP.
