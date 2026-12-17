@@ -36,6 +36,9 @@ type Engine struct {
 	ws    *terraform.Workspace
 	dirty bool
 	plans map[string]*terraform.PlanResult
+	// overBudget holds, by module, how its latest plan breaks the cost
+	// limits; tf_apply refuses such a plan.
+	overBudget map[string][]string
 	// prevPlans are the plans the latest ones replaced, by module.
 	prevPlans map[string]*terraform.PlanResult
 	// viewed holds the latest plan to look at, offline plans too, which
@@ -117,6 +120,24 @@ func (e *Engine) ViewPlan(dir string) *terraform.PlanResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.viewed[dir]
+}
+
+// rememberBudget records how a module's latest plan breaks the cost
+// limits, or that it does not.
+func (e *Engine) rememberBudget(dir string, over []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.overBudget == nil {
+		e.overBudget = map[string][]string{}
+	}
+	e.overBudget[dir] = over
+}
+
+// OverBudget says how a module's latest plan breaks the cost limits.
+func (e *Engine) OverBudget(dir string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.overBudget[dir]
 }
 
 // PreviousPlan returns the plan of a module before its latest one.

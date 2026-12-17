@@ -57,6 +57,10 @@ func TestFilterUntrusted(t *testing.T) {
 	if d := filterUntrusted(costOn); !slices.Equal(d, []string{"cost.infracost"}) {
 		t.Errorf("an untrusted project turned Infracost on: dropped %v", d)
 	}
+	costLift := map[string]any{"cost": map[string]any{"max_monthly_total": int64(0), "max_monthly_increase": 50.0}}
+	if d := filterUntrusted(costLift); !slices.Equal(d, []string{"cost.max_monthly_total"}) {
+		t.Errorf("an untrusted project lifted a budget: dropped %v", d)
+	}
 	costOff := map[string]any{"cost": map[string]any{"infracost": "off"}}
 	if d := filterUntrusted(costOff); len(d) != 0 {
 		t.Errorf("an untrusted project could not turn Infracost off: dropped %v", d)
@@ -149,5 +153,49 @@ func TestHomeDirIsAbsolute(t *testing.T) {
 	got := HomeDir()
 	if !filepath.IsAbs(got) || filepath.Base(got) != "relative-home" {
 		t.Fatalf("HomeDir() = %q, want an absolute path", got)
+	}
+}
+
+// TestUntrustedBudgetOnlyTightens: an untrusted project may set a cost
+// limit or lower one, never raise or lift it.
+func TestUntrustedBudgetOnlyTightens(t *testing.T) {
+	for _, c := range []struct {
+		project            string
+		increase, total    float64
+		dropped            []string
+		userSetsNoIncrease bool
+	}{
+		{"max_monthly_increase = 500\nmax_monthly_total = 1000", 100, 1000, []string{"cost.max_monthly_increase"}, false},
+		{"max_monthly_increase = 50", 50, 0, nil, false},
+		{"max_monthly_increase = 0", 100, 0, []string{"cost.max_monthly_increase"}, false},
+		{"max_monthly_increase = 25.5", 25.5, 0, nil, true},
+	} {
+		home := t.TempDir()
+		t.Setenv(brand.EnvVar("HOME"), home)
+		user := "[cost]\nmax_monthly_increase = 100\n"
+		if c.userSetsNoIncrease {
+			user = ""
+		}
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(user), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		root := t.TempDir()
+		dir := filepath.Join(root, brand.ProjectDirName)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[cost]\n"+c.project+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Load(Options{Cwd: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Config.Cost; got.MaxMonthlyIncrease != c.increase || got.MaxMonthlyTotal != c.total {
+			t.Errorf("%q: increase %v total %v, want %v %v", c.project, got.MaxMonthlyIncrease, got.MaxMonthlyTotal, c.increase, c.total)
+		}
+		if !slices.Equal(res.UntrustedKeys, c.dropped) {
+			t.Errorf("%q: dropped %v, want %v", c.project, res.UntrustedKeys, c.dropped)
+		}
 	}
 }

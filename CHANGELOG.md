@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 - The `runbooks-and-decisions` skill: an operations runbook for a root module written from its code (what runs,
   deploying, health, backups and restore, rollback, access and secrets, known problems, a placeholder for contacts),
   and architecture decision records in the project's ADR directory, which later sessions read and follow.
+- A budget: `[cost] max_monthly_increase` and `max_monthly_total`. With Infracost installed, the quality gate prices
+  each change of the turn and blocks one over the limits, and otherwise tells the agent what it costs per month;
+  `tf_plan` marks a plan over them and `tf_apply` refuses it. An untrusted project may set or lower the limits only.
 - `terrafy update` installs the latest release (or `--version` a given one) in place of the running binary: the
   archive is checked against the release's checksums, the new binary must run and report its version, and it takes
   the old one's place in one rename. `--check` exits with 2 when a newer release exists. The interface mentions a new

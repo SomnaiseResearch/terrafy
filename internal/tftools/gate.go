@@ -104,6 +104,7 @@ type Gate struct {
 	prevFiles map[string]map[string]bool // module dir -> files the last check covered (nil: all)
 	deployed  map[string]deployOutcome   // module dir + content hash -> deploy stage result
 	riskSeen  map[string]bool            // module dir + address -> destroy risk reported before
+	prices    map[string]priced          // plan or module content hash -> Infracost estimate
 }
 
 // virtualPlan plans the module against the project as the turn found it
@@ -631,6 +632,22 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				}
 				found = append(found, gateFinding{block, text})
 			}
+		}
+	}
+
+	// 2b'. The cost of the change, when Infracost is installed: over the
+	// team's limits it blocks, otherwise the agent passes the change on.
+	if m != nil && validated && ctx.Err() == nil && g.E.Cfg.Cost.Infracost != "off" && costAvailable() {
+		stage("cost", "running", "Infracost")
+		costFound, status, detail := g.budgetFindings(ctx, dir)
+		found = append(found, costFound...)
+		if status != "" {
+			stage("cost", status, detail)
+			if status == "pass" && g.E.Cfg.Cost.Limits() {
+				passed = append(passed, "within the cost limits ("+detail+")")
+			}
+		} else {
+			stage("cost", "skip", "")
 		}
 	}
 
