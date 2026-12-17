@@ -25,3 +25,6 @@ crash.log
 .idea/
 .vscode/
 .DS_Store
+
+# Test fixtures: a state recorded in the local emulator (account 000000000000).
+!internal/terraform/testdata/offline/terraform.tfstate
