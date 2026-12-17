@@ -442,6 +442,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	res.StateWarnings = stateWarnings
 	res.Workspace = in.Workspace
 	t.E.RememberPlan(dir, res)
+	since := sincePrevious(t.E.PreviousPlan(dir), res)
 	t.E.RecordState(dir)
 	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
 	summary := targeting + varNote + res.Analysis.Summary() + costText
@@ -453,6 +454,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	if len(stateWarnings) > 0 {
 		summary = "STATE WARNING: " + strings.Join(stateWarnings, " ") + " Tell the user before anything else; do not apply this plan.\n\n" + summary
 	}
+	summary += since
 	note := fmt.Sprintf("\nPlan saved to %s (JSON next to it).", res.PlanFile)
 	switch t.E.target() {
 	case "cloud":
@@ -961,4 +963,18 @@ func stateMark(warnings []string) string {
 		return ""
 	}
 	return "STATE WARNING (an older or another state): "
+}
+
+// sincePrevious says how a plan differs from the module's previous plan
+// in this session, so the agent sees what its last edit changed: an
+// action that went away, a replacement that is gone, other values.
+func sincePrevious(prev, cur *terraform.PlanResult) string {
+	if prev == nil || cur == nil || prev.Plan == nil || cur.Plan == nil || prev.Workspace != cur.Workspace {
+		return ""
+	}
+	deltas := terraform.ComparePlans(prev.Plan, cur.Plan)
+	if len(deltas) == 0 {
+		return "\n\nSince the previous plan of this module: the same changes."
+	}
+	return "\n\nSince the previous plan of this module:\n" + strings.TrimRight(terraform.FormatPlanDeltas(deltas, "the previous plan", "this one", 15), "\n")
 }

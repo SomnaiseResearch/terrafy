@@ -30,6 +30,8 @@ type Model struct {
 	Objects map[string]*Object
 	// Notes say what the simulation could not read.
 	Notes []string
+
+	l *loader
 }
 
 // Object is a resource the configuration creates.
@@ -134,6 +136,7 @@ type loader struct {
 	region    string
 	account   string
 	notes     []string
+	fctx      *hcl.EvalContext
 }
 
 // Load reads the module in dir and builds the model. root bounds the
@@ -990,4 +993,73 @@ func (l *loader) templateFunc() function.Function {
 			return out, nil
 		},
 	})
+}
+
+// finalCtx is the evaluation context after the last pass.
+func (l *loader) finalCtx() *hcl.EvalContext {
+	if l.fctx == nil {
+		l.fctx = l.ctx()
+	}
+	return l.fctx
+}
+
+func (l *loader) instance(addr string) *instance {
+	for _, in := range l.insts {
+		if in.addr == addr {
+			return in
+		}
+	}
+	return nil
+}
+
+// nested evaluates an argument of the first nested block of a type; set
+// says whether the argument is written at all.
+func (l *loader) nested(addr, block, attr string) (v cty.Value, known, set bool) {
+	in := l.instance(addr)
+	if in == nil {
+		return cty.NilVal, false, false
+	}
+	blocks, ok := blocksOf(in.b.body, block, l.instanceCtx(in, l.finalCtx()))
+	if !ok || len(blocks) == 0 {
+		return cty.NilVal, false, false
+	}
+	a, ok := blocks[0].body.Attributes[attr]
+	if !ok {
+		return cty.NilVal, false, false
+	}
+	v, d := a.Expr.Value(blocks[0].ctx)
+	if d.HasErrors() || !v.IsWhollyKnown() {
+		return cty.NilVal, false, true
+	}
+	return v, !v.IsNull(), true
+}
+
+func (l *loader) nestedString(addr, block, attr string) (string, bool) {
+	v, known, _ := l.nested(addr, block, attr)
+	if !known || v.Type() != cty.String {
+		return "", false
+	}
+	return v.AsString(), true
+}
+
+// nestedList reads a list argument of a nested block; a list written but
+// not known statically counts as one with elements.
+func (l *loader) nestedList(addr, block, attr string) ([]string, bool) {
+	v, known, set := l.nested(addr, block, attr)
+	if !set {
+		return nil, false
+	}
+	if !known {
+		return []string{hole(addr + "." + block + "." + attr)}, true
+	}
+	return stringList(v)
+}
+
+// symbolicOf is symbolic for an instance by address.
+func (l *loader) symbolicOf(addr, attr string) string {
+	in := l.instance(addr)
+	if in == nil {
+		return ""
+	}
+	return l.symbolic(in, attr)
 }
