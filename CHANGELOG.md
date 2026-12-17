@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
   has one), API Gateway integrations, CloudWatch Logs subscription filters and Lambda targets of load balancers each
   need the receiving function, queue or topic to let the sending service in; a missing grant is reported with the
   `aws_lambda_permission` or policy statement to add. `iamsim.ServiceMay` evaluates service principals.
+- A budget: `[cost] max_monthly_increase` and `max_monthly_total`. With Infracost installed, the quality gate prices
+  each change of the turn and blocks one over the limits, and otherwise tells the agent what it costs per month;
+  `tf_plan` marks a plan over them and `tf_apply` refuses it. An untrusted project may set or lower the limits only.
 - `terrafy update` installs the latest release (or `--version` a given one) in place of the running binary: the
   archive is checked against the release's checksums, the new binary must run and report its version, and it takes
   the old one's place in one rename. `--check` exits with 2 when a newer release exists. The interface mentions a new
