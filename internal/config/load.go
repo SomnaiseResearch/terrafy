@@ -153,7 +153,7 @@ func Load(opts Options) (*Result, error) {
 		}
 		canonicalKeys(m, configType)
 		if isProject && !trusted {
-			layer.Dropped = filterUntrusted(m)
+			layer.Dropped = append(filterUntrusted(m), tightenOnly(merged, m)...)
 			res.UntrustedKeys = append(res.UntrustedKeys, layer.Dropped...)
 		}
 		collectLists(m, "", lists)
@@ -207,6 +207,41 @@ func Load(opts Options) (*Result, error) {
 	return res, nil
 }
 
+// budgetKeys are the cost limits; an untrusted project may only lower them.
+var budgetKeys = []string{"max_monthly_increase", "max_monthly_total"}
+
+func limitValue(v any) float64 {
+	switch n := v.(type) {
+	case int64:
+		return float64(n)
+	case float64:
+		return n
+	}
+	return 0
+}
+
+// tightenOnly drops the budgets of an untrusted layer that are higher
+// than the trusted ones already merged, and returns their names.
+func tightenOnly(merged, m map[string]any) []string {
+	c, ok := m["cost"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	prev, _ := merged["cost"].(map[string]any)
+	var dropped []string
+	for _, k := range budgetKeys {
+		v, ok := c[k]
+		if !ok || prev == nil {
+			continue
+		}
+		if old := limitValue(prev[k]); old > 0 && limitValue(v) > old {
+			dropped = append(dropped, "cost."+k)
+			delete(c, k)
+		}
+	}
+	return dropped
+}
+
 // filterUntrusted removes settings an untrusted project may not set and
 // returns the dotted names of what was removed.
 func filterUntrusted(m map[string]any) []string {
@@ -249,6 +284,13 @@ func filterUntrusted(m map[string]any) []string {
 		if v, ok := c["infracost"]; ok && v != "off" {
 			dropped = append(dropped, "cost.infracost")
 			delete(c, "infracost")
+		}
+		// A budget may be set, never lifted: zero means no limit.
+		for _, k := range budgetKeys {
+			if v, ok := c[k]; ok && limitValue(v) <= 0 {
+				dropped = append(dropped, "cost."+k)
+				delete(c, k)
+			}
 		}
 	}
 	// Checks may be tightened by an untrusted project, never switched off.
