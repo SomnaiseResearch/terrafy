@@ -11,6 +11,14 @@ import (
 // allowed, conditional, unknown, explicit-deny or denied. A service has
 // no identity policies; a KMS key's policy must name the service itself.
 func ServiceMay(service, action string, t Target) string {
+	v, _ := serviceGrant(service, action, t, "")
+	return v
+}
+
+// serviceGrant is ServiceMay for a request from a source (a bucket, a
+// rule, a topic; "" when not known), with the statements that grant it.
+func serviceGrant(service, action string, t Target, source string) (string, []string) {
+	t.Policies = forSource(t.Policies, source)
 	named := func(s Statement, _ bool) outcome {
 		best := oNo
 		for _, pr := range s.Principals {
@@ -26,14 +34,15 @@ func ServiceMay(service, action string, t Target) string {
 	for _, s := range t.Policies {
 		if strings.EqualFold(s.Effect, "Deny") && actionMatches(s, action) && len(s.Conditions) == 0 &&
 			resourceMatches(s, t.ARN) == oYes && named(s, true) == oYes {
-			return "explicit-deny"
+			return "explicit-deny", []string{s.Source}
 		}
 	}
-	o := allows(t.Policies, action, t.ARN, named).o
+	sc := allows(t.Policies, action, t.ARN, named)
+	o := sc.o
 	if t.PolicyUnknown && o < oMaybe {
 		o = oMaybe
 	}
-	return map[outcome]string{oYes: "allowed", oCond: "conditional", oMaybe: "unknown", oNo: "denied"}[o]
+	return map[outcome]string{oYes: "allowed", oCond: "conditional", oMaybe: "unknown", oNo: "denied"}[o], sc.by
 }
 
 // integrations checks the deliveries between services the configuration
@@ -55,14 +64,17 @@ func (m *Model) integrations() []Requirement {
 		case "aws_s3_bucket_notification":
 			name, _ := stringValue(o, "bucket")
 			bucket := m.objectNamed("aws_s3_bucket", name)
-			source := "the bucket's ARN"
+			source, sourceARN := "the bucket's ARN", ""
 			if bucket != nil {
-				source = bucket.Address + ".arn"
+				source, sourceARN = bucket.Address+".arn", bucket.ARN
 			}
 			for kind, attr := range map[string]string{"lambda_function": "lambda_function_arn", "queue": "queue_arn", "topic": "topic_arn"} {
 				for _, arn := range m.l.nestedAll(o.Address, kind, attr) {
 					if t := m.receiver(arn); t != nil {
-						out = append(out, m.deliver(o, "s3.amazonaws.com", source, t, "the bucket's events never reach it")...)
+						// S3 checks the destination when the notification is
+						// configured (PutBucketNotificationConfiguration) and
+						// refuses the whole configuration when it fails.
+						out = append(out, m.deliver(o, "s3.amazonaws.com", source, sourceARN, t, "the apply fails: S3 checks the destination when the notification is configured and refuses the whole configuration")...)
 					}
 				}
 			}
@@ -70,12 +82,12 @@ func (m *Model) integrations() []Requirement {
 			protocol, _ := stringValue(o, "protocol")
 			endpoint, _ := stringValue(o, "endpoint")
 			topic, _ := stringValue(o, "topic_arn")
-			source := "the topic's ARN"
+			source, sourceARN := "the topic's ARN", topic
 			if t, _ := m.objectByARN(topic); t != nil {
 				source = t.Address + ".arn"
 			}
 			if t := m.receiver(endpoint); t != nil && (protocol == "sqs" && t.Type == "aws_sqs_queue" || protocol == "lambda" && t.Type == "aws_lambda_function") {
-				out = append(out, m.deliver(o, "sns.amazonaws.com", source, t, "messages published to the topic never reach it")...)
+				out = append(out, m.deliver(o, "sns.amazonaws.com", source, sourceARN, t, "messages published to the topic never reach it")...)
 			}
 		case "aws_cloudwatch_event_target":
 			arn, _ := stringValue(o, "arn")
@@ -84,9 +96,13 @@ func (m *Model) integrations() []Requirement {
 				continue
 			}
 			rule, _ := stringValue(o, "rule")
-			source := "the rule's ARN"
+			source, sourceARN := "the rule's ARN", ""
 			if r := m.objectNamed("aws_cloudwatch_event_rule", rule); r != nil {
 				source = r.Address + ".arn"
+				// Rules on another bus have that bus in their ARN.
+				if bus, _ := stringValue(r, "event_bus_name"); bus == "" || bus == "default" {
+					sourceARN = r.ARN
+				}
 			}
 			// With a role, EventBridge uses the role's permissions instead
 			// of the target's resource policy.
@@ -100,7 +116,7 @@ func (m *Model) integrations() []Requirement {
 				}
 				continue
 			}
-			out = append(out, m.deliver(o, "events.amazonaws.com", source, t, "the rule's events never reach it")...)
+			out = append(out, m.deliver(o, "events.amazonaws.com", source, sourceARN, t, "the rule's events never reach it")...)
 		case "aws_apigatewayv2_integration", "aws_api_gateway_integration":
 			attr := "integration_uri"
 			if o.Type == "aws_api_gateway_integration" {
@@ -114,7 +130,7 @@ func (m *Model) integrations() []Requirement {
 			}
 			uri, _ := stringValue(o, attr)
 			if f := m.functionFor(uri); f != nil {
-				out = append(out, m.deliver(o, "apigateway.amazonaws.com", "the API's execution ARN", f, "requests through the API fail")...)
+				out = append(out, m.deliver(o, "apigateway.amazonaws.com", "the API's execution ARN", "", f, "requests through the API fail")...)
 			}
 		case "aws_cloudwatch_log_subscription_filter":
 			dest, _ := stringValue(o, "destination_arn")
@@ -124,7 +140,7 @@ func (m *Model) integrations() []Requirement {
 				if g := m.objectNamed("aws_cloudwatch_log_group", group); g != nil {
 					source = g.Address + ".arn"
 				}
-				out = append(out, m.deliver(o, "logs.amazonaws.com", source, f, "the log events never reach it")...)
+				out = append(out, m.deliver(o, "logs.amazonaws.com", source, "", f, "the log events never reach it")...)
 			}
 		case "aws_lb_target_group_attachment":
 			id, _ := stringValue(o, "target_id")
@@ -134,7 +150,7 @@ func (m *Model) integrations() []Requirement {
 				if t, _ := m.objectByARN(tg); t != nil {
 					source = t.Address + ".arn"
 				}
-				out = append(out, m.deliver(o, "elasticloadbalancing.amazonaws.com", source, f, "requests to the target group fail")...)
+				out = append(out, m.deliver(o, "elasticloadbalancing.amazonaws.com", source, tg, f, "requests to the target group fail")...)
 			}
 		}
 	}
@@ -156,13 +172,17 @@ func deliveryAction(typ string) string {
 
 // deliver checks that a service may deliver to a receiving resource, and
 // for S3 into an encrypted queue or topic, that it may use the key.
-func (m *Model) deliver(workload *Object, service, source string, t *Object, consequence string) []Requirement {
+func (m *Model) deliver(workload *Object, service, source, sourceARN string, t *Object, consequence string) []Requirement {
 	action := deliveryAction(t.Type)
 	if action == "" {
 		return nil
 	}
 	var out []Requirement
-	if v := ServiceMay(service, action, t.Target()); v == "denied" || v == "explicit-deny" {
+	v, by := serviceGrant(service, action, t.Target(), sourceARN)
+	if service == "s3.amazonaws.com" && (v == "allowed" || v == "conditional") {
+		out = append(out, m.ordered(workload, t, by)...)
+	}
+	if v == "denied" || v == "explicit-deny" {
 		var fix string
 		switch t.Type {
 		case "aws_lambda_function":
@@ -239,5 +259,84 @@ func (m *Model) filesOf(workload, t *Object) []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// ordered checks that an S3 notification depends on the resources that
+// grant S3 its destination: S3 checks the grant when the notification is
+// configured, and Terraform creates resources without a dependency
+// between them at the same time, so the apply fails now and then.
+func (m *Model) ordered(workload, t *Object, by []string) []Requirement {
+	var grants []string
+	for _, src := range by {
+		addr, _, _ := strings.Cut(src, ",")
+		addr, _, _ = strings.Cut(addr, " ")
+		base, _, _ := strings.Cut(addr, "[")
+		tbase, _, _ := strings.Cut(t.Address, "[")
+		if base == tbase {
+			// A policy on the destination itself: the notification refers
+			// to the destination, so it comes after it.
+			return nil
+		}
+		if _, ok := m.Objects[addr]; !ok {
+			continue
+		}
+		wbase, _, _ := strings.Cut(workload.Address, "[")
+		if m.l.dependsOn(wbase, base) {
+			return nil
+		}
+		grants = append(grants, base)
+	}
+	if len(grants) == 0 {
+		return nil
+	}
+	return []Requirement{{Address: workload.Address, Files: m.filesOf(workload, t),
+		Text: fmt.Sprintf("%s does not depend on %s, which lets S3 deliver to %s: S3 checks that when the notification is configured, and Terraform may create both at the same time, so the apply fails now and then; add depends_on = [%s].",
+			workload.Address, strings.Join(grants, ", "), t.Address, strings.Join(grants, ", "))}}
+}
+
+// forSource narrows statements to a request from a source ARN: one whose
+// aws:SourceArn condition names only other sources does not apply, and
+// one whose aws:SourceArn condition the source meets no longer counts it
+// as a condition.
+func forSource(list []Statement, source string) []Statement {
+	if source == "" {
+		return list
+	}
+	var out []Statement
+	for _, s := range list {
+		key, values := "", []string(nil)
+		for k, v := range s.CondValues {
+			if strings.HasSuffix(k, " aws:sourcearn") {
+				key, values = k, v
+			}
+		}
+		if key == "" {
+			out = append(out, s)
+			continue
+		}
+		like := strings.HasPrefix(strings.ToLower(key), "arnlike") || strings.HasPrefix(strings.ToLower(key), "stringlike")
+		best := oNo
+		for _, v := range values {
+			if like {
+				best = or(best, matchARN(v, source))
+			} else {
+				best = or(best, sameValue(v, source))
+			}
+		}
+		switch best {
+		case oNo:
+			continue
+		case oYes:
+			var conds []string
+			for _, c := range s.Conditions {
+				if !strings.HasSuffix(strings.ToLower(c), " aws:sourcearn") {
+					conds = append(conds, c)
+				}
+			}
+			s.Conditions = conds
+		}
+		out = append(out, s)
+	}
 	return out
 }

@@ -149,3 +149,23 @@ resource "aws_lb_target_group_attachment" "resize" {
   target_group_arn = aws_lb_target_group.fn.arn
   target_id        = aws_lambda_function.resize.arn
 }
+
+resource "aws_s3_bucket" "archive" {
+  bucket = "archive"
+}
+
+resource "aws_lambda_permission" "audit_archive" {
+  function_name = aws_lambda_function.audit.function_name
+  action        = "lambda:InvokeFunction"
+  principal     = "s3.amazonaws.com"
+  source_arn    = aws_s3_bucket.archive.arn
+}
+
+resource "aws_s3_bucket_notification" "archive" {
+  bucket = aws_s3_bucket.archive.id
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.audit.arn
+    events              = ["s3:ObjectCreated:*"]
+  }
+  depends_on = [aws_lambda_permission.audit_archive]
+}

@@ -133,6 +133,10 @@ type loader struct {
 	insts     []*instance
 	refAttrs  map[string]map[string]bool
 	modOuts   map[string]map[string]bool
+	// deps holds, by block address, the addresses its expressions and
+	// depends_on name; localDeps the same for locals.
+	deps      map[string]map[string]bool
+	localDeps map[string]map[string]bool
 	funcs     map[string]function.Function
 	region    string
 	account   string
@@ -144,7 +148,8 @@ type loader struct {
 // files that file() and templatefile() may read.
 func Load(dir, root string) (*Model, error) {
 	l := &loader{dir: dir, root: root, srcs: map[string][]byte{}, vars: map[string]cty.Value{}, localExpr: map[string]hclsyntax.Expression{},
-		locals: map[string]cty.Value{}, byBlock: map[*block][]*instance{}, refAttrs: map[string]map[string]bool{}, modOuts: map[string]map[string]bool{}}
+		locals: map[string]cty.Value{}, byBlock: map[*block][]*instance{}, refAttrs: map[string]map[string]bool{}, modOuts: map[string]map[string]bool{},
+		deps: map[string]map[string]bool{}, localDeps: map[string]map[string]bool{}}
 	l.funcs = map[string]function.Function{}
 	for k, f := range policy.Functions() {
 		l.funcs[k] = f
@@ -210,6 +215,7 @@ func (l *loader) parse() error {
 			case b.Type == "locals":
 				for n, a := range b.Body.Attributes {
 					l.localExpr[n] = a.Expr
+					l.localDeps[n] = addressesIn(a.Expr)
 				}
 			case (b.Type == "resource" || b.Type == "data") && len(b.Labels) == 2:
 				blk := &block{mode: b.Type, typ: b.Labels[0], name: b.Labels[1], body: b.Body, file: name, line: b.TypeRange.Start.Line}
@@ -218,6 +224,7 @@ func (l *loader) parse() error {
 					return fmt.Errorf("%s:%d: %s is also declared in %s", name, blk.line, blk.base(), prev)
 				}
 				seen[blk.base()] = fmt.Sprintf("%s:%d", name, blk.line)
+				l.deps[blk.base()] = addressesIn(b.Body)
 				if _, ok := b.Body.Attributes["count"]; ok {
 					blk.repeat = "count"
 				} else if _, ok := b.Body.Attributes["for_each"]; ok {
@@ -1105,4 +1112,64 @@ func (l *loader) nestedAll(addr, block, attr string) []string {
 		}
 	}
 	return out
+}
+
+// addressesIn names the resources, data sources, module calls and locals
+// a body or expression refers to (locals as local.NAME).
+func addressesIn(n hclsyntax.Node) map[string]bool {
+	out := map[string]bool{}
+	hclsyntax.VisitAll(n, func(node hclsyntax.Node) hcl.Diagnostics {
+		e, ok := node.(*hclsyntax.ScopeTraversalExpr)
+		if !ok || len(e.Traversal) < 2 {
+			return nil
+		}
+		root := e.Traversal.RootName()
+		second, ok := e.Traversal[1].(hcl.TraverseAttr)
+		if !ok {
+			return nil
+		}
+		switch root {
+		case "var", "each", "count", "path", "terraform", "self":
+		case "local":
+			out["local."+second.Name] = true
+		case "module":
+			out["module."+second.Name] = true
+		case "data":
+			if len(e.Traversal) >= 3 {
+				if third, ok := e.Traversal[2].(hcl.TraverseAttr); ok {
+					out["data."+second.Name+"."+third.Name] = true
+				}
+			}
+		default:
+			out[root+"."+second.Name] = true
+		}
+		return nil
+	})
+	return out
+}
+
+// dependsOn says whether a block depends on another, directly or
+// through other blocks and locals: Terraform orders them then.
+func (l *loader) dependsOn(from, to string) bool {
+	seen := map[string]bool{}
+	queue := []string{from}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		next := l.deps[cur]
+		if name, ok := strings.CutPrefix(cur, "local."); ok {
+			next = l.localDeps[name]
+		}
+		for d := range next {
+			if d == to {
+				return true
+			}
+			queue = append(queue, d)
+		}
+	}
+	return false
 }
