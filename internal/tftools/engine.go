@@ -36,6 +36,8 @@ type Engine struct {
 	ws    *terraform.Workspace
 	dirty bool
 	plans map[string]*terraform.PlanResult
+	// prevPlans are the plans the latest ones replaced, by module.
+	prevPlans map[string]*terraform.PlanResult
 	// viewed holds the latest plan to look at, offline plans too, which
 	// tf_apply must never use.
 	viewed map[string]*terraform.PlanResult
@@ -86,6 +88,10 @@ func (e *Engine) RememberPlan(dir string, p *terraform.PlanResult) {
 	defer e.mu.Unlock()
 	if e.plans == nil {
 		e.plans = map[string]*terraform.PlanResult{}
+		e.prevPlans = map[string]*terraform.PlanResult{}
+	}
+	if old := e.plans[dir]; old != nil {
+		e.prevPlans[dir] = old
 	}
 	e.plans[dir] = p
 	if e.viewed == nil {
@@ -111,6 +117,13 @@ func (e *Engine) ViewPlan(dir string) *terraform.PlanResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.viewed[dir]
+}
+
+// PreviousPlan returns the plan of a module before its latest one.
+func (e *Engine) PreviousPlan(dir string) *terraform.PlanResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.prevPlans[dir]
 }
 
 // LastPlan returns the latest plan of a module.
