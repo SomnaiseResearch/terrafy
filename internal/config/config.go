@@ -78,6 +78,12 @@ type Standards struct {
 	Protected []string `toml:"protected" json:"protected,omitempty"`
 }
 
+// Checked says whether the gate has standards to check in the code;
+// protected environments are enforced by tf_apply instead.
+func (s Standards) Checked() bool {
+	return len(s.RequiredTags) > 0 || len(s.AllowedRegions) > 0 || s.RequireCMK || len(s.AllowedModuleSources) > 0
+}
+
 type Policy struct {
 	// Profile is "baseline" (high-confidence rules), "cis" (every rule,
 	// including the CIS controls that are a matter of policy) or "off".
