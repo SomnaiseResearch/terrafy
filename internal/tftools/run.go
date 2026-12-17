@@ -282,7 +282,12 @@ func (e *Engine) planCost(ctx context.Context, planJSON string) (*cost.Estimate,
 	if err != nil {
 		return nil, "\nCost: " + err.Error()
 	}
-	return est, "\n" + est.Summary()
+	text := "\n" + est.Summary()
+	if over := est.Over(e.Cfg.Cost.MaxMonthlyIncrease, e.Cfg.Cost.MaxMonthlyTotal); len(over) > 0 {
+		text += "\nOVER THE BUDGET: " + strings.Join(over, "; ") + ". tf_apply refuses this plan: make the change cheaper, or ask " +
+			"the user to raise [cost] max_monthly_increase or max_monthly_total in their own configuration."
+	}
+	return est, text
 }
 
 // PlanTool runs terraform plan and analyzes the blast radius.
@@ -447,6 +452,7 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 	since := sincePrevious(t.E.PreviousPlan(dir), res)
 	t.E.RecordState(dir)
 	est, costText := t.E.planCost(ctx, filepath.Join(outDir, "terrafy.tfplan.json"))
+	t.E.rememberBudget(dir, est.Over(t.E.Cfg.Cost.MaxMonthlyIncrease, t.E.Cfg.Cost.MaxMonthlyTotal))
 	summary := targeting + varNote + res.Analysis.Summary() + costText
 	// Name the workspace when there are several: planning the wrong one
 	// is the mistake it prevents.
@@ -903,6 +909,11 @@ func (t ApplyTool) Describe(env *tools.Env, input json.RawMessage) (tools.Action
 		a.Reasons = []string{"the deployment target is " + target + ", so real applies are off (the user can switch with /target cloud or --target cloud)"}
 		return a, nil
 	}
+	if over := t.E.OverBudget(abs); len(over) > 0 {
+		a.Risk = tools.RiskForbidden
+		a.Reasons = []string{"the plan is over the team's budget: " + strings.Join(over, "; ")}
+		return a, nil
+	}
 	p := t.E.LastPlan(abs)
 	if p == nil {
 		a.Reasons = []string{"no plan from tf_plan in this session for this module"}
@@ -925,6 +936,9 @@ func (t ApplyTool) Run(ctx context.Context, env *tools.Env, input json.RawMessag
 	dir, _, err := t.E.ModuleDir(env, in.Dir)
 	if err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if over := t.E.OverBudget(dir); len(over) > 0 {
+		return tools.Errorf("the plan is over the team's budget: %s; make the change cheaper, or ask the user to raise the limits in [cost]", strings.Join(over, "; "))
 	}
 	p := t.E.LastPlan(dir)
 	workspace := terraform.CurrentWorkspace(dir)
