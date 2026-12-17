@@ -21,6 +21,13 @@ All notable changes to this project are documented here. The format follows
   inline or as separate rule resources: Terraform removes the allow-all egress rule AWS gives a new security group, so
   such a workload cannot send anything.
 
+### Fixed
+
+- `terrafy eval` starts its runs in order. Every run used to wait for a slot in a goroutine of its own, and those
+  start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
+  states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for
+  many minutes.
+
 ## [0.5.0] - 2026-12-17
 
 Terrafy now checks what a change does before anyone applies it, without credentials: the quality gate plans a changed
