@@ -92,25 +92,27 @@ type model struct {
 	running bool
 	// The model is copied on every update, so the stream buffers are
 	// pointers: a strings.Builder must not be copied after a write.
-	streaming  *strings.Builder
-	thinking   *strings.Builder
-	turnStart  time.Time
-	tools      map[string]*toolView
-	order      []string
-	approval   *approvalState
-	question   *questionState
-	history    []string
-	histIdx    int
-	queue      []string
-	lastCtrlC  time.Time
-	ctxTokens  int
-	window     int
-	cost       float64
-	total      llm.Usage
-	initial    string
-	welcomed   bool
-	cmdSeq     int
-	suggestion []command
+	streaming *strings.Builder
+	thinking  *strings.Builder
+	turnStart time.Time
+	tools     map[string]*toolView
+	order     []string
+	approval  *approvalState
+	question  *questionState
+	history   []string
+	histIdx   int
+	queue     []string
+	lastCtrlC time.Time
+	ctxTokens int
+	window    int
+	cost      float64
+	total     llm.Usage
+	initial   string
+	welcomed  bool
+	// pendingUpdate waits for the welcome text to be printed.
+	pendingUpdate *updateMsg
+	cmdSeq        int
+	suggestion    []command
 	// suggestSel is the command chosen in the menu; up and down move it.
 	suggestSel int
 	gate       []gateStageView
@@ -177,6 +179,9 @@ func (m model) Init() tea.Cmd {
 	if strings.TrimSpace(m.initial) != "" {
 		prompt := m.initial
 		cmds = append(cmds, func() tea.Msg { return submitMsg{prompt} })
+	}
+	if m.app != nil && m.app.Loaded != nil {
+		return tea.Batch(tea.Sequence(cmds...), checkUpdate(m.app.Loaded.HomeDir))
 	}
 	return tea.Sequence(cmds...)
 }
@@ -275,9 +280,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case welcomeMsg:
 		if !m.welcomed {
 			m.welcomed = true
-			return m, m.println(m.welcomeText())
+			text := m.welcomeText()
+			if m.pendingUpdate != nil {
+				text += updateLine(*m.pendingUpdate) + "\n"
+				m.pendingUpdate = nil
+			}
+			return m, m.println(text)
 		}
 		return m, nil
+
+	case updateMsg:
+		if !m.welcomed {
+			m.pendingUpdate = &msg
+			return m, nil
+		}
+		return m, m.println(updateLine(msg))
 
 	case submitMsg:
 		return m.submit(msg.text)

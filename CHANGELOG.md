@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `terrafy update` installs the latest release (or `--version` a given one) in place of the running binary: the
+  archive is checked against the release's checksums, the new binary must run and report its version, and it takes
+  the old one's place in one rename. `--check` exits with 2 when a newer release exists. The interface mentions a new
+  release once a day (`TERRAFY_NO_UPDATE_CHECK=1` turns that off). `go install` builds now report their module version.
 - `tf_policy_test` proves the team's own Rego rules: it compiles a directory with the pack's helpers (errors with file
   and line), runs it on fixture modules, compares the reported rule ids with the expected ones, and says whether the
   gate runs the directory yet. The policy-authoring skill uses it. Also served over MCP.
