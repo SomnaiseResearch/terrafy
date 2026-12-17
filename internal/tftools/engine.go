@@ -41,6 +41,10 @@ type Engine struct {
 	// viewed holds the latest plan to look at, offline plans too, which
 	// tf_apply must never use.
 	viewed map[string]*terraform.PlanResult
+	// offline and prevOffline are the latest offline plans of a module
+	// and the ones they replaced: they are compared with each other, not
+	// with plans that read the cloud.
+	offline, prevOffline map[string]*terraform.PlanResult
 	// schemaFailures remembers provider sets whose schemas could not be
 	// loaded, so writes do not wait on them again and again.
 	schemaFailures map[string]time.Time
@@ -109,6 +113,20 @@ func (e *Engine) RememberViewPlan(dir string, p *terraform.PlanResult) {
 		e.viewed = map[string]*terraform.PlanResult{}
 	}
 	e.viewed[dir] = p
+	if e.offline == nil {
+		e.offline, e.prevOffline = map[string]*terraform.PlanResult{}, map[string]*terraform.PlanResult{}
+	}
+	if old := e.offline[dir]; old != nil {
+		e.prevOffline[dir] = old
+	}
+	e.offline[dir] = p
+}
+
+// OfflinePlans returns a module's latest offline plan and the one before.
+func (e *Engine) OfflinePlans(dir string) (latest, previous *terraform.PlanResult) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.offline[dir], e.prevOffline[dir]
 }
 
 // ViewPlan returns the latest plan of a module to look at: the last

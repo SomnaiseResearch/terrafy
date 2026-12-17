@@ -423,7 +423,9 @@ func (t PlanTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage
 					})
 					if oerr == nil {
 						t.E.RememberViewPlan(dir, off)
-						note := "\nNo cloud credentials here, so Terrafy planned offline against terraform.tfstate without refreshing " +
+						_, prevOff := t.E.OfflinePlans(dir)
+						since := sincePrevious(prevOff, off)
+						note := since + "\nNo cloud credentials here, so Terrafy planned offline against terraform.tfstate without refreshing " +
 							"(dummy credentials, no network). The plan compares the configuration with the recorded state: moves, updates, " +
 							"replacements and destroys are real; changes made outside Terraform are not visible. This plan is never applied."
 						est, costText := t.E.planCost(ctx, filepath.Join(outDir+"-offline", "terrafy.tfplan.json"))
