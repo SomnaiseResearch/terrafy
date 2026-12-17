@@ -153,16 +153,20 @@ func Load(dir, root string) (*Model, error) {
 	if err := l.parse(); err != nil {
 		return nil, err
 	}
-	l.evalLocals(l.ctx())
+	_ = l.evalLocals(l.ctx())
 	l.region, l.account = l.where()
 	l.expand()
-	size := -1
-	for pass := 0; pass < 12 && size != l.size(); pass++ {
-		size = l.size()
-		l.evalLocals(l.ctx())
+	// Passes until no value changes: holes fill as names become known.
+	for pass := 0; pass < 12; pass++ {
+		changed := l.evalLocals(l.ctx())
 		ctx := l.ctx()
 		for _, in := range l.insts {
-			l.evalStatic(in, ctx)
+			if l.evalStatic(in, ctx) {
+				changed = true
+			}
+		}
+		if !changed {
+			break
 		}
 	}
 	return l.model(), nil
@@ -175,6 +179,7 @@ func (l *loader) parse() error {
 	}
 	parser := hclparse.NewParser()
 	var tfvars []string
+	seen := map[string]string{}
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
@@ -208,6 +213,11 @@ func (l *loader) parse() error {
 				}
 			case (b.Type == "resource" || b.Type == "data") && len(b.Labels) == 2:
 				blk := &block{mode: b.Type, typ: b.Labels[0], name: b.Labels[1], body: b.Body, file: name, line: b.TypeRange.Start.Line}
+				// Terraform refuses a module that declares an address twice.
+				if prev, dup := seen[blk.base()]; dup {
+					return fmt.Errorf("%s:%d: %s is also declared in %s", name, blk.line, blk.base(), prev)
+				}
+				seen[blk.base()] = fmt.Sprintf("%s:%d", name, blk.line)
 				if _, ok := b.Body.Attributes["count"]; ok {
 					blk.repeat = "count"
 				} else if _, ok := b.Body.Attributes["for_each"]; ok {
@@ -333,23 +343,30 @@ func set(m map[string]map[string]bool, k, v string) {
 	m[k][v] = true
 }
 
-func (l *loader) evalLocals(ctx *hcl.EvalContext) {
+// evalLocals evaluates the locals with what is known so far, again and
+// again: a local resolved early may hold a hole that a later pass fills
+// (an ARN built before the name was known). It says whether any changed.
+func (l *loader) evalLocals(ctx *hcl.EvalContext) bool {
+	changed := false
 	for pass := 0; pass < 8; pass++ {
 		progress := false
 		for name, e := range l.localExpr {
-			if _, done := l.locals[name]; done {
+			v, d := e.Value(ctx)
+			if d.HasErrors() || !v.IsWhollyKnown() {
 				continue
 			}
-			if v, d := e.Value(ctx); !d.HasErrors() && v.IsWhollyKnown() {
-				l.locals[name] = v
-				progress = true
-				ctx.Variables["local"] = cty.ObjectVal(l.localValues())
+			if old, ok := l.locals[name]; ok && old.RawEquals(v) {
+				continue
 			}
+			l.locals[name] = v
+			progress, changed = true, true
+			ctx.Variables["local"] = cty.ObjectVal(l.localValues())
 		}
 		if !progress {
-			return
+			break
 		}
 	}
+	return changed
 }
 
 func (l *loader) localValues() map[string]cty.Value {
@@ -468,14 +485,6 @@ func (l *loader) expand() {
 		l.byBlock[b] = insts
 		l.insts = append(l.insts, insts...)
 	}
-}
-
-func (l *loader) size() int {
-	n := len(l.locals)
-	for _, in := range l.insts {
-		n += len(in.static)
-	}
-	return n
 }
 
 // ctx is the evaluation context: variables, locals, and every resource,
@@ -680,23 +689,32 @@ func (l *loader) instanceCtx(in *instance, ctx *hcl.EvalContext) *hcl.EvalContex
 
 // evalStatic evaluates an instance's arguments with what is known so
 // far; a policy document also gets its JSON.
-func (l *loader) evalStatic(in *instance, ctx *hcl.EvalContext) {
+func (l *loader) evalStatic(in *instance, ctx *hcl.EvalContext) bool {
 	c := l.instanceCtx(in, ctx)
+	changed := false
+	put := func(name string, v cty.Value) {
+		if old, ok := in.static[name]; ok && old.RawEquals(v) {
+			return
+		}
+		in.static[name] = v
+		changed = true
+	}
 	for name, a := range in.b.body.Attributes {
 		switch name {
 		case "count", "for_each", "depends_on", "provider":
 			continue
 		}
 		if v, d := a.Expr.Value(c); !d.HasErrors() && v.IsWhollyKnown() {
-			in.static[name] = v
+			put(name, v)
 		}
 	}
 	if in.b.mode == "data" && in.b.typ == "aws_iam_policy_document" {
 		if doc, ok := l.document(in.b.body, c); ok {
-			in.static["json"] = cty.StringVal(doc)
-			in.static["minified_json"] = in.static["json"]
+			put("json", cty.StringVal(doc))
+			put("minified_json", cty.StringVal(doc))
 		}
 	}
+	return changed
 }
 
 // scoped is a nested block with the context to evaluate it in.
