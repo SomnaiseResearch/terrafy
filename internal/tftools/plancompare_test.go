@@ -91,3 +91,69 @@ func TestPlanCompareTool(t *testing.T) {
 		t.Errorf("a plan file outside the project: %+v %v", a, err)
 	}
 }
+
+// TestPlanCompareOfflinePlans: without credentials tf_plan plans offline
+// against the local state; those plans are compared with each other.
+func TestPlanCompareOfflinePlans(t *testing.T) {
+	root := t.TempDir()
+	e := NewEngine(root, t.TempDir(), config.Defaults(), nil)
+	env := &tools.Env{Root: root, WorkDir: root, OutputLimit: 1 << 20}
+	e.RememberViewPlan(root, planResult(t, replaceDB))
+	e.RememberViewPlan(root, planResult(t, updateDB))
+	latest, previous := e.OfflinePlans(root)
+	if latest == nil || previous == nil {
+		t.Fatal("offline plans not kept")
+	}
+	if e.LastPlan(root) != nil || e.PreviousPlan(root) != nil {
+		t.Error("offline plans count as plans to apply")
+	}
+	res := PlanCompareTool{E: e}.Run(context.Background(), env, json.RawMessage(`{}`))
+	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: replace in the previous plan, update in the latest") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// TestOfflinePlanSaysWhatChanged plans offline twice against a recorded
+// state, with an edit in between: the second plan says that the
+// replacement the first one showed is gone.
+func TestOfflinePlanSaysWhatChanged(t *testing.T) {
+	if os.Getenv("TERRAFY_OFFLINE_PLAN_TEST") == "" {
+		t.Skip("set TERRAFY_OFFLINE_PLAN_TEST=1 (downloads the AWS provider unless it is cached)")
+	}
+	bin, err := terraform.Detect(context.Background(), "")
+	if err != nil || bin == nil {
+		t.Skip("terraform not found")
+	}
+	src, _ := os.ReadFile("../terraform/testdata/offline/main.tf")
+	state, _ := os.ReadFile("../terraform/testdata/offline/terraform.tfstate")
+	root := t.TempDir()
+	visibility := strings.Replace(string(src), "  name  = \"atlas-${var.queues[count.index]}\"", "  name  = \"atlas-${var.queues[count.index]}\"\n  visibility_timeout_seconds = 60", 1)
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(root, "main.tf"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(strings.Replace(visibility, `"notify"]`, `"notify2"]`, 1))
+	if err := os.WriteFile(filepath.Join(root, "terraform.tfstate"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := os.Getenv("TERRAFY_HOME")
+	if home == "" {
+		home = t.TempDir()
+	}
+	cfg := config.Defaults()
+	cfg.Terraform.PluginCacheDir = filepath.Join(home, "cache", "plugins")
+	e := NewEngine(root, home, cfg, bin)
+	env := &tools.Env{Root: root, WorkDir: root, OutputLimit: 1 << 20}
+	for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "AWS_SESSION_TOKEN"} {
+		t.Setenv(k, "")
+	}
+	if res := (PlanTool{E: e}).Run(context.Background(), env, json.RawMessage(`{}`)); res.IsError || strings.Contains(res.Content, "Since the previous plan") {
+		t.Fatalf("first plan: %s", res.Content)
+	}
+	write(visibility)
+	res := (PlanTool{E: e}).Run(context.Background(), env, json.RawMessage(`{}`))
+	if res.IsError || !strings.Contains(res.Content, "Since the previous plan of this module:\n- aws_sqs_queue.worker[2]: replace in the previous plan, update in this one; replaced in the previous plan because of name") {
+		t.Fatalf("second plan: %s", res.Content)
+	}
+}
