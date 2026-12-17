@@ -1,6 +1,8 @@
 package iamsim
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,5 +46,30 @@ func TestRequirements(t *testing.T) {
 	}
 	if !blocking["aws_sfn_state_machine.flow"] || blocking["aws_lambda_event_source_mapping.orders"] {
 		t.Errorf("blocking: %v", blocking)
+	}
+}
+
+func TestLogsRequirementNamesTheGroup(t *testing.T) {
+	dir := t.TempDir()
+	src := `resource "aws_iam_role" "fn" {
+  name               = "fn"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" } }] })
+}
+
+resource "aws_lambda_function" "fn" {
+  function_name = "fn"
+  role          = aws_iam_role.fn.arn
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs := m.Requirements()
+	if len(reqs) != 1 || reqs[0].Text != "aws_lambda_function.fn: aws_iam_role.fn may not logs:PutLogEvents on the log group /aws/lambda/fn, which the function needs to write its logs. Grant it in the role's policy, unless a policy outside this module does." {
+		t.Errorf("%+v", reqs)
 	}
 }

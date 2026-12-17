@@ -21,6 +21,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The IAM wiring check of the gate also covers deliveries between services: S3 event notifications (with the key
+  policy of an encrypted queue or topic), SNS subscriptions, EventBridge targets (through the target's role when it
+  has one), API Gateway integrations, CloudWatch Logs subscription filters and Lambda targets of load balancers each
+  need the receiving function, queue or topic to let the sending service in; a missing grant is reported with the
+  `aws_lambda_permission` or policy statement to add. `iamsim.ServiceMay` evaluates service principals.
 - `/update` installs the latest release from inside the interface, as `terrafy update` does; the new version runs
   from the next start. The notice of a new release names it.
 - The `runbooks-and-decisions` skill: an operations runbook for a root module written from its code (what runs,

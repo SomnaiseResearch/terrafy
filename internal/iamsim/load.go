@@ -70,6 +70,7 @@ var arnFormats = map[string]string{
 	"aws_ecr_repository":        "arn:aws:ecr:{region}:{account}:repository/{name}",
 	"aws_sfn_state_machine":     "arn:aws:states:{region}:{account}:stateMachine:{name}",
 	"aws_cloudwatch_event_bus":  "arn:aws:events:{region}:{account}:event-bus/{name}",
+	"aws_cloudwatch_event_rule": "arn:aws:events:{region}:{account}:rule/{name}",
 	"aws_secretsmanager_secret": "arn:aws:secretsmanager:{region}:{account}:secret:{name}-{suffix}",
 	"aws_ssm_parameter":         "arn:aws:ssm:{region}:{account}:parameter{slashname}",
 	"aws_kms_key":               "arn:aws:kms:{region}:{account}:key/{key_id}",
@@ -132,6 +133,10 @@ type loader struct {
 	insts     []*instance
 	refAttrs  map[string]map[string]bool
 	modOuts   map[string]map[string]bool
+	// deps holds, by block address, the addresses its expressions and
+	// depends_on name; localDeps the same for locals.
+	deps      map[string]map[string]bool
+	localDeps map[string]map[string]bool
 	funcs     map[string]function.Function
 	region    string
 	account   string
@@ -143,7 +148,8 @@ type loader struct {
 // files that file() and templatefile() may read.
 func Load(dir, root string) (*Model, error) {
 	l := &loader{dir: dir, root: root, srcs: map[string][]byte{}, vars: map[string]cty.Value{}, localExpr: map[string]hclsyntax.Expression{},
-		locals: map[string]cty.Value{}, byBlock: map[*block][]*instance{}, refAttrs: map[string]map[string]bool{}, modOuts: map[string]map[string]bool{}}
+		locals: map[string]cty.Value{}, byBlock: map[*block][]*instance{}, refAttrs: map[string]map[string]bool{}, modOuts: map[string]map[string]bool{},
+		deps: map[string]map[string]bool{}, localDeps: map[string]map[string]bool{}}
 	l.funcs = map[string]function.Function{}
 	for k, f := range policy.Functions() {
 		l.funcs[k] = f
@@ -152,16 +158,20 @@ func Load(dir, root string) (*Model, error) {
 	if err := l.parse(); err != nil {
 		return nil, err
 	}
-	l.evalLocals(l.ctx())
+	_ = l.evalLocals(l.ctx())
 	l.region, l.account = l.where()
 	l.expand()
-	size := -1
-	for pass := 0; pass < 12 && size != l.size(); pass++ {
-		size = l.size()
-		l.evalLocals(l.ctx())
+	// Passes until no value changes: holes fill as names become known.
+	for pass := 0; pass < 12; pass++ {
+		changed := l.evalLocals(l.ctx())
 		ctx := l.ctx()
 		for _, in := range l.insts {
-			l.evalStatic(in, ctx)
+			if l.evalStatic(in, ctx) {
+				changed = true
+			}
+		}
+		if !changed {
+			break
 		}
 	}
 	return l.model(), nil
@@ -174,6 +184,7 @@ func (l *loader) parse() error {
 	}
 	parser := hclparse.NewParser()
 	var tfvars []string
+	seen := map[string]string{}
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
@@ -204,9 +215,16 @@ func (l *loader) parse() error {
 			case b.Type == "locals":
 				for n, a := range b.Body.Attributes {
 					l.localExpr[n] = a.Expr
+					l.localDeps[n] = addressesIn(a.Expr)
 				}
 			case (b.Type == "resource" || b.Type == "data") && len(b.Labels) == 2:
 				blk := &block{mode: b.Type, typ: b.Labels[0], name: b.Labels[1], body: b.Body, file: name, line: b.TypeRange.Start.Line}
+				// Terraform refuses a module that declares an address twice.
+				if prev, dup := seen[blk.base()]; dup {
+					return fmt.Errorf("%s:%d: %s is also declared in %s", name, blk.line, blk.base(), prev)
+				}
+				seen[blk.base()] = fmt.Sprintf("%s:%d", name, blk.line)
+				l.deps[blk.base()] = addressesIn(b.Body)
 				if _, ok := b.Body.Attributes["count"]; ok {
 					blk.repeat = "count"
 				} else if _, ok := b.Body.Attributes["for_each"]; ok {
@@ -332,23 +350,30 @@ func set(m map[string]map[string]bool, k, v string) {
 	m[k][v] = true
 }
 
-func (l *loader) evalLocals(ctx *hcl.EvalContext) {
+// evalLocals evaluates the locals with what is known so far, again and
+// again: a local resolved early may hold a hole that a later pass fills
+// (an ARN built before the name was known). It says whether any changed.
+func (l *loader) evalLocals(ctx *hcl.EvalContext) bool {
+	changed := false
 	for pass := 0; pass < 8; pass++ {
 		progress := false
 		for name, e := range l.localExpr {
-			if _, done := l.locals[name]; done {
+			v, d := e.Value(ctx)
+			if d.HasErrors() || !v.IsWhollyKnown() {
 				continue
 			}
-			if v, d := e.Value(ctx); !d.HasErrors() && v.IsWhollyKnown() {
-				l.locals[name] = v
-				progress = true
-				ctx.Variables["local"] = cty.ObjectVal(l.localValues())
+			if old, ok := l.locals[name]; ok && old.RawEquals(v) {
+				continue
 			}
+			l.locals[name] = v
+			progress, changed = true, true
+			ctx.Variables["local"] = cty.ObjectVal(l.localValues())
 		}
 		if !progress {
-			return
+			break
 		}
 	}
+	return changed
 }
 
 func (l *loader) localValues() map[string]cty.Value {
@@ -467,14 +492,6 @@ func (l *loader) expand() {
 		l.byBlock[b] = insts
 		l.insts = append(l.insts, insts...)
 	}
-}
-
-func (l *loader) size() int {
-	n := len(l.locals)
-	for _, in := range l.insts {
-		n += len(in.static)
-	}
-	return n
 }
 
 // ctx is the evaluation context: variables, locals, and every resource,
@@ -635,6 +652,10 @@ func (l *loader) symbolic(in *instance, attr string) string {
 		if typ == "aws_dynamodb_table" {
 			return l.arn(in) + "/stream/" + hole(in.addr+".stream_label")
 		}
+	case "invoke_arn":
+		if typ == "aws_lambda_function" {
+			return "arn:aws:apigateway:" + l.region + ":lambda:path/2015-03-31/functions/" + l.arn(in) + "/invocations"
+		}
 	}
 	return hole(in.addr + "." + attr)
 }
@@ -675,23 +696,32 @@ func (l *loader) instanceCtx(in *instance, ctx *hcl.EvalContext) *hcl.EvalContex
 
 // evalStatic evaluates an instance's arguments with what is known so
 // far; a policy document also gets its JSON.
-func (l *loader) evalStatic(in *instance, ctx *hcl.EvalContext) {
+func (l *loader) evalStatic(in *instance, ctx *hcl.EvalContext) bool {
 	c := l.instanceCtx(in, ctx)
+	changed := false
+	put := func(name string, v cty.Value) {
+		if old, ok := in.static[name]; ok && old.RawEquals(v) {
+			return
+		}
+		in.static[name] = v
+		changed = true
+	}
 	for name, a := range in.b.body.Attributes {
 		switch name {
 		case "count", "for_each", "depends_on", "provider":
 			continue
 		}
 		if v, d := a.Expr.Value(c); !d.HasErrors() && v.IsWhollyKnown() {
-			in.static[name] = v
+			put(name, v)
 		}
 	}
 	if in.b.mode == "data" && in.b.typ == "aws_iam_policy_document" {
 		if doc, ok := l.document(in.b.body, c); ok {
-			in.static["json"] = cty.StringVal(doc)
-			in.static["minified_json"] = in.static["json"]
+			put("json", cty.StringVal(doc))
+			put("minified_json", cty.StringVal(doc))
 		}
 	}
+	return changed
 }
 
 // scoped is a nested block with the context to evaluate it in.
@@ -1062,4 +1092,84 @@ func (l *loader) symbolicOf(addr, attr string) string {
 		return ""
 	}
 	return l.symbolic(in, attr)
+}
+
+// nestedAll evaluates an argument in every nested block of a type and
+// returns the known string values.
+func (l *loader) nestedAll(addr, block, attr string) []string {
+	in := l.instance(addr)
+	if in == nil {
+		return nil
+	}
+	blocks, ok := blocksOf(in.b.body, block, l.instanceCtx(in, l.finalCtx()))
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, b := range blocks {
+		if s, ok := attrString(b, attr); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// addressesIn names the resources, data sources, module calls and locals
+// a body or expression refers to (locals as local.NAME).
+func addressesIn(n hclsyntax.Node) map[string]bool {
+	out := map[string]bool{}
+	hclsyntax.VisitAll(n, func(node hclsyntax.Node) hcl.Diagnostics {
+		e, ok := node.(*hclsyntax.ScopeTraversalExpr)
+		if !ok || len(e.Traversal) < 2 {
+			return nil
+		}
+		root := e.Traversal.RootName()
+		second, ok := e.Traversal[1].(hcl.TraverseAttr)
+		if !ok {
+			return nil
+		}
+		switch root {
+		case "var", "each", "count", "path", "terraform", "self":
+		case "local":
+			out["local."+second.Name] = true
+		case "module":
+			out["module."+second.Name] = true
+		case "data":
+			if len(e.Traversal) >= 3 {
+				if third, ok := e.Traversal[2].(hcl.TraverseAttr); ok {
+					out["data."+second.Name+"."+third.Name] = true
+				}
+			}
+		default:
+			out[root+"."+second.Name] = true
+		}
+		return nil
+	})
+	return out
+}
+
+// dependsOn says whether a block depends on another, directly or
+// through other blocks and locals: Terraform orders them then.
+func (l *loader) dependsOn(from, to string) bool {
+	seen := map[string]bool{}
+	queue := []string{from}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		next := l.deps[cur]
+		if name, ok := strings.CutPrefix(cur, "local."); ok {
+			next = l.localDeps[name]
+		}
+		for d := range next {
+			if d == to {
+				return true
+			}
+			queue = append(queue, d)
+		}
+	}
+	return false
 }
