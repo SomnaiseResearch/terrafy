@@ -85,6 +85,9 @@ type Agent struct {
 	// gateFailed holds the files of the last failed gate check of this
 	// turn: they are checked again until the gate passes.
 	gateFailed []string
+	// gateRelayed is set once the notes of a passing gate went to the
+	// model in this turn.
+	gateRelayed bool
 	// halted is set when a hook ends the turn.
 	halted     bool
 	haltReason string
@@ -321,6 +324,7 @@ func (a *Agent) Clear() {
 	a.archive = map[string]string{}
 	a.gateRound = 0
 	a.gateFailed = nil
+	a.gateRelayed = false
 	rec := a.opts.Recorder
 	a.mu.Unlock()
 	// A resumed session starts from the cleared state, not the old talk.
@@ -342,6 +346,7 @@ func (a *Agent) Run(ctx context.Context, prompt string, images ...llm.Part) erro
 	a.running = true
 	a.gateRound = 0
 	a.gateFailed = nil
+	a.gateRelayed = false
 	a.changed = map[string]bool{}
 	a.mu.Unlock()
 	defer func() {
@@ -517,6 +522,15 @@ func (a *Agent) loop(ctx context.Context) error {
 					a.gateFailed = nil
 					if report != "" {
 						a.emit(Event{Kind: EvNotice, Level: LevelInfo, Text: "Quality gate passed."})
+					}
+					// Notes the user must hear (a deploy that will fail, a
+					// cost, something that was wrong before) get one more
+					// step, once per turn.
+					if notes := relayNotes(report); len(notes) > 0 && !a.gateRelayed {
+						a.gateRelayed = true
+						a.append(llm.UserText("<quality-gate>\n" + strings.Join(notes, "\n") + "\n</quality-gate>\nThe quality gate passed, with these notes for the user. " +
+							"Tell the user about them in a few sentences. Where a note comes from your own change in this turn and the fix is clear, fix it and say so."))
+						continue
 					}
 				case len(a.gateFailed) > 0:
 					a.emit(Event{Kind: EvNotice, Level: LevelWarn, Text: "The quality gate still had blocking findings after " + plural(a.opts.GateRounds, "round") + ", and the last changes were not checked. Review the findings above before you apply."})
@@ -1078,6 +1092,21 @@ func (a *Agent) takeToolImages(results []llm.Part) []llm.Part {
 		delete(a.toolImages, r.ToolCallID)
 		out = append(out, llm.Part{Kind: llm.PartText, Text: fmt.Sprintf("The image from the %s call %s:", r.ToolName, r.ToolCallID)})
 		out = append(out, imgs...)
+	}
+	return out
+}
+
+// GateRelayMark starts the lines of a gate report that the user must hear
+// even when the gate passes.
+const GateRelayMark = "tell the user: "
+
+// relayNotes are the lines of a gate report marked for the user.
+func relayNotes(report string) []string {
+	var out []string
+	for _, line := range strings.Split(report, "\n") {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(line), GateRelayMark); ok {
+			out = append(out, "- "+text)
+		}
 	}
 	return out
 }

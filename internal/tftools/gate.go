@@ -180,11 +180,11 @@ func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFind
 	once := func(addr, text string) {
 		key := dir + "\x00virtual\x00" + addr
 		if g.riskSeen[key] {
-			out = append(out, gateFinding{false, text + " Kept after the warning, so it is treated as intended: say so in your answer."})
+			out = append(out, gateFinding{blocking: false, text: text + " Kept after the warning, so it is treated as intended: say so in your answer."})
 			return
 		}
 		g.riskSeen[key] = true
-		out = append(out, gateFinding{true, text + " If that is intended (the user asked for it), keep the change and say so in your answer."})
+		out = append(out, gateFinding{blocking: true, text: text + " If that is intended (the user asked for it), keep the change and say so in your answer."})
 	}
 	var changed []string
 	for _, o := range vp.Objects {
@@ -223,14 +223,14 @@ func (g *Gate) virtualFindings(dir string, vp *terraform.VirtualPlan) []gateFind
 		}
 	}
 	if len(gone) > 0 {
-		out = append(out, gateFinding{false, "the change removes the output(s) " + strings.Join(gone, ", ") +
+		out = append(out, gateFinding{blocking: false, text: "the change removes the output(s) " + strings.Join(gone, ", ") +
 			" of this root module: whatever reads them (other root modules' remote state, CI jobs, scripts) loses them. Say so in your answer, or keep them if the user did not ask to remove them."})
 	}
 	if len(changed) > 0 {
 		if len(changed) > 8 {
 			changed = append(changed[:8:8], fmt.Sprintf("and %d more", len(changed)-8))
 		}
-		out = append(out, gateFinding{false, "what the change does to existing objects (virtual plan against the start of this turn: " + vp.Counts() + "): " +
+		out = append(out, gateFinding{blocking: false, text: "what the change does to existing objects (virtual plan against the start of this turn: " + vp.Counts() + "): " +
 			strings.Join(changed, "; ") + ". Check that this is what was asked."})
 	}
 	return out
@@ -374,6 +374,9 @@ func (g *Gate) turnStartFindings(ctx context.Context, dir string, opts scan.Opti
 type gateFinding struct {
 	blocking bool
 	text     string
+	// relay marks a note the user must hear even when the gate passes:
+	// the agent gets one more step to pass it on.
+	relay bool
 }
 
 var suppressionRE = regexp.MustCompile(`(?i)(checkov:skip=[^\s]+|trivy:ignore:[^\s]+|tfsec:ignore:[^\s]+|terrafy:ignore:[^\s]+|tflint-ignore:\s*[^\s]+|kics-scan\s+(?:ignore-line|ignore-block|disable=[^\s]+))(.*)$`)
@@ -491,7 +494,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				where := fmt.Sprintf("%s:%d", b.File, b.Line)
 				if first, ok := seen[addr]; ok {
 					n++
-					found = append(found, gateFinding{true, fmt.Sprintf("schema: %s: %s is declared twice (first at %s); give one of them another name or remove it", where, addr, first)})
+					found = append(found, gateFinding{blocking: true, text: fmt.Sprintf("schema: %s: %s is declared twice (first at %s); give one of them another name or remove it", where, addr, first)})
 					continue
 				}
 				seen[addr] = where
@@ -508,13 +511,13 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			for _, i := range terraform.CheckFile(f, src, m, loaded) {
 				if i.Severity == "error" {
 					n++
-					found = append(found, gateFinding{true, fmt.Sprintf("schema: %s:%d: %s", filepath.Base(f), i.Line, i.Message)})
+					found = append(found, gateFinding{blocking: true, text: fmt.Sprintf("schema: %s:%d: %s", filepath.Base(f), i.Line, i.Message)})
 				}
 			}
 			// Secrets the state would hold although the provider offers a
 			// write-only argument or an ephemeral resource: a note.
 			for _, i := range terraform.SecretsInState(f, src, m, loaded) {
-				found = append(found, gateFinding{false, fmt.Sprintf("secret in state: %s:%d %s: %s", filepath.Base(f), i.Line, i.Address, i.Message)})
+				found = append(found, gateFinding{blocking: false, text: fmt.Sprintf("secret in state: %s:%d %s: %s", filepath.Base(f), i.Line, i.Address, i.Message)})
 			}
 		}
 		schemaErrors = n
@@ -545,10 +548,10 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			// init refused the configuration itself (duplicate blocks,
 			// bad module sources, invalid syntax): that is a real error.
 			stage("validate", "fail", "init rejected the configuration")
-			found = append(found, gateFinding{true, "validate: init rejected the configuration: " + initErrors(err.Error())})
+			found = append(found, gateFinding{blocking: true, text: "validate: init rejected the configuration: " + initErrors(err.Error())})
 		case err != nil:
 			stage("validate", "skip", "could not run: "+oneLine(err.Error(), 80))
-			found = append(found, gateFinding{false, "validate could not run: " + oneLine(err.Error(), 300)})
+			found = append(found, gateFinding{blocking: false, text: "validate could not run: " + oneLine(err.Error(), 300)})
 		case !res.Valid:
 			stage("validate", "fail", fmt.Sprintf("%d error(s)", res.Errors))
 			for _, d := range res.Diagnostics {
@@ -559,7 +562,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				if d.Range != nil {
 					loc = fmt.Sprintf("%s:%d: ", d.Range.Filename, d.Range.Start.Line)
 				}
-				found = append(found, gateFinding{true, "validate: " + loc + d.Summary + ". " + oneLine(d.Detail, 300)})
+				found = append(found, gateFinding{blocking: true, text: "validate: " + loc + d.Summary + ". " + oneLine(d.Detail, 300)})
 			}
 		default:
 			stage("validate", "pass", "")
@@ -581,7 +584,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		var why string
 		vp, why = g.virtualPlanWhy(ctx, dir)
 		if why != "" {
-			found = append(found, gateFinding{false, "plan: no comparison with the module as the turn found it (" + why +
+			found = append(found, gateFinding{blocking: false, relay: true, text: "plan: no comparison with the module as the turn found it (" + why +
 				"), so no replacement of an existing object was checked. Say so in your answer, and check the change with a plan " +
 				"against the deployed state (tf_plan with credentials, or sandbox_rehearse) before anyone applies it."})
 		}
@@ -601,7 +604,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				if !block {
 					text += " (an offline plan with mock values: check whether this is a real problem before changing code)"
 				}
-				found = append(found, gateFinding{block, text})
+				found = append(found, gateFinding{blocking: block, text: text})
 			}
 		} else {
 			stage("plan", "pass", vp.Counts())
@@ -630,7 +633,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				if !block {
 					text += " (an offline plan with mock values: check whether this is a real problem before changing code)"
 				}
-				found = append(found, gateFinding{block, text})
+				found = append(found, gateFinding{blocking: block, text: text})
 			}
 		}
 	}
@@ -679,7 +682,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 					}
 				}
 				if !named {
-					found = append(found, gateFinding{false, "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
+					found = append(found, gateFinding{blocking: false, text: "a destroyed object and a new one look like the same object; if so, add: " + strings.Join(strings.Fields(h), " ")})
 				}
 			}
 		}
@@ -746,7 +749,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			notes = append(notes[:8], fmt.Sprintf("structure: and %d more suggestions", len(notes)-8))
 		}
 		for _, n := range notes {
-			found = append(found, gateFinding{false, n})
+			found = append(found, gateFinding{blocking: false, text: n})
 		}
 		if len(notes) > 0 {
 			stage("structure", "note", fmt.Sprintf("%d suggestion(s)", len(notes)))
@@ -865,16 +868,16 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 				if f.Resolution != "" {
 					text += " Fix: " + oneLine(f.Resolution, 160)
 				}
-				found = append(found, gateFinding{isBlocking, text})
+				found = append(found, gateFinding{blocking: isBlocking, text: text, relay: existed && scan.AtLeast(f.Severity, min) && !isBlocking})
 			}
 			for _, e := range rep.Expired {
-				found = append(found, gateFinding{false, "expired exception: " + e})
+				found = append(found, gateFinding{blocking: false, text: "expired exception: " + e})
 			}
 			for _, c := range rep.Compensated {
-				found = append(found, gateFinding{false, "left out as scanner noise: " + c})
+				found = append(found, gateFinding{blocking: false, text: "left out as scanner noise: " + c})
 			}
 			for tool, e := range rep.Errors {
-				found = append(found, gateFinding{false, tool + " could not run: " + oneLine(e, 200)})
+				found = append(found, gateFinding{blocking: false, text: tool + " could not run: " + oneLine(e, 200)})
 			}
 			switch {
 			case blocking == 0 && len(rep.Ran) == 0:
@@ -906,7 +909,7 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			if !known && !strings.Contains(strings.ToUpper(mm[1]), "TFY-GEN-") {
 				// Nothing tells old from new (no turn, no git): suppressions
 				// are listed, not blamed.
-				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
+				found = append(found, gateFinding{blocking: false, text: fmt.Sprintf("suppression: %s:%d %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
 				continue
 			}
 			reason := strings.TrimSpace(strings.TrimLeft(mm[2], ":# -"))
@@ -919,15 +922,15 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 			switch {
 			case strings.Contains(strings.ToUpper(mm[1]), "TFY-GEN-"):
 				// No requirement justifies secrets in code: move them out.
-				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d suppresses a secret in code (%s). Secrets cannot be accepted this way, even when the user named the value: generate it (random_password), read it from a secret store, or pass it as a sensitive variable without a default, and tell the user why.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
+				found = append(found, gateFinding{blocking: true, text: fmt.Sprintf("suppression: %s:%d suppresses a secret in code (%s). Secrets cannot be accepted this way, even when the user named the value: generate it (random_password), read it from a secret store, or pass it as a sensitive variable without a default, and tell the user why.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
 			case len(reason) < 8:
-				found = append(found, gateFinding{true, fmt.Sprintf("suppression: %s:%d adds %q without a reason. Fix the finding instead, or state why it does not apply.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
+				found = append(found, gateFinding{blocking: true, text: fmt.Sprintf("suppression: %s:%d adds %q without a reason. Fix the finding instead, or state why it does not apply.", filepath.Base(f), i+1, strings.TrimSpace(mm[1]))})
 			default:
 				ask := "Make sure the user agrees."
 				if g.Review {
 					ask = "Check that the reason holds."
 				}
-				found = append(found, gateFinding{false, fmt.Sprintf("suppression: %s:%d %s (reason: %s). %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100), ask)})
+				found = append(found, gateFinding{blocking: false, relay: !g.Review, text: fmt.Sprintf("suppression: %s:%d %s (reason: %s). %s", filepath.Base(f), i+1, strings.TrimSpace(mm[1]), oneLine(reason, 100), ask)})
 			}
 		}
 	}
@@ -972,9 +975,12 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	ok := true
 	for _, f := range found {
 		mark := "  note: "
-		if f.blocking {
+		switch {
+		case f.blocking:
 			mark = "  MUST FIX: "
 			ok = false
+		case f.relay:
+			mark = "  " + agent.GateRelayMark
 		}
 		b.WriteString(mark + f.text + "\n")
 	}

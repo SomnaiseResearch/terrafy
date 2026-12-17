@@ -194,22 +194,22 @@ func (g *Gate) destroyRisks(ctx context.Context, dir string) []gateFinding {
 		if existed[r.Address] {
 			// The code and the state differed before the turn began:
 			// an unapplied change or drift, not this change.
-			out = append(out, gateFinding{false, "destroy: " + r.Message + " A plan of the module as the turn found it does the same: the code and the state differed before this change (an unapplied change or drift). Not caused by this change: tell the user before anyone applies."})
+			out = append(out, gateFinding{blocking: false, relay: true, text: "destroy: " + r.Message + " A plan of the module as the turn found it does the same: the code and the state differed before this change (an unapplied change or drift). Not caused by this change: tell the user before anyone applies."})
 			continue
 		}
 		if g.Review {
 			// People read reviews; deleting on purpose is common in pull
 			// requests, so this warns without failing the check.
-			out = append(out, gateFinding{false, "destroy: " + r.Message})
+			out = append(out, gateFinding{blocking: false, text: "destroy: " + r.Message})
 			continue
 		}
 		key := dir + "\x00" + r.Address
 		if g.riskSeen[key] {
-			out = append(out, gateFinding{false, "destroy: " + r.Message + " Kept after the warning, so it is treated as intended: say so in your answer."})
+			out = append(out, gateFinding{blocking: false, relay: true, text: "destroy: " + r.Message + " Kept after the warning, so it is treated as intended: say so in your answer."})
 			continue
 		}
 		g.riskSeen[key] = true
-		out = append(out, gateFinding{true, "destroy: " + r.Message + " If destroying it is intended (the user asked to delete it), keep the change and say so in your answer."})
+		out = append(out, gateFinding{blocking: true, text: "destroy: " + r.Message + " If destroying it is intended (the user asked to delete it), keep the change and say so in your answer."})
 	}
 	return out
 }
