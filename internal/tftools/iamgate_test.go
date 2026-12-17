@@ -19,7 +19,7 @@ func TestIAMFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &Gate{E: NewEngine(root, t.TempDir(), config.Defaults(), nil)}
-	found, checked := g.iamFindings(root, []string{filepath.Join(root, "main.tf")})
+	found, checked, _, _ := g.iamFindings(root, []string{filepath.Join(root, "main.tf")})
 	if !checked {
 		t.Fatal("no workloads checked")
 	}
@@ -43,7 +43,28 @@ func TestIAMFindings(t *testing.T) {
 		t.Errorf("stage %s %s", status, detail)
 	}
 	// A turn that changed another file hears nothing about these.
-	if found, _ := g.iamFindings(root, []string{filepath.Join(root, "outputs.tf")}); len(found) != 0 {
+	if found, _, _, _ := g.iamFindings(root, []string{filepath.Join(root, "outputs.tf")}); len(found) != 0 {
 		t.Errorf("findings outside the turn's files: %v", found)
+	}
+}
+
+func TestNetworkFindings(t *testing.T) {
+	root := t.TempDir()
+	data, err := os.ReadFile(filepath.Join("..", "iamsim", "testdata", "network", "main.tf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.tf"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := &Gate{E: NewEngine(root, t.TempDir(), config.Defaults(), nil)}
+	_, _, net, checked := g.iamFindings(root, []string{filepath.Join(root, "main.tf")})
+	if !checked || len(net) != 4 {
+		t.Fatalf("checked %v, %d findings: %+v", checked, len(net), net)
+	}
+	for _, f := range net {
+		if f.blocking || !f.relay || !strings.HasPrefix(f.text, "network: ") {
+			t.Errorf("%+v", f)
+		}
 	}
 }

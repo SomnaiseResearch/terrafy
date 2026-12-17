@@ -54,7 +54,7 @@ func TestCorpus(t *testing.T) {
 			}
 			loaded++
 			principals += len(m.Principals)
-			rs := m.Requirements()
+			rs := append(m.Requirements(), m.NetworkRequirements()...)
 			reqs += len(rs)
 			if os.Getenv("TERRAFY_IAMSIM_CORPUS_SHOW") != "" {
 				for _, r := range rs {

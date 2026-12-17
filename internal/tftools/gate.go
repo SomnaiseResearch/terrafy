@@ -702,12 +702,24 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 	// 2e. IAM wiring of workloads: a service that cannot assume its role
 	// blocks; permissions a workload needs and its role lacks are notes.
 	if m != nil && ctx.Err() == nil {
-		if iamFound, checked := g.iamFindings(dir, files); checked {
+		iamFound, checked, netFound, netChecked := g.iamFindings(dir, files)
+		if checked {
 			found = append(found, iamFound...)
 			status, detail := iamStage(iamFound)
 			stage("iam", status, detail)
 			if status == "pass" {
 				passed = append(passed, "IAM wiring of the workloads")
+			}
+		}
+		// The network wiring of workloads in a VPC: notes, since a route
+		// or endpoint may come from outside the module.
+		if netChecked {
+			found = append(found, netFound...)
+			if len(netFound) > 0 {
+				stage("network", "note", fmt.Sprintf("%d workload(s) cannot reach services", len(netFound)))
+			} else {
+				stage("network", "pass", "")
+				passed = append(passed, "network wiring of the workloads")
 			}
 		}
 	}
