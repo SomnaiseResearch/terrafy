@@ -209,39 +209,28 @@ func Run(ctx context.Context, o Options) ([]Result, error) {
 			}
 		}()
 	}
-	sem := make(chan struct{}, o.Parallel)
-	var wg sync.WaitGroup
-	for i, j := range jobs {
-		wg.Add(1)
-		go func(i int, j job) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if ctx.Err() != nil {
-				return
+	inOrder(ctx, len(jobs), o.Parallel, func(i int) {
+		j := jobs[i]
+		results[i] = runOne(ctx, o, j.task, j.variant, j.run, runner)
+		if o.Progress != nil {
+			r := results[i]
+			extra := ""
+			if r.Checks.State != "" {
+				extra += " state=" + r.Checks.State
 			}
-			results[i] = runOne(ctx, o, j.task, j.variant, j.run, runner)
-			if o.Progress != nil {
-				r := results[i]
-				extra := ""
-				if r.Checks.State != "" {
-					extra += " state=" + r.Checks.State
-				}
-				if r.Checks.Import != "" {
-					extra += " import=" + r.Checks.Import
-				}
-				if r.Checks.Deploy != "" {
-					extra += " deploy=" + r.Checks.Deploy
-				}
-				o.Progress(fmt.Sprintf("%-26s %-5s run %d  validate=%-5v intent=%-5v secure=%-5v%s  %3d tools  %4.0fs  $%.4f%s",
-					r.Task, r.Variant, r.Run, r.Checks.Validate, r.Checks.Intent, r.Checks.Secure, extra, r.ToolCalls, r.Seconds, r.Cost, errNote(r)))
+			if r.Checks.Import != "" {
+				extra += " import=" + r.Checks.Import
 			}
-			if o.Deployer != nil {
-				deployQ <- i
+			if r.Checks.Deploy != "" {
+				extra += " deploy=" + r.Checks.Deploy
 			}
-		}(i, j)
-	}
-	wg.Wait()
+			o.Progress(fmt.Sprintf("%-26s %-5s run %d  validate=%-5v intent=%-5v secure=%-5v%s  %3d tools  %4.0fs  $%.4f%s",
+				r.Task, r.Variant, r.Run, r.Checks.Validate, r.Checks.Intent, r.Checks.Secure, extra, r.ToolCalls, r.Seconds, r.Cost, errNote(r)))
+		}
+		if o.Deployer != nil {
+			deployQ <- i
+		}
+	})
 	close(deployQ)
 	dwg.Wait()
 	return results, ctx.Err()
@@ -595,4 +584,31 @@ func errorLine(s string) string {
 		return line
 	}
 	return ""
+}
+
+// inOrder calls run for 0 to n-1, at most parallel at a time, and starts
+// them in index order: a call takes its slot only after every earlier call
+// took one. Goroutines that compete for a slot start in no fixed order, and
+// then a state task that took a slot early waits for its start state while
+// the runs that need none wait for the slot. When ctx ends, no further call
+// starts; inOrder returns when the started calls have returned.
+func inOrder(ctx context.Context, n, parallel int, run func(i int)) {
+	sem := make(chan struct{}, max(parallel, 1))
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			run(i)
+		}(i)
+	}
+	wg.Wait()
 }
