@@ -696,6 +696,19 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
+	// 2e. IAM wiring of workloads: a service that cannot assume its role
+	// blocks; permissions a workload needs and its role lacks are notes.
+	if m != nil && ctx.Err() == nil {
+		if iamFound, checked := g.iamFindings(dir, files); checked {
+			found = append(found, iamFound...)
+			status, detail := iamStage(iamFound)
+			stage("iam", status, detail)
+			if status == "pass" {
+				passed = append(passed, "IAM wiring of the workloads")
+			}
+		}
+	}
+
 	// 3. Structure: version pins, module interface, naming. Suggestions
 	// only, limited to the changed files.
 	if m != nil {
