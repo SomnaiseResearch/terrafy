@@ -277,6 +277,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case updateDoneMsg:
+		return m, m.say(msg.text)
+
 	case welcomeMsg:
 		if !m.welcomed {
 			m.welcomed = true
