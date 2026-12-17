@@ -51,6 +51,7 @@ var commands = []command{
 	{"issue", "<number>", "work on a GitHub issue"},
 	{"ci", "", "set up CI on GitHub Actions: checks and plans on pull requests, gated applies with OIDC"},
 	{"upgrade", "<provider> [version]", "upgrade a provider: what breaks, then the changes, checked by the gate"},
+	{"update", "", "install the latest Terrafy release; it takes effect at the next start"},
 	{"test", "[dir]", "write terraform tests for a module and prove with mutants that they catch mistakes"},
 	{"context", "[self|auto|off]", "choose who manages the context window"},
 	{"plan", "[dir]", "run terraform plan with blast radius"},
@@ -175,6 +176,8 @@ func (m model) runCommand(text string) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tea.Sequence(echo, m.say(t.Fg(t.Error).Render("  Use aws, azure, gcp or auto.")))
+	case "update":
+		return m, tea.Sequence(echo, m.say(t.Faint.Render("  Looking for a newer release...")), selfUpdate())
 	case "cost":
 		total, cost, ctxTok := m.app.Agent.Usage()
 		line := fmt.Sprintf("  input %s (cached %s, written %s) · output %s · context %s",
