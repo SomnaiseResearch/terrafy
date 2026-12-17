@@ -102,7 +102,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
   - Anthropic, OpenAI, DeepSeek, Gemini, Mistral, OpenRouter, Groq, xAI, Together, Fireworks, Cerebras, Moonshot AI, Z.ai, Qwen, MiniMax, Hugging Face, DeepInfra, SambaNova, the Vercel AI Gateway and NVIDIA, and any endpoint that speaks the OpenAI or Anthropic protocol.
   - Local models through Ollama, LM Studio or vLLM. Tool calls that smaller models break (raw newlines in strings, trailing commas, calls written as text) are repaired instead of failing, and a model with a small context window gets the core tools and loads others with `tool_search`, so the tool schemas do not fill its context.
 - **Extensible.**
-  - 24 built-in Terraform skills and custom slash commands.
+  - 25 built-in Terraform skills and custom slash commands.
   - Hooks compatible with Claude Code.
   - MCP servers, for example the HashiCorp Terraform MCP server.
   - Your own Rego policies.
@@ -146,7 +146,7 @@ With `deploy = "note"` or `"block"` in the `[gate]` section of your own configur
 
 ## Extend it
 
-- **Skills** are Markdown playbooks that the agent loads when a task matches. It has 24 built in, for example `aws-s3-secure`, `state-refactoring`, `import-existing`, `provider-upgrade` and `drift-remediation`. Add your own in `~/.terrafy/skills/<name>/SKILL.md` or, for a trusted project, in `.terrafy/skills`.
+- **Skills** are Markdown playbooks that the agent loads when a task matches. It has 25 built in, for example `aws-s3-secure`, `state-refactoring`, `import-existing`, `provider-upgrade` and `drift-remediation`. Add your own in `~/.terrafy/skills/<name>/SKILL.md` or, for a trusted project, in `.terrafy/skills`.
 - **Slash commands** are prompt templates in `~/.terrafy/commands/<name>.md` or `.terrafy/commands`. They support `$ARGUMENTS` and `$1` to `$9`.
 - **Hooks** use the Claude Code format (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart`). Exit code 2 blocks an action.
 - **MCP servers** come from your configuration:

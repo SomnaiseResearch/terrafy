@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The `runbooks-and-decisions` skill: an operations runbook for a root module written from its code (what runs,
+  deploying, health, backups and restore, rollback, access and secrets, known problems, a placeholder for contacts),
+  and architecture decision records in the project's ADR directory, which later sessions read and follow.
 - A budget: `[cost] max_monthly_increase` and `max_monthly_total`. With Infracost installed, the quality gate prices
   each change of the turn and blocks one over the limits, and otherwise tells the agent what it costs per month;
   `tf_plan` marks a plan over them and `tf_apply` refuses it. An untrusted project may set or lower the limits only.
