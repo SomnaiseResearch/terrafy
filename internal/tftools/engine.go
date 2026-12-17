@@ -39,6 +39,8 @@ type Engine struct {
 	// overBudget holds, by module, how its latest plan breaks the cost
 	// limits; tf_apply refuses such a plan.
 	overBudget map[string][]string
+	// prevPlans are the plans the latest ones replaced, by module.
+	prevPlans map[string]*terraform.PlanResult
 	// viewed holds the latest plan to look at, offline plans too, which
 	// tf_apply must never use.
 	viewed map[string]*terraform.PlanResult
@@ -89,6 +91,10 @@ func (e *Engine) RememberPlan(dir string, p *terraform.PlanResult) {
 	defer e.mu.Unlock()
 	if e.plans == nil {
 		e.plans = map[string]*terraform.PlanResult{}
+		e.prevPlans = map[string]*terraform.PlanResult{}
+	}
+	if old := e.plans[dir]; old != nil {
+		e.prevPlans[dir] = old
 	}
 	e.plans[dir] = p
 	if e.viewed == nil {
@@ -132,6 +138,13 @@ func (e *Engine) OverBudget(dir string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.overBudget[dir]
+}
+
+// PreviousPlan returns the plan of a module before its latest one.
+func (e *Engine) PreviousPlan(dir string) *terraform.PlanResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.prevPlans[dir]
 }
 
 // LastPlan returns the latest plan of a module.
