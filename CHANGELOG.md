@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The `github` tool closes the pull request loop: `checks` with `wait` waits until no check is pending, `review_threads`
+  reads the inline review comments on lines of the code (unresolved first, with comment ids), and `thread_reply`
+  answers a thread. The system prompt describes the loop from the pull request to the addressed reviews.
 - `tf_plan_explain` debugs the last plan of a module: the exact before and after of each attribute, which change forces
   a replacement, which values are known only after apply and why, updates that are only JSON formatting or list order
   (perpetual diff candidates), what an object reads and what reads it, and expressions evaluated with the plan's
