@@ -1173,3 +1173,27 @@ func (l *loader) dependsOn(from, to string) bool {
 	}
 	return false
 }
+
+// nestedBlocks evaluates the arguments of every nested block of a type;
+// arguments not known statically are left out.
+func (l *loader) nestedBlocks(addr, block string) ([]map[string]cty.Value, bool) {
+	in := l.instance(addr)
+	if in == nil {
+		return nil, false
+	}
+	blocks, ok := blocksOf(in.b.body, block, l.instanceCtx(in, l.finalCtx()))
+	if !ok {
+		return nil, false
+	}
+	var out []map[string]cty.Value
+	for _, b := range blocks {
+		vals := map[string]cty.Value{}
+		for name, a := range b.body.Attributes {
+			if v, d := a.Expr.Value(b.ctx); !d.HasErrors() && v.IsWhollyKnown() {
+				vals[name] = v
+			}
+		}
+		out = append(out, vals)
+	}
+	return out, true
+}

@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The quality gate checks the network wiring of workloads in a VPC, offline: a Lambda function or ECS service whose
+  subnets have no route to a NAT gateway and whose VPC has no endpoint for a service it calls (read from its role) is
+  reported, as is a Fargate task that cannot reach what it needs to pull its image from ECR or to send `awslogs` logs.
+  Routes, route table associations, the main route table, gateway endpoints per route table and interface endpoints
+  with private DNS count; a configuration that leaves any of them to another module is not judged.
+
 ## [0.5.0] - 2026-12-17
 
 Terrafy now checks what a change does before anyone applies it, without credentials: the quality gate plans a changed

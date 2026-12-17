@@ -12,37 +12,51 @@ import (
 // workload needs and its role lacks is a note, since a policy outside
 // the module may grant it. Only workloads whose files (or whose role's
 // files) the turn changed are reported; checked says whether the module
-// has workloads at all.
-func (g *Gate) iamFindings(dir string, files []string) (found []gateFinding, checked bool) {
+// has workloads at all. The network wiring of workloads in a VPC comes
+// with it (net, netChecked): whether they reach the AWS services they
+// call.
+func (g *Gate) iamFindings(dir string, files []string) (found []gateFinding, checked bool, net []gateFinding, netChecked bool) {
 	m, err := iamsim.Load(dir, g.E.Root)
 	if err != nil {
-		return nil, false
-	}
-	reqs, n := m.Requirements(), m.Workloads()
-	if n == 0 {
-		return nil, false
+		return nil, false, nil, false
 	}
 	scope := map[string]bool{}
 	for _, f := range files {
 		scope[filepath.Base(f)] = true
 	}
-	for _, r := range reqs {
-		if len(scope) > 0 {
-			hit := false
-			for _, f := range r.Files {
-				hit = hit || scope[f]
+	inScope := func(r iamsim.Requirement) bool {
+		if len(scope) == 0 {
+			return true
+		}
+		for _, f := range r.Files {
+			if scope[f] {
+				return true
 			}
-			if !hit {
+		}
+		return false
+	}
+	if m.Workloads() > 0 {
+		checked = true
+		for _, r := range m.Requirements() {
+			if !inScope(r) {
 				continue
 			}
+			text := "iam: " + r.Text
+			if !r.Blocking {
+				text += " Check with tf_iam_simulate."
+			}
+			found = append(found, gateFinding{blocking: r.Blocking, text: text, relay: !r.Blocking})
 		}
-		text := "iam: " + r.Text
-		if !r.Blocking {
-			text += " Check with tf_iam_simulate."
-		}
-		found = append(found, gateFinding{blocking: r.Blocking, text: text, relay: !r.Blocking})
 	}
-	return found, true
+	if m.NetworkWorkloads() > 0 {
+		netChecked = true
+		for _, r := range m.NetworkRequirements() {
+			if inScope(r) {
+				net = append(net, gateFinding{text: "network: " + r.Text, relay: true})
+			}
+		}
+	}
+	return found, checked, net, netChecked
 }
 
 // iamStage is the gate ladder's iam stage for the findings.
