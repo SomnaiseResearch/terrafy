@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"strings"
 )
 
 // These variables are set with -ldflags at release time.
@@ -33,10 +34,16 @@ func Get() Info {
 		GoVersion: runtime.Version(),
 		Platform:  runtime.GOOS + "/" + runtime.GOARCH,
 	}
+	bi, ok := debug.ReadBuildInfo()
+	// go install of a tagged module version records the version in the
+	// build info instead of the release ldflags.
+	if ok && info.Version == "dev" && strings.HasPrefix(bi.Main.Version, "v") && !strings.Contains(bi.Main.Version, "-0.") {
+		info.Version = strings.TrimPrefix(bi.Main.Version, "v")
+	}
 	if info.Commit != "" {
 		return info
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
+	if ok {
 		for _, s := range bi.Settings {
 			switch s.Key {
 			case "vcs.revision":
