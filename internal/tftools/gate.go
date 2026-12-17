@@ -668,12 +668,12 @@ func (g *Gate) CheckModule(ctx context.Context, dir string, files []string, emit
 		}
 	}
 
-	// 2d. Team standards: required tags and allowed regions, blocking.
+	// 2d. Team standards: tags, regions, KMS keys and module sources, blocking.
 	if m != nil && ctx.Err() == nil {
 		if std := g.standardsFindings(ctx, dir, m, files); len(std) > 0 {
 			found = append(found, std...)
 			stage("standards", "fail", fmt.Sprintf("%d violation(s)", len(std)))
-		} else if len(g.E.Cfg.Standards.RequiredTags)+len(g.E.Cfg.Standards.AllowedRegions) > 0 {
+		} else if g.E.Cfg.Standards.Checked() {
 			stage("standards", "pass", "")
 			passed = append(passed, "team standards")
 		}
