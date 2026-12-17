@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   has one), API Gateway integrations, CloudWatch Logs subscription filters and Lambda targets of load balancers each
   need the receiving function, queue or topic to let the sending service in; a missing grant is reported with the
   `aws_lambda_permission` or policy statement to add. `iamsim.ServiceMay` evaluates service principals.
+- `terrafy update` installs the latest release (or `--version` a given one) in place of the running binary: the
+  archive is checked against the release's checksums, the new binary must run and report its version, and it takes
+  the old one's place in one rename. `--check` exits with 2 when a newer release exists. The interface mentions a new
+  release once a day (`TERRAFY_NO_UPDATE_CHECK=1` turns that off). `go install` builds now report their module version.
 - Plans compared: `tf_plan` says what changed since the module's previous plan in the session (actions, reasons for a
   replacement, planned values, secrets masked), and `tf_plan_compare` compares a module's latest plan with its
   previous one, with another environment's latest plan, or with a plan JSON file. Also served over MCP.
