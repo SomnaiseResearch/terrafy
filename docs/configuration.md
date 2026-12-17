@@ -158,7 +158,9 @@ The quality gate runs before the agent finishes a turn that changed `.tf` files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `infracost` | `auto` | Price plans with [Infracost](https://www.infracost.io) when the `infracost` binary is installed and has an API key (`INFRACOST_API_KEY` or `infracost auth login`); `off` never runs it. `tf_plan`, `terrafy plan` and the plan card then show the monthly cost change and the largest changes. Infracost sends resource types and attributes to its pricing API, so a project file can only turn it off. |
+| `infracost` | `auto` | Price plans with [Infracost](https://www.infracost.io) when the `infracost` binary is installed and has an API key (`INFRACOST_API_KEY` or `infracost auth login`); `off` never runs it. `tf_plan`, `terrafy plan` and the plan card then show the monthly cost change and the largest changes. Infracost sends resource types and attributes to its pricing API, so a project file can only turn it off. With Infracost, the quality gate also prices each change of the turn (Infracost reads the module as the turn found it and as it is now; a new module is priced whole) and passes the monthly cost change on to the agent. |
+| `max_monthly_increase` | none | How much one change may raise a module's monthly cost, in the currency Infracost reports (USD unless configured). Over it the gate blocks the change and `tf_apply` refuses the plan. |
+| `max_monthly_total` | none | What a module may cost per month after a change; checked like `max_monthly_increase`. A project file that is not trusted may set or lower both limits, never raise or remove them. |
 
 ## `[policy]`
 
