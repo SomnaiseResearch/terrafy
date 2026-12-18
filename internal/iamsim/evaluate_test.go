@@ -1,6 +1,8 @@
 package iamsim
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -65,6 +67,15 @@ func TestEvaluateDecisions(t *testing.T) {
 		{name: "a deny with NotAction leaves the listed actions alone: allowed",
 			identity: `[{"Effect":"Allow","Action":"s3:*","Resource":"*"},{"Effect":"Deny","NotAction":"s3:Get*","Resource":"*"}]`,
 			action:   "s3:GetObject", arn: testBucket + "/a", want: "allowed"},
+		{name: "a deny with NotPrincipal applies to every principal it does not list: explicit-deny",
+			identity: allowAll, resource: `[{"Effect":"Deny","NotPrincipal":{"AWS":"arn:aws:iam::111122223333:role/admin"},"Action":"s3:*","Resource":"*"}]`,
+			action: "s3:GetObject", arn: testBucket + "/a", want: "explicit-deny"},
+		{name: "a deny with NotPrincipal that lists the role: unknown, IAM also matches the role's session and account",
+			identity: allowAll, resource: `[{"Effect":"Deny","NotPrincipal":{"AWS":["arn:aws:iam::111122223333:role/app","arn:aws:iam::111122223333:root"]},"Action":"s3:*","Resource":"*"}]`,
+			action: "s3:GetObject", arn: testBucket + "/a", want: "unknown", note: "a deny may apply"},
+		{name: "an allow with NotPrincipal grants every principal it does not list: allowed",
+			resource: `[{"Effect":"Allow","NotPrincipal":{"AWS":"arn:aws:iam::111122223333:role/other"},"Action":"sqs:SendMessage","Resource":"*"}]`,
+			action:   "sqs:SendMessage", arn: "arn:aws:sqs:eu-central-1:111122223333:orders", want: "allowed"},
 
 		// Implicit deny: nothing allows the request.
 		{name: "no policy at all: denied",
@@ -206,7 +217,8 @@ func TestConditionsAreNamed(t *testing.T) {
 // TestTrustAndServiceDecisions: trust policies and resource policies for
 // AWS services follow the same rules: a deny without conditions wins, an
 // allow with conditions is conditional, and so is an allow next to a deny
-// with conditions.
+// with conditions. NotPrincipal applies to every principal it does not
+// list.
 func TestTrustAndServiceDecisions(t *testing.T) {
 	trust := func(list string) *Principal {
 		return &Principal{Address: "aws_iam_role.app", ARN: testRole, Account: testAccount, Trust: statements(t, "trust", list)}
@@ -220,6 +232,8 @@ func TestTrustAndServiceDecisions(t *testing.T) {
 		{"a deny for the service wins: denied", "[" + allowLambda + `,{"Effect":"Deny","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]`, "lambda.amazonaws.com", "denied"},
 		{"a deny with a condition: conditional", "[" + allowLambda + `,{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRole","Condition":{"StringNotEquals":{"aws:SourceAccount":"111122223333"}}}]`, "lambda.amazonaws.com", "conditional"},
 		{"an allow with a condition: conditional", `[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:SourceAccount":"111122223333"}}}]`, "lambda.amazonaws.com", "conditional"},
+		{"a deny with NotPrincipal that does not list the service: denied", "[" + allowLambda + `,{"Effect":"Deny","NotPrincipal":{"Service":"ecs-tasks.amazonaws.com"},"Action":"sts:AssumeRole"}]`, "lambda.amazonaws.com", "denied"},
+		{"a deny with NotPrincipal that lists the service: allowed", "[" + allowLambda + `,{"Effect":"Deny","NotPrincipal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]`, "lambda.amazonaws.com", "allowed"},
 	} {
 		if got := Trusts(trust(c.trust), c.service); got != c.want {
 			t.Errorf("trust, %s: got %s", c.name, got)
@@ -236,6 +250,7 @@ func TestTrustAndServiceDecisions(t *testing.T) {
 		{"a queue policy not known offline: unknown", "", "unknown", true},
 		{"a deny for everyone wins: explicit-deny", "[" + allowS3 + `,{"Effect":"Deny","Principal":"*","Action":"sqs:*","Resource":"*"}]`, "explicit-deny", false},
 		{"a deny with a condition: conditional", "[" + allowS3 + `,{"Effect":"Deny","Principal":"*","Action":"sqs:*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"false"}}}]`, "conditional", false},
+		{"a deny with NotPrincipal that does not list the service: explicit-deny", "[" + allowS3 + `,{"Effect":"Deny","NotPrincipal":{"AWS":"arn:aws:iam::111122223333:role/admin"},"Action":"sqs:*","Resource":"*"}]`, "explicit-deny", false},
 	} {
 		target := Target{ARN: queue, Policies: statements(t, "queue policy", c.policy), PolicyUnknown: c.unknown}
 		if got := ServiceMay("s3.amazonaws.com", "sqs:SendMessage", target); got != c.want {
@@ -247,13 +262,16 @@ func TestTrustAndServiceDecisions(t *testing.T) {
 // TestParseJSON reads the forms a policy document takes: one statement
 // or a list, strings or lists, principals as "*" or by type, Sids.
 func TestParseJSON(t *testing.T) {
-	sts, err := ParseJSON(`{"Statement":{"Sid":"One","Effect":"Allow","Action":"s3:GetObject","Resource":["a","b"],"Principal":{"AWS":"*","Service":["b.amazonaws.com","a.amazonaws.com"]}}}`, "doc")
+	sts, err := ParseJSON(`{"Statement":{"Sid":"One","Effect":"Allow","Action":"s3:GetObject","Resource":["a","b"],"Principal":{"AWS":"*","Service":["b.amazonaws.com","a.amazonaws.com"]},"NotPrincipal":{"AWS":"arn:aws:iam::1:root"}}}`, "doc")
 	if err != nil || len(sts) != 1 {
 		t.Fatalf("%v %+v", err, sts)
 	}
 	s := sts[0]
 	if s.Source != `doc, statement "One"` || strings.Join(s.Resources, ",") != "a,b" || strings.Join(s.Principals, ",") != "*,Service:a.amazonaws.com,Service:b.amazonaws.com" {
 		t.Errorf("%+v", s)
+	}
+	if strings.Join(s.NotPrincipals, ",") != "AWS:arn:aws:iam::1:root" {
+		t.Errorf("not principals %v", s.NotPrincipals)
 	}
 	if _, err := ParseJSON(`{"Statement":`, "broken"); err == nil || !strings.HasPrefix(err.Error(), "broken: not a policy document") {
 		t.Errorf("broken document: %v", err)
@@ -273,5 +291,57 @@ func TestBoundaryBlocks(t *testing.T) {
 	}
 	if BoundaryBlocks(&Principal{}, "dynamodb:*") {
 		t.Error("no boundary blocks")
+	}
+}
+
+// TestNotPrincipalFromConfig: not_principals of an aws_iam_policy_document
+// reach the simulation, so a bucket policy that denies everyone but an
+// admin role denies the worker.
+func TestNotPrincipalFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	src := `resource "aws_s3_bucket" "data" {
+  bucket = "data"
+}
+
+resource "aws_iam_role" "worker" {
+  name               = "worker"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }] })
+}
+
+resource "aws_iam_role_policy" "worker" {
+  role   = aws_iam_role.worker.name
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "s3:GetObject", Resource = "${aws_s3_bucket.data.arn}/*" }] })
+}
+
+data "aws_iam_policy_document" "data" {
+  statement {
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.data.arn, "${aws_s3_bucket.data.arn}/*"]
+    not_principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::111122223333:role/admin"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "data" {
+  bucket = aws_s3_bucket.data.id
+  policy = data.aws_iam_policy_document.data.json
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := m.Simulate("aws_iam_role.worker", "s3:GetObject", "aws_s3_bucket.data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Verdict != "explicit-deny" || strings.Join(d.By, "") != "aws_s3_bucket_policy.data, statement 1" {
+		t.Errorf("%s by %v (notes %v)", d.Verdict, d.By, d.Notes)
 	}
 }

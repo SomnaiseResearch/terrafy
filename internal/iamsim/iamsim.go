@@ -29,6 +29,9 @@ type Statement struct {
 	// statement as type:value (AWS:arn:aws:iam::123456789012:root,
 	// Service:lambda.amazonaws.com) or "*"; empty in identity policies.
 	Principals []string
+	// NotPrincipals are the principals a NotPrincipal element leaves out,
+	// in the same form: the statement applies to every other principal.
+	NotPrincipals []string
 	// Conditions name the condition operators and keys, which the
 	// simulation cannot check offline, with their values in CondValues
 	// (by operator and lower-case key: "ArnLike aws:sourcearn").
@@ -70,21 +73,8 @@ func ParseJSON(doc, source string) ([]Statement, error) {
 		if sid := str(s["Sid"]); sid != "" {
 			st.Source = fmt.Sprintf("%s, statement %q", source, sid)
 		}
-		switch p := s["Principal"].(type) {
-		case string:
-			st.Principals = []string{p}
-		case map[string]any:
-			for typ, v := range p {
-				for _, id := range strs(v) {
-					if typ == "AWS" && id == "*" {
-						st.Principals = append(st.Principals, "*")
-						continue
-					}
-					st.Principals = append(st.Principals, typ+":"+id)
-				}
-			}
-			sort.Strings(st.Principals)
-		}
+		st.Principals = principalList(s["Principal"])
+		st.NotPrincipals = principalList(s["NotPrincipal"])
 		if c, ok := s["Condition"].(map[string]any); ok {
 			st.CondValues = map[string][]string{}
 			for op, block := range c {
@@ -100,6 +90,61 @@ func ParseJSON(doc, source string) ([]Statement, error) {
 		out = append(out, st)
 	}
 	return out, nil
+}
+
+// principalList reads a Principal or NotPrincipal element as type:value
+// entries, with "*" for anyone.
+func principalList(v any) []string {
+	var out []string
+	switch p := v.(type) {
+	case string:
+		out = []string{p}
+	case map[string]any:
+		for typ, v := range p {
+			for _, id := range strs(v) {
+				if typ == "AWS" && id == "*" {
+					out = append(out, "*")
+					continue
+				}
+				out = append(out, typ+":"+id)
+			}
+		}
+		sort.Strings(out)
+	}
+	return out
+}
+
+// principalMatch says whether a statement of a resource or trust policy
+// applies to a principal; match compares one type:value entry with it. A
+// statement with NotPrincipal applies to every principal it does not
+// list. A listed entry leaves the principal out for sure only when exact
+// is set: IAM matches a role's requests by its session, the role and its
+// account, which the simulation does not model.
+func principalMatch(s Statement, exact bool, match func(string) outcome) outcome {
+	if len(s.NotPrincipals) == 0 {
+		best := oNo
+		for _, pr := range s.Principals {
+			if pr == "*" {
+				return oYes
+			}
+			best = or(best, match(pr))
+		}
+		return best
+	}
+	listed := oNo
+	for _, pr := range s.NotPrincipals {
+		if pr == "*" {
+			return oNo
+		}
+		listed = or(listed, match(pr))
+	}
+	switch {
+	case listed == oNo:
+		return oYes
+	case listed == oYes && exact:
+		return oNo
+	}
+	return oMaybe
 }
 
 func str(v any) string {
@@ -392,23 +437,33 @@ func Evaluate(p *Principal, action string, t Target) Decision {
 // names says whether a resource policy statement names the principal. An
 // allow counts only for the principal itself or anyone; a deny also for
 // its account, which covers everyone in it.
+//
+// A NotPrincipal list leaves the principal out when it names the
+// principal or its account; whether that covers the role's session is
+// not modeled, so the answer is a maybe then.
 func names(s Statement, p *Principal, deny bool) outcome {
-	best := oNo
-	for _, pr := range s.Principals {
-		if pr == "*" {
-			return oYes
-		}
+	account := func(v string) outcome {
+		return or(sameValue(v, p.Account), sameValue(v, "arn:aws:iam::"+p.Account+":root"))
+	}
+	if len(s.NotPrincipals) > 0 {
+		return principalMatch(s, false, func(pr string) outcome {
+			v, ok := strings.CutPrefix(pr, "AWS:")
+			if !ok {
+				return oNo
+			}
+			return or(sameValue(v, p.ARN), account(v))
+		})
+	}
+	return principalMatch(s, false, func(pr string) outcome {
 		v, ok := strings.CutPrefix(pr, "AWS:")
 		if !ok {
-			continue
+			return oNo
 		}
-		best = or(best, sameValue(v, p.ARN))
 		if deny {
-			best = or(best, sameValue(v, p.Account))
-			best = or(best, sameValue(v, "arn:aws:iam::"+p.Account+":root"))
+			return or(sameValue(v, p.ARN), account(v))
 		}
-	}
-	return best
+		return sameValue(v, p.ARN)
+	})
 }
 
 // namesAccount says whether a statement names the account root.
@@ -430,36 +485,36 @@ func namesAccount(s Statement, account string) outcome {
 // lambda.amazonaws.com, assume it: allowed, conditional, unknown or
 // denied.
 func Trusts(p *Principal, service string) string {
-	sc := allows(p.Trust, "sts:AssumeRole", p.ARN, func(s Statement, _ bool) outcome {
-		best := oNo
-		for _, pr := range s.Principals {
-			switch {
-			case pr == "*" || pr == "Service:"+service:
-				return oYes
-			case strings.HasPrefix(pr, "Service:") && HasHole(pr):
-				best = oMaybe
-			}
-		}
-		return best
-	})
+	named := func(s Statement, _ bool) outcome { return principalMatch(s, true, serviceEntry(service)) }
+	sc := allows(p.Trust, "sts:AssumeRole", p.ARN, named)
 	for _, s := range p.Trust {
-		if !strings.EqualFold(s.Effect, "Deny") || !actionMatches(s, "sts:AssumeRole") {
+		if !strings.EqualFold(s.Effect, "Deny") || !actionMatches(s, "sts:AssumeRole") || named(s, true) != oYes {
 			continue
 		}
-		for _, pr := range s.Principals {
-			if pr == "*" || pr == "Service:"+service {
-				if len(s.Conditions) == 0 {
-					return "denied"
-				}
-				// A deny with conditions may apply to the service.
-				sc.o = minOutcome(sc.o, oCond)
-			}
+		if len(s.Conditions) == 0 {
+			return "denied"
 		}
+		// A deny with conditions may apply to the service.
+		sc.o = minOutcome(sc.o, oCond)
 	}
 	if p.TrustUnknown && sc.o < oMaybe {
 		sc.o = oMaybe
 	}
 	return map[outcome]string{oYes: "allowed", oCond: "conditional", oMaybe: "unknown", oNo: "denied"}[sc.o]
+}
+
+// serviceEntry compares a principal entry with an AWS service principal
+// such as lambda.amazonaws.com.
+func serviceEntry(service string) func(string) outcome {
+	return func(pr string) outcome {
+		switch {
+		case pr == "Service:"+service:
+			return oYes
+		case strings.HasPrefix(pr, "Service:") && HasHole(pr):
+			return oMaybe
+		}
+		return oNo
+	}
 }
 
 // sameValue compares two exact values (principals take no wildcards),

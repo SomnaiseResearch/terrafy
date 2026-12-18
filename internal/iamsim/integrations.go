@@ -19,18 +19,7 @@ func ServiceMay(service, action string, t Target) string {
 // rule, a topic; "" when not known), with the statements that grant it.
 func serviceGrant(service, action string, t Target, source string) (string, []string) {
 	t.Policies = forSource(t.Policies, source)
-	named := func(s Statement, _ bool) outcome {
-		best := oNo
-		for _, pr := range s.Principals {
-			switch {
-			case pr == "*" || pr == "Service:"+service:
-				return oYes
-			case strings.HasPrefix(pr, "Service:") && HasHole(pr):
-				best = oMaybe
-			}
-		}
-		return best
-	}
+	named := func(s Statement, _ bool) outcome { return principalMatch(s, true, serviceEntry(service)) }
 	condDeny := false
 	for _, s := range t.Policies {
 		if strings.EqualFold(s.Effect, "Deny") && actionMatches(s, action) &&
