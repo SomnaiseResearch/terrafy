@@ -30,7 +30,7 @@ General coding agents write Terraform from memory, but provider schemas change w
 ## What it does
 
 - **Grounded in your provider version.** Every file is checked against the exact schema in your lock file before `terraform validate` runs.
-- **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 56 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
+- **A quality gate before every answer.** Validate, an offline plan with mocked providers, a destroy check, structure checks, 58 Rego policies, TFLint and Trivy. Terrafy keeps working until blocking findings are fixed and says so when some remain.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker, runs your checks against it and destroys it.
 - **Plans you can read.** Blast radius, forced replacements, `moved` blocks for renames, drift, and the cost change with Infracost.
 - **Big states split safely.** `terrafy split envs/prod --move module.db --to envs/db` moves part of a root module into a new one with `removed` and `import` blocks and proves that neither state changes.

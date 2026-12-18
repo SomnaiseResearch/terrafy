@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -1102,5 +1103,63 @@ resource "aws_db_instance" "forever" {
 	}
 	if !flagged["aws_db_instance.old"] || flagged["aws_db_instance.today"] || flagged["aws_db_instance.forever"] {
 		t.Errorf("TFY-AWS-005 flagged on %v", flagged)
+	}
+}
+
+// TestPublishedRuleCounts: the number of Rego policies the README and the
+// feature list give, and the number with a CIS reference, follow from the
+// rule files; docs/policies.md lists every rule.
+func TestPublishedRuleCounts(t *testing.T) {
+	entries, err := rulesFS.ReadDir("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idRE := regexp.MustCompile(`"(TFY-[A-Z]+-[0-9]+)"`)
+	ids := map[string]bool{}
+	for _, e := range entries {
+		src, err := rulesFS.ReadFile("rules/" + e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range idRE.FindAllStringSubmatch(string(src), -1) {
+			ids[m[1]] = true
+		}
+	}
+	for id := range References {
+		if !ids[id] {
+			t.Errorf("References names %s, which no rule file reports", id)
+		}
+	}
+	countRE := regexp.MustCompile(`(\d+) Rego policies`)
+	cisRE := regexp.MustCompile(`(\d+) of them implement a CIS Foundations Benchmark control`)
+	read := func(path string) string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for _, doc := range []string{"../../README.md", "../../docs/features.md"} {
+		text := read(doc)
+		found := countRE.FindAllStringSubmatch(text, -1)
+		if len(found) == 0 {
+			t.Errorf("%s does not give the number of Rego policies", doc)
+		}
+		for _, m := range found {
+			if m[1] != fmt.Sprint(len(ids)) {
+				t.Errorf("%s says %q; the rule files hold %d rules", doc, m[0], len(ids))
+			}
+		}
+		for _, m := range cisRE.FindAllStringSubmatch(text, -1) {
+			if m[1] != fmt.Sprint(len(References)) {
+				t.Errorf("%s says %q; %d rules have a CIS reference", doc, m[0], len(References))
+			}
+		}
+	}
+	table := read("../../docs/policies.md")
+	for id := range ids {
+		if !strings.Contains(table, "| "+id+" |") {
+			t.Errorf("docs/policies.md has no row for %s", id)
+		}
 	}
 }
