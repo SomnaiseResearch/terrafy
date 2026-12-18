@@ -44,6 +44,10 @@ All notable changes to this project are documented here. The format follows
   else needed a change, so a CI job passed although the check did not cover that call. It now exits with 1 when the
   check is incomplete, 2 when something needs a change (also when the check is incomplete as well) and 0 only when
   everything was checked and is pinned. The report ends with what was not checked, and `--json` adds `complete`.
+- `terrafy pin` and `tf_pin` stopped with a panic on a lock file with a number or a bool among a provider's `hashes`,
+  and passed a lock file that did not parse as fine. Nulls, a string instead of a list and hashes without a scheme
+  were reported as checksums for one platform. Such lock files are now named with the line of each problem (JSON
+  `lock_errors`), and `pin --check` exits with 1 for them unless something else needs a change.
 
 ## [0.5.0] - 2026-12-17
 

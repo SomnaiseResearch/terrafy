@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -48,6 +50,8 @@ type PinPlan struct {
 	Pinned int `json:"pinned"`
 	// Locks names lock files with checksums for fewer platforms than asked.
 	Locks []LockGap `json:"locks,omitempty"`
+	// LockErrors names lock files that cannot be checked.
+	LockErrors []LockError `json:"lock_errors,omitempty"`
 }
 
 // LockGap is a lock file whose providers have checksums for fewer
@@ -55,6 +59,14 @@ type PinPlan struct {
 type LockGap struct {
 	File      string   `json:"file"`
 	Providers []string `json:"providers"`
+}
+
+// LockError is a lock file that cannot be checked: it does not parse, or
+// a provider's hashes are not a list of checksums. terraform init rejects
+// such a file too.
+type LockError struct {
+	File     string   `json:"file"`
+	Problems []string `json:"problems"`
 }
 
 var (
@@ -504,52 +516,108 @@ func moduleArg(f *hcl.File, module, attr string) (string, bool) {
 // registry's signed list, which covers every platform) and fewer h1
 // checksums than platforms. That happens when providers came from a cache
 // or mirror, and terraform init on another platform then fails its
-// checksum check.
-func LockGaps(ws *Workspace, platforms int) []LockGap {
-	var out []LockGap
+// checksum check. Lock files that cannot be read, do not parse or hold
+// hashes that are not checksums are returned as errors, never as fine.
+func LockGaps(ws *Workspace, platforms int) ([]LockGap, []LockError) {
+	var gaps []LockGap
+	var bad []LockError
 	for _, m := range ws.Modules {
 		if !m.Root {
 			continue
 		}
-		path := filepath.Join(m.Dir, ".terraform.lock.hcl")
-		src, err := os.ReadFile(path)
+		rel := filepath.ToSlash(filepath.Join(m.Rel, ".terraform.lock.hcl"))
+		src, err := os.ReadFile(filepath.Join(m.Dir, ".terraform.lock.hcl"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
+			bad = append(bad, LockError{File: rel, Problems: []string{err.Error()}})
 			continue
 		}
-		f, diags := hclsyntax.ParseConfig(src, path, hcl.InitialPos)
+		f, diags := hclsyntax.ParseConfig(src, rel, hcl.InitialPos)
 		if diags.HasErrors() {
+			var problems []string
+			for _, d := range diags {
+				if d.Severity == hcl.DiagError {
+					problems = append(problems, diagText(d))
+				}
+			}
+			bad = append(bad, LockError{File: rel, Problems: problems})
 			continue
 		}
-		var short []string
+		var short, problems []string
 		for _, b := range f.Body.(*hclsyntax.Body).Blocks {
 			if b.Type != "provider" || len(b.Labels) != 1 {
 				continue
 			}
-			h1, zh := 0, 0
-			if a := b.Body.Attributes["hashes"]; a != nil {
-				if v, d := a.Expr.Value(nil); !d.HasErrors() && v.CanIterateElements() {
-					for it := v.ElementIterator(); it.Next(); {
-						_, e := it.Element()
-						if !e.IsKnown() || e.IsNull() {
-							continue
-						}
-						switch {
-						case strings.HasPrefix(e.AsString(), "h1:"):
-							h1++
-						case strings.HasPrefix(e.AsString(), "zh:"):
-							zh++
-						}
-					}
-				}
+			name := strings.TrimPrefix(b.Labels[0], "registry.terraform.io/")
+			h1, zh, invalid := countHashes(b.Body.Attributes["hashes"])
+			for _, p := range invalid {
+				problems = append(problems, fmt.Sprintf("%s (provider %q)", p, name))
 			}
-			if zh == 0 && h1 < platforms {
-				short = append(short, strings.TrimPrefix(b.Labels[0], "registry.terraform.io/"))
+			if len(invalid) == 0 && zh == 0 && h1 < platforms {
+				short = append(short, name)
 			}
+		}
+		if len(problems) > 0 {
+			bad = append(bad, LockError{File: rel, Problems: problems})
 		}
 		if len(short) > 0 {
 			sort.Strings(short)
-			out = append(out, LockGap{File: filepath.ToSlash(filepath.Join(m.Rel, ".terraform.lock.hcl")), Providers: short})
+			gaps = append(gaps, LockGap{File: rel, Providers: short})
 		}
 	}
-	return out
+	return gaps, bad
+}
+
+// countHashes counts the h1 and zh checksums of a provider's hashes
+// argument and names, with their lines, what terraform init rejects in
+// it: a value that is not a list, and entries that are not literal
+// strings of the form scheme:value, such as numbers and nulls.
+func countHashes(a *hclsyntax.Attribute) (h1, zh int, invalid []string) {
+	if a == nil {
+		return 0, 0, nil
+	}
+	list, ok := a.Expr.(*hclsyntax.TupleConsExpr)
+	if !ok {
+		return 0, 0, []string{fmt.Sprintf("line %d: hashes is not a list", a.Expr.Range().Start.Line)}
+	}
+	for _, x := range list.Exprs {
+		line := x.Range().Start.Line
+		v, diags := x.Value(nil)
+		switch {
+		case diags.HasErrors() || !v.IsWhollyKnown():
+			invalid = append(invalid, fmt.Sprintf("line %d: a hash is not a literal string", line))
+			continue
+		case v.IsNull():
+			invalid = append(invalid, fmt.Sprintf("line %d: a hash is null", line))
+			continue
+		case v.Type() != cty.String:
+			invalid = append(invalid, fmt.Sprintf("line %d: a hash is a %s, not a string", line, v.Type().FriendlyName()))
+			continue
+		}
+		s := v.AsString()
+		switch {
+		case strings.HasPrefix(s, "h1:"):
+			h1++
+		case strings.HasPrefix(s, "zh:"):
+			zh++
+		case strings.Index(s, ":") < 1:
+			invalid = append(invalid, fmt.Sprintf("line %d: hash %q does not start with a scheme such as h1:", line, s))
+		}
+	}
+	return h1, zh, invalid
+}
+
+// diagText is a parse error of a lock file without the file name, which
+// the report gives once.
+func diagText(d *hcl.Diagnostic) string {
+	msg := d.Summary
+	if d.Detail != "" {
+		msg += ": " + strings.TrimSuffix(d.Detail, ".")
+	}
+	if d.Subject != nil {
+		msg = fmt.Sprintf("line %d: %s", d.Subject.Start.Line, msg)
+	}
+	return msg
 }

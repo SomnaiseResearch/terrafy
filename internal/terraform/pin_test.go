@@ -493,8 +493,68 @@ provider "registry.terraform.io/hashicorp/random" {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gaps := LockGaps(ws, 4)
+	gaps, bad := LockGaps(ws, 4)
 	if len(gaps) != 1 || gaps[0].File != "a/.terraform.lock.hcl" || len(gaps[0].Providers) != 1 || gaps[0].Providers[0] != "hashicorp/aws" {
 		t.Errorf("gaps %+v", gaps)
+	}
+	if len(bad) != 0 {
+		t.Errorf("errors %+v", bad)
+	}
+}
+
+// TestLockGapsReportsDamagedFiles: a lock file that does not parse or
+// whose hashes are not checksums is named with the line of each problem,
+// never counted as fine and never a panic, whatever the hashes hold.
+func TestLockGapsReportsDamagedFiles(t *testing.T) {
+	lock := func(hashes string) string {
+		return "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"6.0.0\"\n  hashes = " + hashes + "\n}\n"
+	}
+	for _, c := range []struct {
+		name, lock string
+		problems   []string
+	}{
+		{"a number among checksums", lock("[\n    \"h1:aaaa\",\n    42,\n  ]"),
+			[]string{`line 5: a hash is a number, not a string (provider "hashicorp/aws")`}},
+		{"numbers only", lock("[1, 2]"),
+			[]string{"line 3: a hash is a number, not a string", "line 3: a hash is a number, not a string"}},
+		{"null and bool among checksums", lock("[\n    \"h1:aaaa\",\n    null,\n    \"zh:bbbb\",\n    true,\n  ]"),
+			[]string{"line 5: a hash is null", "line 7: a hash is a bool, not a string"}},
+		{"a nested list", lock(`[["h1:aaaa"]]`), []string{"line 3: a hash is a tuple, not a string"}},
+		{"a reference", lock("[var.hash]"), []string{"line 3: a hash is not a literal string"}},
+		{"no scheme", lock(`["aaaa"]`), []string{`line 3: hash "aaaa" does not start with a scheme such as h1:`}},
+		{"a string instead of a list", lock(`"h1:aaaa"`), []string{"line 3: hashes is not a list"}},
+		{"null instead of a list", lock("null"), []string{"line 3: hashes is not a list"}},
+		{"truncated", "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"6.0.0\"\n  hashes = [\n", []string{"line 4: "}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, ws := writeTree(t, map[string]string{"envs/prod/main.tf": "provider \"aws\" {}\n", "envs/prod/.terraform.lock.hcl": c.lock})
+			gaps, bad := LockGaps(ws, 4)
+			if len(gaps) != 0 || len(bad) != 1 || bad[0].File != "envs/prod/.terraform.lock.hcl" || len(bad[0].Problems) != len(c.problems) {
+				t.Fatalf("gaps %+v, errors %+v", gaps, bad)
+			}
+			for i, want := range c.problems {
+				if !strings.HasPrefix(bad[0].Problems[i], want) {
+					t.Errorf("problem %d: %q, want %q", i, bad[0].Problems[i], want)
+				}
+			}
+		})
+	}
+
+	// A healthy provider next to a damaged one still shows its gap, an
+	// unknown scheme is a checksum, and a lock file that cannot be read
+	// is an error too.
+	_, ws := writeTree(t, map[string]string{
+		"a/main.tf": "provider \"aws\" {}\n",
+		"a/.terraform.lock.hcl": lock("[\"h1:aaaa\", 42]") +
+			"provider \"registry.terraform.io/hashicorp/random\" {\n  version = \"3.7.0\"\n  hashes = [\"h1:bbbb\", \"zz:cccc\"]\n}\n",
+		"b/main.tf":                       "provider \"aws\" {}\n",
+		"b/.terraform.lock.hcl/readme.md": "a directory, not a file\n",
+	})
+	gaps, bad := LockGaps(ws, 4)
+	if len(gaps) != 1 || gaps[0].File != "a/.terraform.lock.hcl" || strings.Join(gaps[0].Providers, ",") != "hashicorp/random" {
+		t.Errorf("gaps %+v", gaps)
+	}
+	if len(bad) != 2 || bad[0].File != "a/.terraform.lock.hcl" || bad[1].File != "b/.terraform.lock.hcl" || len(bad[1].Problems) != 1 {
+		t.Errorf("errors %+v", bad)
 	}
 }

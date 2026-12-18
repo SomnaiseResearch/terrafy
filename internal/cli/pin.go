@@ -27,11 +27,13 @@ func newPinCmd() *cobra.Command {
 			"modules keep their ranges; their callers decide.\n\n" +
 			"It also lists lock files whose providers have checksums for this platform only (installed from a cache or\n" +
 			"a mirror), on which terraform init fails elsewhere, with the command that adds the other platforms.\n\n" +
+			"A lock file that cannot be read or parsed, or whose hashes are not checksums (such as a number or a null), is\n" +
+			"named with its problems and never passes; terraform init rejects it too.\n\n" +
 			"--check changes nothing. It exits with 0 when every module source and lock file was checked and is pinned, 2\n" +
 			"when something is not pinned or a lock file lacks platforms, and 1 when the check is incomplete: a module call\n" +
-			"whose ref or version could not be resolved (git or the registry did not answer, or no version matches) is not\n" +
-			"checked. When both apply, it exits with 2, since terrafy pin can fix what it found; the output still says that\n" +
-			"the check is incomplete, and --json reports \"complete\": false.",
+			"whose ref or version could not be resolved (git or the registry did not answer, or no version matches) or a\n" +
+			"lock file that cannot be checked. When both apply, it exits with 2, since terrafy pin can fix what it found;\n" +
+			"the output still says that the check is incomplete, and --json reports \"complete\": false.",
 		Example: "  terrafy pin             # pin every root module below the current directory\n  terrafy pin --check     # in CI",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -53,7 +55,7 @@ func newPinCmd() *cobra.Command {
 				return err
 			}
 			plan := terraform.PlanPins(ctx, ws, e.Registry, terraform.LsRemote)
-			plan.Locks = terraform.LockGaps(ws, len(lockPlatforms))
+			plan.Locks, plan.LockErrors = terraform.LockGaps(ws, len(lockPlatforms))
 			out := cmd.OutOrStdout()
 			if asJSON {
 				fmt.Fprintln(out, pinJSON(plan))
@@ -106,7 +108,15 @@ func pinReport(p *terraform.PinPlan, check bool) string {
 		}
 		b.WriteString("\n")
 	}
-	if len(p.Changes) == 0 && len(p.Skipped) == 0 && len(p.Locks) == 0 {
+	if len(p.LockErrors) > 0 {
+		b.WriteString("Lock files that cannot be checked (terraform init rejects them too):\n")
+		for _, l := range p.LockErrors {
+			for _, problem := range l.Problems {
+				fmt.Fprintf(&b, "  %s: %s\n", l.File, problem)
+			}
+		}
+	}
+	if len(p.Changes) == 0 && len(p.Skipped) == 0 && len(p.Locks) == 0 && len(p.LockErrors) == 0 {
 		fmt.Fprintf(&b, "Everything is pinned: %d module source(s) follow a commit or an exact version.\n", p.Pinned)
 	} else if p.Pinned > 0 {
 		fmt.Fprintf(&b, "%d module source(s) were pinned already.\n", p.Pinned)
@@ -122,12 +132,15 @@ func pinReport(p *terraform.PinPlan, check bool) string {
 }
 
 // pinUnchecked names what pinning could not look at: module calls whose
-// ref or version could not be resolved. Empty means the result covers
-// every module call.
+// ref or version could not be resolved, and lock files that cannot be
+// read or checked. Empty means the result covers everything.
 func pinUnchecked(p *terraform.PinPlan) []string {
 	var out []string
 	if n := len(p.Skipped); n > 0 {
 		out = append(out, fmt.Sprintf("%d module call(s) could not be resolved", n))
+	}
+	if n := len(p.LockErrors); n > 0 {
+		out = append(out, fmt.Sprintf("%d lock file(s) could not be checked", n))
 	}
 	return out
 }
