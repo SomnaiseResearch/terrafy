@@ -42,12 +42,21 @@ All notable changes to this project are documented here. The format follows
   a file would not parse or lacks a new value, no file is changed.
 - `terrafy pin --check` exited with 0 when a module call's git ref or registry range could not be resolved and nothing
   else needed a change, so a CI job passed although the check did not cover that call. It now exits with 1 when the
-  check is incomplete, 2 when something needs a change (also when the check is incomplete as well) and 0 only when
+  check is incomplete, 2 when something needs a change (even if the check is incomplete too) and 0 only when
   everything was checked and is pinned. The report ends with what was not checked, and `--json` adds `complete`.
 - `terrafy pin` and `tf_pin` stopped with a panic on a lock file with a number or a bool among a provider's `hashes`,
   and passed a lock file that did not parse as fine. Nulls, a string instead of a list and hashes without a scheme
   were reported as checksums for one platform. Such lock files are now named with the line of each problem (JSON
   `lock_errors`), and `pin --check` exits with 1 for them unless something else needs a change.
+- Plan comparisons (`tf_plan_compare`, and what `tf_plan` says changed since the previous plan) compare planned values
+  in full. Values were cut to 60 characters before they were compared, so two policies that differ only after their
+  first 57 characters counted as the same and the change went unreported. Long values are still shortened for display;
+  when two of them start the same, both show the part where they differ. Text outside ASCII is no longer cut in the
+  middle of a character.
+- Plan comparisons tell the two orders of a replacement apart. An object that one plan destroys before it creates the
+  replacement and the other plan creates before it destroys the old one (`create_before_destroy`) counted as replaced
+  the same way in both and went unreported; the comparison now says `replace (destroy before create)` or
+  `replace (create before destroy)`.
 
 ## [0.5.0] - 2026-12-17
 
