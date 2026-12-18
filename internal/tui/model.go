@@ -237,13 +237,6 @@ func (m model) welcomeText() string {
 	return b.String()
 }
 
-func orNone(s string) string {
-	if s == "" {
-		return "none installed"
-	}
-	return s
-}
-
 // debugLog writes every message to the file named by TERRAFY_TUI_LOG.
 func debugLog(msg tea.Msg) {
 	path := os.Getenv(brand.EnvVar("TUI_LOG"))

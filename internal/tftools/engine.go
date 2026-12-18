@@ -324,8 +324,6 @@ func isTerraformFile(path string) bool {
 	return strings.HasSuffix(path, ".tf") || strings.HasSuffix(path, ".tftest.hcl") || strings.HasSuffix(path, ".tfvars") || strings.HasSuffix(path, ".tfquery.hcl")
 }
 
-func rel(env *tools.Env, abs string) string { return env.Rel(abs) }
-
 // stateSeenFile keeps the highest serial Terrafy saw per state lineage, so
 // a state that went back in time is noticed across sessions.
 func (e *Engine) stateSeenFile() string { return filepath.Join(e.Home, "state-serials.json") }
