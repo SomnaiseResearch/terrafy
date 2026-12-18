@@ -64,7 +64,7 @@ func (t PinTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 		return tools.Errorf("%v", err)
 	}
 	plan := terraform.PlanPins(ctx, ws, t.E.Registry, terraform.LsRemote)
-	plan.Locks = terraform.LockGaps(ws, 4)
+	plan.Locks, plan.LockErrors = terraform.LockGaps(ws, 4)
 	var b strings.Builder
 	for _, c := range plan.Changes {
 		verb := "pinned"
@@ -72,6 +72,9 @@ func (t PinTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 			verb = "not pinned"
 		}
 		fmt.Fprintf(&b, "%s:%d module %q followed %s: %s, %s = %q\n", c.File, c.Line, c.Module, c.Why, verb, c.Attr, c.To)
+		if c.Note != "" {
+			fmt.Fprintf(&b, "  %s\n", c.Note)
+		}
 	}
 	for _, s := range plan.Skipped {
 		fmt.Fprintf(&b, "cannot pin %s\n", s)
@@ -82,7 +85,10 @@ func (t PinTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 			fmt.Fprintf(&b, "%s has checksums for one platform only (%s): terraform %s there adds the others\n", l.File, strings.Join(l.Providers, ", "), strings.Join(lockArgs, " "))
 		}
 	}
-	if len(plan.Changes) == 0 && len(plan.Skipped) == 0 && len(plan.Locks) == 0 {
+	for _, l := range plan.LockErrors {
+		fmt.Fprintf(&b, "%s cannot be checked, and terraform init rejects it too: %s\n", l.File, strings.Join(l.Problems, "; "))
+	}
+	if len(plan.Changes) == 0 && len(plan.Skipped) == 0 && len(plan.Locks) == 0 && len(plan.LockErrors) == 0 {
 		return &tools.Result{Content: fmt.Sprintf("Everything is pinned: %d module source(s) follow a commit or an exact version.", plan.Pinned), Summary: "all pinned"}
 	}
 	if in.Check {

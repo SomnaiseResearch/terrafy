@@ -194,7 +194,7 @@ A refactor that changes nothing shows only moves. Everything else shows with the
 
 ## Pin what a module depends on
 
-A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed, or else the newest one that matches, and writes them into the module calls:
+A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed (while the call still names that module and the version meets the range), or else the newest one that matches, and writes them into the module calls:
 
 ```hcl
 module "vpc" {
@@ -207,7 +207,7 @@ module "label" {
 }
 ```
 
-Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. `terrafy pin --check` changes nothing and exits with 2 when something is not pinned, for CI; the quality gate notes root modules that follow a git tag.
+A git source with `depth` (a shallow clone) loses that parameter when it is pinned, and so does one that already has a commit and `depth`: a shallow clone takes a branch or tag name, so `terraform init` fails on a commit with it. Subdirectories and the other parameters stay. Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. A lock file that cannot be read or parsed, or whose `hashes` hold something other than checksums (a number, a null, a string without a scheme such as `h1:`), is named with the line of each problem and never passes; `terraform init` rejects it too. `terrafy pin --check` changes nothing, for CI. It exits with 0 when every module source and lock file was checked and is pinned, 2 when something is not pinned or a lock file lacks platforms, and 1 when the check is incomplete: a module call whose git ref or registry range could not be resolved (git or the registry did not answer, or no version matches), or a lock file that cannot be checked. When both apply, it exits with 2, since `terrafy pin` can fix what it found; the output still says that the check is incomplete, and `--json` reports `"complete": false`. The quality gate notes root modules that follow a git tag.
 ## Leave something out of a plan
 
 Terraform has `-target` but no way to plan everything except one part ([hashicorp/terraform#2253](https://github.com/hashicorp/terraform/issues/2253)). `terrafy plan --exclude module.legacy` and the agent's `tf_plan` with `exclude` do it: Terrafy reads Terraform's dependency graph (`terraform graph`) and the state, plans every other resource with `-target`, and leaves out what depends on an excluded resource as well, since a target would pull the excluded one back in. It names both:
@@ -319,7 +319,7 @@ terrafy scan --profile cis --fail-on medium   # stricter audit
 terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
 terrafy plan --from plan.json                 # blast radius of an existing plan
-terrafy pin --check                           # module sources on a tag or a version range, lock files for one platform; exit 2
+terrafy pin --check                           # module sources on a tag or a version range, lock files for one platform; exit 2, 1 if incomplete
 terrafy plan envs/prod --exclude module.legacy  # everything else, with -target; what depends on module.legacy is left out and named
 terrafy plan --target 'module.*.aws_s3_bucket.logs'  # globs in targets
 terrafy iam envs/dev --out policies           # plan, apply and destroy roles recorded in the sandbox
