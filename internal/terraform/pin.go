@@ -155,7 +155,7 @@ func withRef(src, sha string) string {
 // ranges: their callers decide.
 func PlanPins(ctx context.Context, ws *Workspace, reg *Registry, resolve GitResolver) *PinPlan {
 	plan := &PinPlan{}
-	installed := map[string]map[string]string{} // module dir -> call key -> version
+	installed := map[string]map[string]installedModule{} // module dir -> call key -> what init installed
 	for _, m := range ws.Modules {
 		if !m.Root {
 			continue
@@ -191,19 +191,39 @@ func PlanPins(ctx context.Context, ws *Workspace, reg *Registry, resolve GitReso
 			if installed[m.Dir] == nil {
 				installed[m.Dir] = installedModules(m.Dir)
 			}
-			to := installed[m.Dir][c.Name]
-			if to == "" && reg != nil {
-				parts := strings.Split(strings.SplitN(c.Source, "//", 2)[0], "/")
-				vs, err := reg.ModuleVersions(ctx, parts[0], parts[1], parts[2])
-				if err != nil {
-					plan.Skipped = append(plan.Skipped, where+": "+err.Error())
-					continue
+			// What init installed counts only while the call still names
+			// the same module and a version that meets its constraint:
+			// after an edit without a new init, it is a stale answer.
+			to, stale := "", ""
+			if inst, ok := installed[m.Dir][c.Name]; ok {
+				switch {
+				case !sameRegistrySource(inst.Source, c.Source):
+					stale = fmt.Sprintf("init installed it from %q, not from %q", inst.Source, c.Source)
+				case !meets(inst.Version, version):
+					stale = fmt.Sprintf("init installed version %s, which does not match %q", inst.Version, version)
+				default:
+					to = inst.Version
 				}
-				to = newestMatching(vs, version)
 			}
 			if to == "" {
-				plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: no version matches %q", where, version))
-				continue
+				reason := fmt.Sprintf("no version matches %q", version)
+				if reg != nil {
+					parts := strings.Split(strings.SplitN(c.Source, "//", 2)[0], "/")
+					vs, err := reg.ModuleVersions(ctx, parts[0], parts[1], parts[2])
+					if err != nil {
+						reason = err.Error()
+					}
+					to = newestMatching(vs, version)
+				} else if stale != "" {
+					reason = "no registry to ask"
+				}
+				if to == "" {
+					if stale != "" {
+						reason += " (" + stale + "; run terraform init again)"
+					}
+					plan.Skipped = append(plan.Skipped, where+": "+reason)
+					continue
+				}
 			}
 			why := "any version"
 			if version != "" {
@@ -221,17 +241,24 @@ func PlanPins(ctx context.Context, ws *Workspace, reg *Registry, resolve GitReso
 	return plan
 }
 
-// installedModules reads the versions init installed for a module's
-// registry module calls.
-func installedModules(dir string) map[string]string {
-	out := map[string]string{}
+// installedModule is what init installed for a registry module call.
+type installedModule struct {
+	// Source is the module's address with its registry host, as
+	// .terraform/modules/modules.json records it.
+	Source, Version string
+}
+
+// installedModules reads what init installed for a module's registry
+// module calls, by call name.
+func installedModules(dir string) map[string]installedModule {
+	out := map[string]installedModule{}
 	data, err := os.ReadFile(filepath.Join(dir, ".terraform", "modules", "modules.json"))
 	if err != nil {
 		return out
 	}
 	var manifest struct {
 		Modules []struct {
-			Key, Version string
+			Key, Source, Version string
 		}
 	}
 	if json.Unmarshal(data, &manifest) != nil {
@@ -239,10 +266,20 @@ func installedModules(dir string) map[string]string {
 	}
 	for _, e := range manifest.Modules {
 		if e.Version != "" && !strings.Contains(e.Key, ".") {
-			out[e.Key] = e.Version
+			out[e.Key] = installedModule{Source: e.Source, Version: e.Version}
 		}
 	}
 	return out
+}
+
+// sameRegistrySource reports whether a source from the module manifest
+// names the registry module of a call's source. The manifest adds the
+// registry host; namespace, name and provider compare without case, a
+// subdirectory with it.
+func sameRegistrySource(installed, call string) bool {
+	instPkg, instSub, _ := strings.Cut(strings.TrimPrefix(installed, "registry.terraform.io/"), "//")
+	callPkg, callSub, _ := strings.Cut(strings.TrimPrefix(call, "registry.terraform.io/"), "//")
+	return instPkg != "" && strings.EqualFold(instPkg, callPkg) && instSub == callSub
 }
 
 // newestMatching returns the newest version that meets the constraint and

@@ -194,7 +194,7 @@ A refactor that changes nothing shows only moves. Everything else shows with the
 
 ## Pin what a module depends on
 
-A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed, or else the newest one that matches, and writes them into the module calls:
+A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed (while the call still names that module and the version meets the range), or else the newest one that matches, and writes them into the module calls:
 
 ```hcl
 module "vpc" {

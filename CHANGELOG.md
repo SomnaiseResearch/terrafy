@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
   states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for
   many minutes.
+- `terrafy pin` and `tf_pin` take the module version `terraform init` installed only while the module call still names
+  the same registry module and a constraint that version meets. A version installed before the constraint or the
+  source changed used to be written anyway, so `~> 6.0` could become `5.8.1`. Such a call now gets the newest matching
+  version from the registry, or stays unchanged with the reason when the registry cannot answer.
 
 ## [0.5.0] - 2026-12-17
 
