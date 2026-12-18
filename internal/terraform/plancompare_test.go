@@ -36,7 +36,7 @@ func TestComparePlans(t *testing.T) {
 	deltas := ComparePlans(before, after)
 	got := FormatPlanDeltas(deltas, "the previous plan", "this one", 10)
 	for _, want := range []string{
-		"- aws_db_instance.main: replace in the previous plan, update in this one; replaced in the previous plan because of engine_version\n",
+		"- aws_db_instance.main: replace (destroy before create) in the previous plan, update in this one; replaced in the previous plan because of engine_version\n",
 		"- aws_db_instance.replica: update in both; planned values differ: password (sensitive) -> (sensitive, another value)\n",
 		"- aws_iam_role.app: update in the previous plan, none in this one\n",
 		"- aws_s3_bucket.logs: none in the previous plan, create in this one\n",
@@ -128,5 +128,21 @@ func TestComparePlansLongValues(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestComparePlansReplaceOrder(t *testing.T) {
+	after := map[string]any{"name": "app", "port": 443}
+	destroyFirst := changeOf("aws_lb_target_group.app", tfjson.Actions{tfjson.ActionDelete, tfjson.ActionCreate}, after, nil)
+	createFirst := changeOf("aws_lb_target_group.app", tfjson.Actions{tfjson.ActionCreate, tfjson.ActionDelete}, after, nil)
+	got := FormatPlanDeltas(ComparePlans(destroyFirst, createFirst), "stage", "prod", 10)
+	want := "- aws_lb_target_group.app: replace (destroy before create) in stage, replace (create before destroy) in prod\n"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	for _, p := range []*tfjson.Plan{destroyFirst, createFirst} {
+		if d := ComparePlans(p, p); len(d) != 0 {
+			t.Errorf("a plan differs from itself: %+v", d)
+		}
 	}
 }

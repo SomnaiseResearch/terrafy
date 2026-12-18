@@ -15,7 +15,8 @@ import (
 type PlanDelta struct {
 	Address string `json:"address"`
 	// Before and After are the actions in the first and the second plan:
-	// create, update, replace, delete, read, forget, or none.
+	// create, update, a replacement in either order (replaceDestroyFirst,
+	// replaceCreateFirst), delete, read, forget, or none.
 	Before string `json:"before"`
 	After  string `json:"after"`
 	// Attrs are the attributes whose planned value differs.
@@ -55,7 +56,7 @@ func ComparePlans(a, b *tfjson.Plan) []PlanDelta {
 		}
 		if d.Before == d.After {
 			switch d.After {
-			case "create", "update", "replace":
+			case "create", "update", replaceDestroyFirst, replaceCreateFirst:
 				d.Attrs = attrDeltas(x, y)
 			}
 			if len(d.Attrs) == 0 && strings.Join(d.ReplaceBefore, ",") == strings.Join(d.ReplaceAfter, ",") {
@@ -81,14 +82,23 @@ func changesByAddress(p *tfjson.Plan) map[string]*tfjson.ResourceChange {
 	return out
 }
 
+// The two orders of a replacement: the default, and the one of
+// create_before_destroy.
+const (
+	replaceDestroyFirst = "replace (destroy before create)"
+	replaceCreateFirst  = "replace (create before destroy)"
+)
+
 func actionName(rc *tfjson.ResourceChange) string {
 	if rc == nil || rc.Change == nil {
 		return "none"
 	}
 	a := rc.Change.Actions
 	switch {
-	case a.Replace():
-		return "replace"
+	case a.DestroyBeforeCreate():
+		return replaceDestroyFirst
+	case a.CreateBeforeDestroy():
+		return replaceCreateFirst
 	case a.Create():
 		return "create"
 	case a.Update():
