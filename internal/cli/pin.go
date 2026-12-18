@@ -84,6 +84,9 @@ func pinReport(p *terraform.PinPlan, check bool) string {
 		fmt.Fprintf(&b, "%s (%d):\n", verb, len(p.Changes))
 		for _, c := range p.Changes {
 			fmt.Fprintf(&b, "  %s:%d module %q followed %s: %s = %q\n", c.File, c.Line, c.Module, c.Why, c.Attr, c.To)
+			if c.Note != "" {
+				fmt.Fprintf(&b, "    %s\n", c.Note)
+			}
 		}
 	}
 	for _, s := range p.Skipped {

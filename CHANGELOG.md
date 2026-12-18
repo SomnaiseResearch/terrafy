@@ -31,6 +31,10 @@ All notable changes to this project are documented here. The format follows
   the same registry module and a constraint that version meets. A version installed before the constraint or the
   source changed used to be written anyway, so `~> 6.0` could become `5.8.1`. Such a call now gets the newest matching
   version from the registry, or stays unchanged with the reason when the registry cannot answer.
+- Pinning a git module source with `depth` to a commit removed nothing, and `terraform init` then failed: a shallow
+  clone takes a branch or tag name only. `terrafy pin` and `tf_pin` now remove a `depth` that asks for a shallow clone
+  when they write a commit, and say so; a source already on a commit with `depth` gets the same change. The
+  subdirectory and the other parameters stay.
 
 ## [0.5.0] - 2026-12-17
 

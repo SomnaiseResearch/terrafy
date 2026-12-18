@@ -72,6 +72,9 @@ func (t PinTool) Run(ctx context.Context, env *tools.Env, input json.RawMessage)
 			verb = "not pinned"
 		}
 		fmt.Fprintf(&b, "%s:%d module %q followed %s: %s, %s = %q\n", c.File, c.Line, c.Module, c.Why, verb, c.Attr, c.To)
+		if c.Note != "" {
+			fmt.Fprintf(&b, "  %s\n", c.Note)
+		}
 	}
 	for _, s := range plan.Skipped {
 		fmt.Fprintf(&b, "cannot pin %s\n", s)

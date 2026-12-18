@@ -207,7 +207,7 @@ module "label" {
 }
 ```
 
-Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. `terrafy pin --check` changes nothing and exits with 2 when something is not pinned, for CI; the quality gate notes root modules that follow a git tag.
+A git source with `depth` (a shallow clone) loses that parameter when it is pinned, and so does one that already has a commit and `depth`: a shallow clone takes a branch or tag name, so `terraform init` fails on a commit with it. Subdirectories and the other parameters stay. Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. `terrafy pin --check` changes nothing and exits with 2 when something is not pinned, for CI; the quality gate notes root modules that follow a git tag.
 ## Leave something out of a plan
 
 Terraform has `-target` but no way to plan everything except one part ([hashicorp/terraform#2253](https://github.com/hashicorp/terraform/issues/2253)). `terrafy plan --exclude module.legacy` and the agent's `tf_plan` with `exclude` do it: Terrafy reads Terraform's dependency graph (`terraform graph`) and the state, plans every other resource with `-target`, and leaves out what depends on an excluded resource as well, since a target would pull the excluded one back in. It names both:

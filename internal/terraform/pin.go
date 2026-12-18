@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,8 @@ type PinChange struct {
 	To   string `json:"to"`
 	// Why says what the old value followed.
 	Why string `json:"why"`
+	// Note names a further change, such as a removed depth parameter.
+	Note string `json:"note,omitempty"`
 }
 
 // PinPlan is what pinning a workspace changes and what it cannot pin.
@@ -135,16 +138,50 @@ func gitSource(src string) (gitURL, ref string, ok bool) {
 	return s, ref, true
 }
 
-// withRef sets the ref of a git module source, keeping other parameters.
-func withRef(src, sha string) string {
-	if m := regexp.MustCompile(`([?&])ref=[^&]*`).FindStringIndex(src); m != nil {
-		sep := src[m[0] : m[0]+1]
-		return src[:m[0]] + sep + "ref=" + sha + src[m[1]:]
+// withRef sets the ref of a git module source to a commit, keeping the
+// subdirectory and the other parameters. A shallow clone (depth above 0)
+// takes the ref as a branch or tag name, and terraform init fails on a
+// commit, so such a depth parameter is removed and returned as dropped.
+func withRef(src, sha string) (out, dropped string) {
+	base, query, _ := strings.Cut(src, "?")
+	var params []string
+	set := false
+	for _, p := range strings.Split(query, "&") {
+		key, val, _ := strings.Cut(p, "=")
+		switch {
+		case p == "":
+			continue
+		case key == "ref":
+			if !set {
+				params = append(params, "ref="+sha)
+				set = true
+			}
+			continue
+		case key == "depth" && shallow(val):
+			dropped = p
+			continue
+		}
+		params = append(params, p)
 	}
-	if strings.Contains(src, "?") {
-		return src + "&ref=" + sha
+	if !set {
+		params = append(params, "ref="+sha)
 	}
-	return src + "?ref=" + sha
+	return base + "?" + strings.Join(params, "&"), dropped
+}
+
+// shallow reports whether a depth parameter asks for a shallow clone; the
+// git getter ignores a value that is not a whole number.
+func shallow(depth string) bool {
+	if v, err := url.QueryUnescape(depth); err == nil {
+		depth = v
+	}
+	n, err := strconv.Atoi(depth)
+	return err == nil && n > 0
+}
+
+// depthNote says why a depth parameter was removed.
+func depthNote(dropped string) string {
+	return dropped + " removed: a shallow clone takes a branch or tag name, and terraform init cannot clone a commit with it"
 }
 
 // PlanPins finds the module calls of the root modules in ws that follow a
@@ -165,6 +202,12 @@ func PlanPins(ctx context.Context, ws *Workspace, reg *Registry, resolve GitReso
 			rel := filepath.ToSlash(filepath.Join(m.Rel, c.File))
 			if gitURL, ref, ok := gitSource(c.Source); ok {
 				if shaRE.MatchString(ref) {
+					// A commit with a shallow clone fails in init: drop the depth.
+					if to, dropped := withRef(c.Source, ref); dropped != "" {
+						plan.Changes = append(plan.Changes, PinChange{File: rel, Line: c.Line, Module: c.Name, Attr: "source", From: c.Source, To: to,
+							Why: "commit " + ref[:7] + " with " + dropped, Note: depthNote(dropped)})
+						continue
+					}
 					plan.Pinned++
 					continue
 				}
@@ -177,7 +220,13 @@ func PlanPins(ctx context.Context, ws *Workspace, reg *Registry, resolve GitReso
 				if ref != "" {
 					why = "ref " + ref
 				}
-				plan.Changes = append(plan.Changes, PinChange{File: rel, Line: c.Line, Module: c.Name, Attr: "source", From: c.Source, To: withRef(c.Source, sha), Why: why})
+				to, dropped := withRef(c.Source, sha)
+				ch := PinChange{File: rel, Line: c.Line, Module: c.Name, Attr: "source", From: c.Source, To: to, Why: why}
+				if dropped != "" {
+					ch.Why += " with " + dropped
+					ch.Note = depthNote(dropped)
+				}
+				plan.Changes = append(plan.Changes, ch)
 				continue
 			}
 			if !registrySrc.MatchString(c.Source) {

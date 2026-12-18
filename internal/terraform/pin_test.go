@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -31,15 +33,125 @@ func TestGitSource(t *testing.T) {
 		t.Error("a registry source is not git")
 	}
 	sha := strings.Repeat("a", 40)
-	for in, want := range map[string]string{
-		"git::https://x/y.git?ref=v1":         "git::https://x/y.git?ref=" + sha,
-		"git::https://x/y.git?depth=1&ref=v1": "git::https://x/y.git?depth=1&ref=" + sha,
-		"github.com/a/b":                      "github.com/a/b?ref=" + sha,
-		"git::https://x/y.git?depth=1":        "git::https://x/y.git?depth=1&ref=" + sha,
+	// A shallow clone takes a branch or tag name only, so a commit ref
+	// loses depth; the subdirectory and the other parameters stay.
+	for _, c := range []struct{ in, want, dropped string }{
+		{"git::https://x/y.git?ref=v1", "git::https://x/y.git?ref=" + sha, ""},
+		{"github.com/a/b", "github.com/a/b?ref=" + sha, ""},
+		{"git::https://x/y.git?depth=1&ref=v1", "git::https://x/y.git?ref=" + sha, "depth=1"},
+		{"git::https://x/y.git?depth=1", "git::https://x/y.git?ref=" + sha, "depth=1"},
+		{"git::https://x/y.git//modules/vpc?ref=v1&depth=5&sshkey=a2V5", "git::https://x/y.git//modules/vpc?ref=" + sha + "&sshkey=a2V5", "depth=5"},
+		{"git@github.com:acme/mods.git//vpc?depth=%31&ref=v3", "git@github.com:acme/mods.git//vpc?ref=" + sha, "depth=%31"},
+		{"git::https://x/y.git?ref=v1&depth=0", "git::https://x/y.git?ref=" + sha + "&depth=0", ""},
+		{"git::https://x/y.git?depth=all&ref=v1", "git::https://x/y.git?depth=all&ref=" + sha, ""},
 	} {
-		if got := withRef(in, sha); got != want {
-			t.Errorf("withRef(%q) = %q", in, got)
+		if got, dropped := withRef(c.in, sha); got != c.want || dropped != c.dropped {
+			t.Errorf("withRef(%q) = %q, %q; want %q, %q", c.in, got, dropped, c.want, c.dropped)
 		}
+	}
+}
+
+// TestPinDropsDepthForCommits: a tag with depth is pinned to its commit
+// without depth, and a source already on a commit with depth, which init
+// rejects, loses the depth too. A commit without depth stays.
+func TestPinDropsDepthForCommits(t *testing.T) {
+	sha := "0123456789abcdef0123456789abcdef01234567"
+	_, ws := writeTree(t, map[string]string{"main.tf": `module "tagged" {
+  source = "git::https://example.com/mods.git//app?depth=1&ref=v1.2.0"
+}
+
+module "broken" {
+  source = "git::https://example.com/mods.git//db?ref=` + sha + `&depth=1"
+}
+
+module "pinned" {
+  source = "git::https://example.com/mods.git//net?ref=` + sha + `"
+}
+`})
+	resolve := func(context.Context, string, string) (string, error) { return strings.Repeat("f", 40), nil }
+	plan := PlanPins(context.Background(), ws, nil, resolve)
+	if len(plan.Changes) != 2 || plan.Pinned != 1 {
+		t.Fatalf("plan %+v", plan)
+	}
+	byModule := map[string]PinChange{}
+	for _, c := range plan.Changes {
+		byModule[c.Module] = c
+	}
+	if c := byModule["tagged"]; c.To != "git::https://example.com/mods.git//app?ref="+strings.Repeat("f", 40) ||
+		c.Why != "ref v1.2.0 with depth=1" || !strings.HasPrefix(c.Note, "depth=1 removed") {
+		t.Errorf("tagged %+v", c)
+	}
+	if c := byModule["broken"]; c.To != "git::https://example.com/mods.git//db?ref="+sha ||
+		c.Why != "commit 0123456 with depth=1" || !strings.HasPrefix(c.Note, "depth=1 removed") {
+		t.Errorf("broken %+v", c)
+	}
+}
+
+// TestPinnedSourceInitializes pins a module from a local git repository,
+// on an annotated tag with depth=1, and runs terraform init on the
+// result; a commit with depth, as pinning wrote it before, fails. No
+// network: the module has no providers. Needs git and terraform.
+func TestPinnedSourceInitializes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file URLs of temporary directories")
+	}
+	for _, bin := range []string{"git", "terraform"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " not installed")
+		}
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "t")
+	t.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "t")
+	t.Setenv("GIT_COMMITTER_EMAIL", "t@example.com")
+	t.Setenv("CHECKPOINT_DISABLE", "1")
+	run := func(dir string, name string, args ...string) (string, error) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "app", "main.tf"), []byte("output \"name\" {\n  value = \"app\"\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-q", "-m", "app"}, {"tag", "-a", "v1.0.0", "-m", "v1"}} {
+		if out, err := run(repo, "git", args...); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	head, err := run(repo, "git", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head = strings.TrimSpace(head)
+	repoURL := "git::file://" + filepath.ToSlash(repo)
+	call := func(source string) map[string]string {
+		return map[string]string{"main.tf": "module \"app\" {\n  source = \"" + source + "\"\n}\n"}
+	}
+
+	// The rule: depth with a commit does not initialize.
+	broken, _ := writeTree(t, call(repoURL+"//app?depth=1&ref="+head))
+	if out, err := run(broken, "terraform", "init", "-input=false", "-no-color"); err == nil {
+		t.Fatalf("init with depth and a commit succeeded:\n%s", out)
+	}
+
+	root, ws := writeTree(t, call(repoURL+"//app?depth=1&ref=v1.0.0"))
+	plan := PlanPins(context.Background(), ws, nil, LsRemote)
+	if len(plan.Changes) != 1 || plan.Changes[0].To != repoURL+"//app?ref="+head {
+		t.Fatalf("plan %+v", plan)
+	}
+	if err := ApplyPins(root, plan.Changes); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(root, "terraform", "init", "-input=false", "-no-color"); err != nil {
+		data, _ := os.ReadFile(filepath.Join(root, "main.tf"))
+		t.Fatalf("init after pinning: %v\n%s\n%s", err, data, out)
 	}
 }
 
