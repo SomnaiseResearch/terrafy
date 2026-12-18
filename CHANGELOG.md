@@ -20,6 +20,12 @@ All notable changes to this project are documented here. The format follows
 - The network stage also reports a Lambda function or ECS service whose security groups have no egress rule at all,
   inline or as separate rule resources: Terraform removes the allow-all egress rule AWS gives a new security group, so
   such a workload cannot send anything.
+- Policy TFY-GEN-003: a password, token or key that a boot script assigns as a literal (`DB_PASSWORD=...`,
+  `password: ...` in cloud-init or compose files, `--password ...`) is a secret in code, like the database password
+  argument TFY-GEN-001 already reports. It reads `user_data`, `user_data_base64`, `custom_data` (also base64),
+  `metadata_startup_script` and Google Cloud startup scripts in `metadata`, and the source text of scripts that are
+  not known statically, such as `base64encode(<<-EOT ...)`. Values the script reads at boot, placeholders and
+  Terraform references do not count, and the finding names the variable, never the value.
 
 ### Fixed
 

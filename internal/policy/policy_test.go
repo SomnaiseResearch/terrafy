@@ -49,6 +49,7 @@ func TestBuiltinRulesOnInsecureFixture(t *testing.T) {
 		"TFY-GCP-010 google_kms_crypto_key.k",
 		"TFY-AWS-029 aws_sqs_queue_policy.events",
 		"TFY-AWS-030 aws_lambda_permission.from_s3",
+		"TFY-GEN-003 aws_instance.boot_password",
 	}
 	for _, w := range want {
 		if !got[w] {
@@ -60,6 +61,7 @@ func TestBuiltinRulesOnInsecureFixture(t *testing.T) {
 		"TFY-AWS-006 aws_db_instance.db",                        // suppressed with a reason
 		"TFY-AWS-007 aws_s3_bucket.safe",                        // has a public access block
 		"TFY-GCP-001 google_storage_bucket.legacy",              // suppressed in a comment above the block
+		"TFY-GEN-003 aws_instance.boot_fetch",                   // reads the password at boot
 	} {
 		if got[notWant] {
 			t.Errorf("unexpected finding %s", notWant)
@@ -1160,6 +1162,234 @@ func TestPublishedRuleCounts(t *testing.T) {
 	for id := range ids {
 		if !strings.Contains(table, "| "+id+" |") {
 			t.Errorf("docs/policies.md has no row for %s", id)
+		}
+	}
+}
+
+// TestSecretsInBootScripts: a literal password, token or key that a boot
+// script assigns is a secret in code (TFY-GEN-003), in every form a script
+// takes; values the script reads at boot, placeholders and Terraform
+// references are not. The title names the variable, never the value.
+func TestSecretsInBootScripts(t *testing.T) {
+	dir := t.TempDir()
+	src := `
+variable "boot_password" {
+  type    = string
+  default = "Synthetic-Boot-8"
+}
+
+variable "db_password" {
+  type      = string
+  sensitive = true
+}
+
+resource "random_password" "db" {
+  length = 24
+}
+
+resource "aws_instance" "env_file" {
+  user_data = <<-EOT
+    #!/bin/bash
+    export DB_PASSWORD="Synthetic-Boot-1"
+    systemctl start app
+  EOT
+}
+
+resource "aws_instance" "compose" {
+  user_data = <<-EOT
+    #cloud-config
+    write_files:
+      - path: /opt/app/compose.yaml
+        content: |
+          services:
+            db:
+              environment:
+                MYSQL_ROOT_PASSWORD: Synthetic-Boot-2
+  EOT
+}
+
+resource "aws_instance" "flags" {
+  user_data = <<-EOT
+    #!/bin/bash
+    kubeadm join 10.0.0.1:6443 --token abc123.0synthetic00003
+    docker login --username ci --password=Synthetic-Boot-3 registry.example.com
+  EOT
+}
+
+resource "aws_launch_template" "encoded" {
+  user_data = base64encode(<<-EOT
+    #!/bin/bash
+    DB_PASSWORD=Synthetic-Boot-4 /opt/app/migrate
+  EOT
+  )
+}
+
+resource "azurerm_linux_virtual_machine" "encoded" {
+  custom_data = "IyEvYmluL2Jhc2gKQURNSU5fUEFTU1dPUkQ9U3ludGhldGljLUJvb3QtNQo="
+}
+
+resource "google_compute_instance" "startup" {
+  metadata_startup_script = "echo start\nAPI_TOKEN='Synthetic-Boot-6'\n"
+}
+
+resource "google_compute_instance" "windows" {
+  metadata = {
+    windows-startup-script-ps1 = "$AdminPassword = \"Synthetic-Boot-7\"\nNew-LocalUser -Name ops -Password $AdminPassword"
+  }
+}
+
+resource "aws_instance" "variable_default" {
+  user_data = "DB_PASSWORD=${var.boot_password}"
+}
+
+resource "azurerm_virtual_machine" "nested" {
+  os_profile {
+    custom_data = <<-EOT
+      [client]
+      password = Synthetic-Boot-9
+    EOT
+  }
+}
+
+resource "aws_instance" "json" {
+  user_data = "{\"api_key\": \"Synthetic-Boot-10\"}"
+}
+
+resource "aws_instance" "fetched" {
+  user_data = <<-EOT
+    #!/bin/bash
+    DB_PASSWORD=$(aws secretsmanager get-secret-value --secret-id prod/db --query SecretString --output text)
+    TOKEN=` + "`" + `curl -s -X PUT http://169.254.169.254/latest/api/token` + "`" + `
+    API_TOKEN="$(aws ssm get-parameter --name /app/token --with-decryption --query Parameter.Value --output text)"
+    PGPASSWORD="$DB_PASSWORD" psql -h db -c 'select 1'
+    echo "$$REGISTRY_PASSWORD" | docker login --username ci --password-stdin registry.example.com
+    k3s agent --token "$${K3S_TOKEN}"
+  EOT
+}
+
+resource "aws_instance" "placeholders" {
+  user_data = <<-EOT
+    #cloud-config
+    # DB_PASSWORD=Synthetic-Comment
+    users:
+      - name: ops
+        lock_passwd: true
+        hashed_passwd: $6$rounds=4096$synthetic$hash
+    runcmd:
+      - DB_PASSWORD=<PASSWORD> /opt/app/setup
+      - API_TOKEN=*** /opt/app/setup
+      - DB_PASSWORD_FILE=/run/secrets/db /opt/app/setup
+      - BYPASS=1 /opt/app/setup
+    app:
+      password: "<your password>"
+      admin_password: "{{ admin_password }}"
+      db_password: arn:aws:secretsmanager:eu-central-1:111122223333:secret:db
+      api_token: projects/demo/secrets/api-token/versions/latest
+      client_secret: "@Microsoft.KeyVault(SecretUri=https://demo.vault.azure.net/secrets/client)"
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+  EOT
+}
+
+resource "azurerm_linux_virtual_machine" "fetched" {
+  custom_data = "IyEvYmluL2Jhc2gKQURNSU5fUEFTU1dPUkQ9JChheiBrZXl2YXVsdCBzZWNyZXQgc2hvdyAtLXZhdWx0LW5hbWUga3YgLS1uYW1lIGFkbWluIC0tcXVlcnkgdmFsdWUgLW8gdHN2KQo="
+}
+
+resource "azurerm_linux_virtual_machine" "binary" {
+  custom_data = "//79/A=="
+}
+
+resource "google_compute_instance" "powershell" {
+  metadata = {
+    windows-startup-script-ps1 = "$AdminPassword = Get-SSMParameterValue -Name admin\n$Token = (Get-SECSecretValue -SecretId api).SecretString"
+  }
+}
+
+resource "aws_instance" "code" {
+  user_data = <<-EOT
+    #!/bin/bash
+    cat > /opt/app/settings.py <<'PY'
+    import os
+    DB_PASSWORD = os.environ["DB_PASSWORD"]
+    API_TOKEN = os.getenv("API_TOKEN")
+    db = connect(user=user, password=pw)
+    PY
+    cat > /opt/app/config.js <<'JS'
+    const DB_PASS = process.env.DB_PASS;
+    module.exports = {
+      password: DB_PASS,
+      token: process.env.API_TOKEN,
+      secret: settings.secret,
+    };
+    JS
+  EOT
+}
+
+resource "aws_instance" "interpolated" {
+  user_data = <<-EOT
+    #!/bin/bash
+    DB_PASSWORD=${random_password.db.result}
+    ADMIN_PASSWORD="${var.db_password}"
+  EOT
+}
+
+resource "aws_launch_template" "templated" {
+  user_data = base64encode(templatefile("${path.module}/boot.sh", { db_password = random_password.db.result, admin_token = var.db_password }))
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := FromConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := eng.Eval(context.Background(), in, "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]string{}
+	for _, f := range fs {
+		if f.ID == "TFY-GEN-001" && strings.Contains(f.Title, "user_data") {
+			t.Errorf("TFY-GEN-001 reports a boot script: %s", f.Title)
+		}
+		if f.ID != "TFY-GEN-003" {
+			continue
+		}
+		titles[f.Address] += f.Title
+		if strings.Contains(f.Title+f.Fix, "Synthetic") {
+			t.Errorf("%s: the finding shows the value: %s", f.Address, f.Title)
+		}
+		if f.Severity != "high" || f.Profile != "baseline" {
+			t.Errorf("%s: %s %s", f.Address, f.Severity, f.Profile)
+		}
+	}
+	for addr, want := range map[string]string{
+		"aws_instance.env_file":                 "Secret in code: the boot script in user_data assigns a literal value to DB_PASSWORD",
+		"aws_instance.compose":                  "assigns a literal value to MYSQL_ROOT_PASSWORD",
+		"aws_instance.flags":                    "assigns a literal value to password, token",
+		"aws_launch_template.encoded":           "in user_data assigns a literal value to DB_PASSWORD",
+		"azurerm_linux_virtual_machine.encoded": "in custom_data assigns a literal value to ADMIN_PASSWORD",
+		"google_compute_instance.startup":       "in metadata_startup_script assigns a literal value to API_TOKEN",
+		"google_compute_instance.windows":       "in metadata.windows-startup-script-ps1 assigns a literal value to AdminPassword",
+		"aws_instance.variable_default":         "assigns a literal value to DB_PASSWORD",
+		"azurerm_virtual_machine.nested":        "in os_profile.custom_data assigns a literal value to password",
+		"aws_instance.json":                     "assigns a literal value to api_key",
+		"aws_instance.fetched":                  "",
+		"aws_instance.placeholders":             "",
+		"azurerm_linux_virtual_machine.fetched": "",
+		"azurerm_linux_virtual_machine.binary":  "",
+		"google_compute_instance.powershell":    "",
+		"aws_instance.code":                     "",
+		"aws_instance.interpolated":             "",
+		"aws_launch_template.templated":         "",
+	} {
+		got := titles[addr]
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: TFY-GEN-003 %q, want %q", addr, got, want)
 		}
 	}
 }

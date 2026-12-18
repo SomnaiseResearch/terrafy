@@ -131,3 +131,25 @@ resource "aws_lambda_permission" "from_s3" {
   function_name = "resize"
   principal     = "s3.amazonaws.com"
 }
+
+# A password written into a boot script (TFY-GEN-003).
+resource "aws_instance" "boot_password" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  user_data     = <<-EOT
+    #!/bin/bash
+    export DB_PASSWORD="Synthetic-Fixture-Value"
+    /opt/app/start
+  EOT
+}
+
+# A boot script that reads the password at boot is fine.
+resource "aws_instance" "boot_fetch" {
+  ami           = "ami-12345678"
+  instance_type = "t3.micro"
+  user_data     = <<-EOT
+    #!/bin/bash
+    export DB_PASSWORD="$(aws secretsmanager get-secret-value --secret-id app/db --query SecretString --output text)"
+    /opt/app/start
+  EOT
+}

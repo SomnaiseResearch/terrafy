@@ -69,6 +69,148 @@ plain_parameter(r) if {
 	object.get(r.values, "type", "") != "SecureString"
 }
 
+# Boot scripts: user_data, custom_data and startup scripts are code too. The
+# state and the plan hold them in plain text, and they can be read on the
+# instance. A password the script assigns (DB_PASSWORD=..., password: ...,
+# --password ...) is a secret in code. Titles name the variable, never the
+# value.
+
+boot_script_args := {"user_data", "user_data_base64", "custom_data", "metadata_startup_script"}
+
+# Google Cloud also takes them as metadata keys.
+boot_script_metadata := {"startup-script", "user-data", "windows-startup-script-ps1", "windows-startup-script-cmd"}
+
+boot_script(path) if path[count(path) - 1] in boot_script_args
+
+boot_script(path) if {
+	count(path) > 1
+	path[count(path) - 2] == "metadata"
+	path[count(path) - 1] in boot_script_metadata
+}
+
+fix_boot_secret := "Do not write secrets into boot scripts: the state and the plan hold user_data, custom_data and startup scripts in plain text, and they can be read on the instance (AWS and Google Cloud serve them through the instance metadata). Let the script fetch the secret at boot with the instance's role or identity (aws secretsmanager get-secret-value, aws ssm get-parameter --with-decryption, az keyvault secret show, gcloud secrets versions access), or generate it on the instance. Rotate this one: it stays in the repository history."
+
+boot_secret_title(where, names) := sprintf("Secret in code: the boot script in %s assigns a literal value to %s", [where, concat(", ", sort(names))])
+
+# A known script, also one inside a nested block or the metadata map.
+findings contains f if {
+	literal_values
+	some r in input.resources
+	r.mode == "managed"
+	walk(r.values, [path, v])
+	count(path) > 0
+	is_string(v)
+	boot_script(path)
+	names := boot_secrets(v)
+	count(names) > 0
+	where := concat(".", [sprintf("%v", [p]) | some p in path; is_string(p)])
+	f := lib.finding("TFY-GEN-003", r, "high", "baseline", boot_secret_title(where, names), fix_boot_secret)
+}
+
+# A script that is not known statically, such as base64encode(<<-EOT ...):
+# its source text still shows the literal assignments, and interpolations
+# such as ${var.x} are not literals.
+findings contains f if {
+	literal_values
+	some r in input.resources
+	r.mode == "managed"
+	some key, text in object.get(r, "source", {})
+	parts := split(key, ".")
+	parts[count(parts) - 1] in boot_script_args
+	names := boot_secrets(text)
+	count(names) > 0
+	f := lib.finding("TFY-GEN-003", r, "high", "baseline", boot_secret_title(key, names), fix_boot_secret)
+}
+
+# custom_data, user_data_base64 and launch templates take the script in
+# base64.
+boot_texts(v) := {v, d} if {
+	base64.is_valid(v)
+	d := base64.decode(v)
+} else := {v}
+
+# A name that holds a secret ends with one of these words; the value comes
+# after =, : or a space (flags). The name group stops at the word, so the
+# text after it must be the separator. The character right after an
+# unquoted value tells a call, an index or an argument list apart
+# (password=os.getenv("X"), password: dbPassword,).
+boot_secret_word := `(?:password|passwd|pass|secret|token|api[_-]?key|secret[_-]?key|secret[_-]?access[_-]?key)`
+
+boot_value := `("[^"\n]*"|'[^'\n]*'|[^\s"'=;&|()<>,{}\[\]\\][^\s"';&|()<>,{}\[\]\\]*)([(\[,)}]?)`
+
+boot_patterns := [
+	# NAME=value: shell, env files, docker -e, systemd, ini and toml. A
+	# leading $ marks a PowerShell variable.
+	concat("", [`(?i)(?:^|[^A-Za-z0-9_.$-])(\$?)((?:[A-Za-z0-9_][A-Za-z0-9_.-]*?)?`, boot_secret_word, `)[ \t]*=[ \t]*`, boot_value]),
+	# name: value in YAML (cloud-init, compose files) and JSON.
+	concat("", [`(?i)(?:^[ \t]*(?:-[ \t]+)?["']?|[{,][ \t]*["'])()((?:[A-Za-z0-9_][A-Za-z0-9_.-]*?)?`, boot_secret_word, `)["']?[ \t]*:[ \t]*`, boot_value]),
+	# --password value and --password=value.
+	concat("", [`(?i)(?:^|[\s"'])--()((?:[A-Za-z0-9][A-Za-z0-9-]*?)?`, boot_secret_word, `)(?:=|[ \t]+)`, boot_value]),
+]
+
+# boot_secrets returns the names a script assigns a literal secret to.
+# Comment lines are skipped: they hold examples.
+boot_secrets(text) := {name |
+	some t in boot_texts(text)
+	some line in split(t, "\n")
+	not regex.match(`(?i)^\s*(#|//|::|rem\s)`, line)
+	some p in boot_patterns
+	some m in regex.find_all_string_submatch_n(p, line, -1)
+	name := m[2]
+	boot_secret_name(lower(replace(replace(name, "-", "_"), ".", "_")))
+	boot_literal(m[1], m[3], m[4])
+}
+
+boot_secret_name(n) if n in {"password", "passwd", "pass", "secret", "token", "apikey", "api_key", "secret_key"}
+
+boot_secret_name(n) if {
+	some suffix in {"password", "passwd", "_pass", "_secret", "_token", "_apikey", "_api_key", "_secret_key", "_secret_access_key"}
+	endswith(n, suffix)
+}
+
+# A quoted value is a literal unless it expands something.
+boot_literal(_, raw, _) if {
+	boot_quoted(raw)
+	boot_literal_text(substring(raw, 1, count(raw) - 2))
+}
+
+# An unquoted value counts in shell, env, ini and YAML text, but not after a
+# PowerShell variable ($Password = Get-SSMParameterValue ...) and not when
+# it is code: a call, an index, an argument, a dotted name
+# (process.env.DB_PASSWORD) or a constant (password: DB_PASS).
+boot_literal("", raw, next) if {
+	not boot_quoted(raw)
+	next == ""
+	boot_literal_text(raw)
+	not regex.match(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$|^[A-Z][A-Z0-9]*_[A-Z0-9_]*$`, raw)
+}
+
+boot_quoted(raw) if regex.match(`^("[^"]*"|'[^']*')$`, raw)
+
+# Not a literal: empty values, shell and template expansions ($X, ${...},
+# $(...), backticks, {{...}}, %{...}), placeholders (<PASSWORD>, ***, xxx,
+# ...), YAML blocks and tags, flags, paths, booleans, references to secret
+# stores (ARNs, ssm:, vault:, Secret Manager and Key Vault names) and
+# Terraform references or function calls in source text.
+boot_not_literal := concat("", ["(?i)(?:", concat("|", [
+	`^$`,
+	"^[$\\x60<>{\\[(!&*|\\\\/~@%-]",
+	`^\.{1,2}/`,
+	`^(arn|ssm|secretsmanager|vault|kms|file|https?|s3|gs):`,
+	`^(var|local|module|data|each|count|path|self|terraform)\.`,
+	`^[a-z][a-z0-9]*_[a-z0-9_]*\.[a-z0-9_]`,
+	`^[a-z_][a-z0-9_.]*\(`,
+	`^(true|false|yes|no|on|off|null|none|nil|undef)$`,
+	`^(x+|\.+)$`,
+	`\$`,
+	`\{\{`,
+	`%\{`,
+	`/secrets/`,
+	`\.vault\.azure\.net`,
+]), ")"])
+
+boot_literal_text(v) if not regex.match(boot_not_literal, v)
+
 provider_secrets := {"access_key", "secret_key", "token", "client_secret", "client_certificate_password", "access_token", "password"}
 
 findings contains f if {
