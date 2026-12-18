@@ -91,7 +91,13 @@ func newScanCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan [dir]",
 		Short: "Run the policy pack and installed security scanners on a module",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Runs the built-in policy pack and the installed scanners (Trivy, Checkov, TFLint, KICS, tfsec, Terrascan) on a\n" +
+			"module and merges their findings.\n\n" +
+			"Exit code 0: the scan ran and no finding reached --fail-on. Without --fail-on, findings never fail the\n" +
+			"command, so pass it in CI (the GitHub action passes --fail-on high). A scanner that fails while others\n" +
+			"run is reported as a warning. 2: a finding has at least the --fail-on severity. 1: an error, such as an\n" +
+			"invalid flag, a missing directory or no scanner that could run.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			failOnErr := error(nil)
@@ -353,7 +359,10 @@ func newCheckCmd() *cobra.Command {
 		Short: "Run the full quality gate on a module (schema, validate, lint, policies, scanners)",
 		Long: "Runs the quality gate on a module, as the agent does before it answers: provider schema, terraform validate,\n" +
 			"an offline plan with mocked providers, objects the change would destroy, structure, the policy pack and the\n" +
-			"installed scanners.\n\nExit code 0: the gate passed; 2: something must be fixed; 1: an error.",
+			"installed scanners.\n\n" +
+			"Exit code 0: the gate passed; notes and suggestions do not fail it. 2: something must be fixed, including\n" +
+			"an existing object the change would destroy or replace (compared with a local terraform.tfstate or the\n" +
+			"last commit). 1: an error, such as a directory without Terraform files.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := "."

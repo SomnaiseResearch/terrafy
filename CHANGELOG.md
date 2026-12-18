@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format follows
 - `terrafy review --fail-on-destroy` exits with 2 when the branch would destroy or replace existing objects: objects
   the gate sees removed, modules the branch deletes and replacements in the virtual plans. Without it such destroys stay
   warnings in the summary, as before. The GitHub action passes it with `fail-on-destroy: true`.
+- `terrafy scan`, `check` and `review` say in `--help` what each exit code means, and docs/usage.md has one table of
+  them for CI: `scan` fails only with `--fail-on`, so pass it there.
 
 ### Fixed
 

@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +23,58 @@ func exitCode(err error) int {
 		return ee.code
 	}
 	return 1
+}
+
+// TestScanExitCodes: scan exits with 0 when no finding reaches --fail-on,
+// also with findings and without --fail-on, with 2 when one does, and with
+// 1 on an error.
+func TestScanExitCodes(t *testing.T) {
+	clean := t.TempDir()
+	if err := os.WriteFile(filepath.Join(clean, "main.tf"), []byte("output \"x\" {\n  value = 1\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	risky := t.TempDir()
+	db := "resource \"aws_db_instance\" \"db\" {\n  identifier          = \"db\"\n  storage_encrypted   = true\n  publicly_accessible = true\n}\n"
+	if err := os.WriteFile(filepath.Join(risky, "main.tf"), []byte(db), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"no findings", []string{clean, "--fail-on", "low"}, 0},
+		{"high findings without --fail-on", []string{risky}, 0},
+		{"high findings below --fail-on critical", []string{risky, "--fail-on", "critical"}, 0},
+		{"high findings with --fail-on high", []string{risky, "--fail-on", "high"}, 2},
+		{"a missing directory", []string{filepath.Join(clean, "nope")}, 1},
+	} {
+		args := append([]string{"--tools", "policy", "--profile", "baseline", "--format", "json"}, c.args...)
+		if _, err := runCmd(t, newScanCmd(), args...); exitCode(err) != c.want {
+			t.Errorf("%s: got %v, want exit %d", c.name, err, c.want)
+		}
+	}
+}
+
+// TestCheckExitCodes: check exits with 0 when only notes remain, with 2
+// when the change would destroy an object of the last commit, and with 1
+// on an error.
+func TestCheckExitCodes(t *testing.T) {
+	r := newReviewRepo(t)
+	r.write("app/main.tf", "resource \"terraform_data\" \"a\" {\n  input = \"a\"\n}\n\noutput \"name\" {\n  value = \"app\"\n}\n")
+	r.commit("base")
+	quietGate(t)
+	dir := filepath.Join(r.dir, "app")
+	if out, err := execCmd(newCheckCmd(), dir); exitCode(err) != 0 || !strings.Contains(out, "note: ") {
+		t.Errorf("notes only: got %v, want exit 0\n%s", err, out)
+	}
+	r.write("app/main.tf", "resource \"terraform_data\" \"b\" {\n  input = \"a\"\n}\n\noutput \"name\" {\n  value = \"app\"\n}\n")
+	if out, err := execCmd(newCheckCmd(), dir); exitCode(err) != 2 || !strings.Contains(out, "terraform_data.a") {
+		t.Errorf("a rename without a moved block: got %v, want exit 2\n%s", err, out)
+	}
+	if _, err := execCmd(newCheckCmd(), filepath.Join(r.dir, "nope")); exitCode(err) != 1 {
+		t.Errorf("a missing directory: got %v, want exit 1", err)
+	}
 }
 
 // TestReviewFailOnDestroy: a destroy of an existing object is a warning in
