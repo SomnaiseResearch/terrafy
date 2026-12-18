@@ -40,6 +40,10 @@ All notable changes to this project are documented here. The format follows
   line. `terrafy pin` and `tf_pin` now write such a block on several lines, add the argument after the line of
   `source`, lay out the changed block as `terraform fmt` does, and parse every changed file again before writing: when
   a file would not parse or lacks a new value, no file is changed.
+- `terrafy pin --check` exited with 0 when a module call's git ref or registry range could not be resolved and nothing
+  else needed a change, so a CI job passed although the check did not cover that call. It now exits with 1 when the
+  check is incomplete, 2 when something needs a change (also when the check is incomplete as well) and 0 only when
+  everything was checked and is pinned. The report ends with what was not checked, and `--json` adds `complete`.
 
 ## [0.5.0] - 2026-12-17
 
