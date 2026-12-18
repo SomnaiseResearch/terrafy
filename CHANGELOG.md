@@ -30,6 +30,10 @@ All notable changes to this project are documented here. The format follows
 - The IAM simulation reads `NotPrincipal`. A bucket policy that denies everyone except an admin role used to deny
   nobody, so other roles were reported as allowed; such a deny now applies to every principal it does not list. When
   the list names the role or its account, the verdict is unknown, since IAM also matches the role's session.
+- The IAM simulation knows IAM policy variables such as `${aws:username}` in resource ARNs (written `&{aws:username}` in
+  `aws_iam_policy_document`). AWS fills them in for each request, so a grant on `home/${aws:username}/*` used to read
+  as denied for every object and a deny with a variable never applied; both now make the verdict unknown where the
+  variable decides.
 - `terrafy eval` starts its runs in order. Every run used to wait for a slot in a goroutine of its own, and those
   start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
   states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for

@@ -840,6 +840,11 @@ func (l *loader) document(body *hclsyntax.Body, ctx *hcl.EvalContext) (string, b
 				if !ok {
 					return "", false
 				}
+				// The data source writes IAM policy variables as &{...}
+				// so that Terraform leaves them alone.
+				for i, item := range list {
+					list[i] = strings.ReplaceAll(item, "&{", "${")
+				}
 				st[key] = list
 			}
 		}

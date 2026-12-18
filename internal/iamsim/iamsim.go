@@ -583,20 +583,26 @@ func resourceMatches(s Statement, arn string) outcome {
 	return best
 }
 
-// matchARN matches a resource pattern against an ARN. Holes in either
-// make a match that depends on their value a maybe.
+// matchARN matches a resource pattern against an ARN. Holes in either,
+// and IAM policy variables such as ${aws:username} in the pattern, make a
+// match that depends on their value a maybe.
 func matchARN(pattern, arn string) outcome {
 	if pattern == "*" || wildMatch(pattern, arn) {
 		return oYes
 	}
-	if !HasHole(pattern) && !HasHole(arn) {
+	vars := policyVarRE.MatchString(pattern)
+	if !vars && !HasHole(pattern) && !HasHole(arn) {
 		return oNo
 	}
-	if globsIntersect(holesToStar(pattern), holesToStar(arn)) {
+	if globsIntersect(policyVarRE.ReplaceAllString(holesToStar(pattern), "*"), holesToStar(arn)) {
 		return oMaybe
 	}
 	return oNo
 }
+
+// policyVarRE finds IAM policy variables, which AWS fills in for each
+// request.
+var policyVarRE = regexp.MustCompile(`\$\{[^{}]*\}`)
 
 // Holes stand for values only apply knows.
 const (

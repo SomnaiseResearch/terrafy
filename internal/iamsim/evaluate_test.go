@@ -169,6 +169,15 @@ func TestEvaluateDecisions(t *testing.T) {
 		{name: "a hole that cannot match: denied",
 			identity: `[{"Effect":"Allow","Action":"sqs:SendMessage","Resource":"arn:aws:sqs:eu-central-1:111122223333:other"}]`,
 			action:   "sqs:SendMessage", arn: "arn:aws:sqs:{{region}}:{{account}}:orders", want: "denied"},
+		{name: "a policy variable in the resource is filled in per request: unknown, not denied",
+			identity: `[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::data/home/${aws:username}/*"}]`,
+			action:   "s3:GetObject", arn: testBucket + "/home/alice/a", want: "unknown"},
+		{name: "a policy variable that cannot match: denied",
+			identity: `[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::other/home/${aws:username}/*"}]`,
+			action:   "s3:GetObject", arn: testBucket + "/home/alice/a", want: "denied"},
+		{name: "a deny with a policy variable next to an allow: unknown",
+			identity: allowAll, resource: `[{"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":"arn:aws:s3:::data/home/${aws:username}/*"}]`,
+			action: "s3:GetObject", arn: testBucket + "/home/alice/a", want: "unknown", note: "a deny may apply"},
 		{name: "a deny whose resource has a hole next to an allow: unknown",
 			identity: allowAll, resource: `[{"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":"arn:aws:s3:::{{bucket name}}/*"}]`,
 			action: "s3:GetObject", arn: testBucket + "/a", want: "unknown", note: "a deny may apply"},
@@ -343,5 +352,48 @@ resource "aws_s3_bucket_policy" "data" {
 	}
 	if d.Verdict != "explicit-deny" || strings.Join(d.By, "") != "aws_s3_bucket_policy.data, statement 1" {
 		t.Errorf("%s by %v (notes %v)", d.Verdict, d.By, d.Notes)
+	}
+}
+
+// TestPolicyVariablesFromConfig: aws_iam_policy_document writes IAM policy
+// variables as &{...}, which AWS fills in per request as ${...}; the
+// simulation cannot know them and must not call the request denied.
+func TestPolicyVariablesFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	src := `resource "aws_s3_bucket" "home" {
+  bucket = "home"
+}
+
+resource "aws_iam_user" "dev" {
+  name = "dev"
+}
+
+data "aws_iam_policy_document" "home" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.home.arn}/&{aws:username}/*"]
+  }
+}
+
+resource "aws_iam_user_policy" "home" {
+  user   = aws_iam_user.dev.name
+  policy = data.aws_iam_policy_document.home.json
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{"aws_s3_bucket.home/dev/notes.txt": "unknown", "arn:aws:s3:::other/dev/notes.txt": "denied"} {
+		d, err := m.Simulate("aws_iam_user.dev", "s3:GetObject", ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Verdict != want {
+			t.Errorf("%s: %s by %v (notes %v), want %s", ref, d.Verdict, d.By, d.Notes, want)
+		}
 	}
 }
