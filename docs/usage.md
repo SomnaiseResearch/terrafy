@@ -194,7 +194,7 @@ A refactor that changes nothing shows only moves. Everything else shows with the
 
 ## Pin what a module depends on
 
-A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed, or else the newest one that matches, and writes them into the module calls:
+A root module that follows a git tag or branch, or a range of registry versions, can get other code on the next `terraform init`: a tag can be moved, and the lock file locks providers, not modules. After the HCP Terraform incident of December 2026, HashiCorp advised pinning dependencies ([HCSEC-2026-64](https://discuss.hashicorp.com/t/78844)). `terrafy pin` resolves each git ref to its commit (`git ls-remote`) and each registry range to the version `init` installed (while the call still names that module and the version meets the range), or else the newest one that matches, and writes them into the module calls:
 
 ```hcl
 module "vpc" {
@@ -207,7 +207,7 @@ module "label" {
 }
 ```
 
-Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. `terrafy pin --check` changes nothing and exits with 2 when something is not pinned, for CI; the quality gate notes root modules that follow a git tag.
+A git source with `depth` (a shallow clone) loses that parameter when it is pinned, and so does one that already has a commit and `depth`: a shallow clone takes a branch or tag name, so `terraform init` fails on a commit with it. Subdirectories and the other parameters stay. Child modules keep their ranges, since their callers decide. It also lists lock files whose providers have checksums for this platform only (installed from a cache or a mirror), on which `terraform init` fails elsewhere, with the `terraform providers lock` command that adds the other platforms. A lock file that cannot be read or parsed, or whose `hashes` hold something other than checksums (a number, a null, a string without a scheme such as `h1:`), is named with the line of each problem and never passes; `terraform init` rejects it too. `terrafy pin --check` changes nothing, for CI. It exits with 0 when every module source and lock file was checked and is pinned, 2 when something is not pinned or a lock file lacks platforms, and 1 when the check is incomplete: a module call whose git ref or registry range could not be resolved (git or the registry did not answer, or no version matches), or a lock file that cannot be checked. When both apply, it exits with 2, since `terrafy pin` can fix what it found; the output still says that the check is incomplete, and `--json` reports `"complete": false`. The quality gate notes root modules that follow a git tag.
 ## Leave something out of a plan
 
 Terraform has `-target` but no way to plan everything except one part ([hashicorp/terraform#2253](https://github.com/hashicorp/terraform/issues/2253)). `terrafy plan --exclude module.legacy` and the agent's `tf_plan` with `exclude` do it: Terrafy reads Terraform's dependency graph (`terraform graph`) and the state, plans every other resource with `-target`, and leaves out what depends on an excluded resource as well, since a target would pull the excluded one back in. It names both:
@@ -319,7 +319,7 @@ terrafy scan --profile cis --fail-on medium   # stricter audit
 terrafy policy --profile cis                  # only the Rego policy pack
 terrafy plan modules/app                      # plan with blast radius and moved block hints; offline against a local state without credentials
 terrafy plan --from plan.json                 # blast radius of an existing plan
-terrafy pin --check                           # module sources on a tag or a version range, lock files for one platform; exit 2
+terrafy pin --check                           # module sources on a tag or a version range, lock files for one platform; exit 2, 1 if incomplete
 terrafy plan envs/prod --exclude module.legacy  # everything else, with -target; what depends on module.legacy is left out and named
 terrafy plan --target 'module.*.aws_s3_bucket.logs'  # globs in targets
 terrafy iam envs/dev --out policies           # plan, apply and destroy roles recorded in the sandbox
@@ -350,5 +350,17 @@ In GitHub Actions, the bundled action runs the scan and uploads SARIF to code sc
 ```
 
 `terrafy review` does the same locally: it finds the modules a branch changed (their `.tf` files, variable files, lock file or tests), runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request. For a module whose interface the branch changes, it compares the variables, outputs and `moved` blocks with the base and checks every module in the repository that calls it: a caller that sets a removed variable, misses a new required one or reads a removed output blocks the review, with its file and line.
+
+### Exit codes in CI
+
+`scan`, `check` and `review` exit with 0, 1 or 2, and a CI job fails on anything but 0:
+
+| Command | 0 | 2 | 1 |
+|---|---|---|---|
+| `terrafy scan` | The scan ran and no finding reached `--fail-on`. Without `--fail-on`, findings never fail the command; a scanner that fails while others run is a warning. | A finding has at least the `--fail-on` severity | An error: an invalid flag, a missing directory, no scanner that could run |
+| `terrafy check` | The quality gate passed; notes and suggestions do not fail it | Something must be fixed, including an existing object the change would destroy or replace (compared with a local `terraform.tfstate` or the last commit) | An error: a directory without Terraform files, for example |
+| `terrafy review` | Nothing blocks; suggestions and existing objects the branch would destroy or replace are warnings in the summary | A gate finding that must be fixed, a caller in the repository that would fail, a removed output another root module reads, or with `--fail-on-destroy` a destroy or replacement of an existing object | An error: not a git repository, an unknown `--base`, a failed `--post` |
+
+So pass `--fail-on` to `terrafy scan` in CI: without it, a scan with high findings still passes. The bundled action passes `--fail-on high` unless its `fail-on` input says otherwise, and with `review: true` it fails the job when the review blocks; its `fail-on-destroy: true` passes `--fail-on-destroy` to the review.
 
 With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.

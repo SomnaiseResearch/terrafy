@@ -30,7 +30,7 @@ type reviewStage struct{ name, status, detail string }
 
 func newReviewCmd() *cobra.Command {
 	var base, pr, model string
-	var post, ai bool
+	var post, ai, failOnDestroy bool
 	var virtualPlans int
 	cmd := &cobra.Command{
 		Use:   "review",
@@ -40,8 +40,12 @@ func newReviewCmd() *cobra.Command {
 			"branch changes (directly or through a module it calls) it adds a virtual plan: what the branch does to each\n" +
 			"object, without credentials or state (Terraform 1.11 or later). It names the root modules that read a changed\n" +
 			"module's state through terraform_remote_state or tfe_outputs, and blocks when the branch removes an output\n" +
-			"they read. With --post it is added to the pull request as a comment through the gh CLI. Exit code 2 when\n" +
-			"something blocks.",
+			"they read. With --post it is added to the pull request as a comment through the gh CLI.\n\n" +
+			"Exit code 0: nothing blocks. Suggestions and existing objects the branch would destroy or replace are\n" +
+			"warnings; --fail-on-destroy makes those destroys block too. 2: something blocks: a gate finding that must\n" +
+			"be fixed, a caller in the repository that would fail, a removed output another root module reads, or with\n" +
+			"--fail-on-destroy a destroy or replacement of an existing object. 1: an error, such as an unknown --base or\n" +
+			"a failed --post.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			files, related, mergeBase, top, err := changedTerraformFiles(ctx, base)
@@ -102,11 +106,15 @@ func newReviewCmd() *cobra.Command {
 			if len(dirs) == 0 {
 				b.WriteString("No Terraform files changed.\n")
 			}
-			blocking := false
+			// destroying is true when the branch would destroy or replace an
+			// existing object; it blocks only with --fail-on-destroy.
+			blocking, destroying := false, false
 			g := &tftools.Gate{E: e, Env: env, BaseRef: mergeBase, Review: true}
 			for _, dir := range dirs {
 				if gone, ok := deleted[dir]; ok {
-					writeDeletedModule(ctx, &b, env.Rel(dir), top, mergeBase, gone)
+					if writeDeletedModule(ctx, &b, env.Rel(dir), top, mergeBase, gone, failOnDestroy) {
+						destroying = true
+					}
 					continue
 				}
 				var stages []reviewStage
@@ -127,6 +135,24 @@ func newReviewCmd() *cobra.Command {
 				if broken {
 					ok = false
 				}
+				var must, notes, destroys []string
+				for _, line := range strings.Split(text, "\n") {
+					line = strings.TrimSpace(line)
+					switch {
+					case strings.HasPrefix(line, "MUST FIX: "):
+						must = append(must, strings.TrimPrefix(line, "MUST FIX: "))
+					case strings.HasPrefix(line, "note: destroy: "):
+						destroys = append(destroys, strings.TrimPrefix(line, "note: destroy: "))
+					case strings.HasPrefix(line, "note: "):
+						notes = append(notes, strings.TrimPrefix(line, "note: "))
+					}
+				}
+				if len(destroys) > 0 {
+					destroying = true
+					if failOnDestroy {
+						ok = false
+					}
+				}
 				if !ok {
 					blocking = true
 				}
@@ -143,18 +169,6 @@ func newReviewCmd() *cobra.Command {
 				}
 				if len(chips) > 0 {
 					b.WriteString(strings.Join(chips, " · ") + "\n\n")
-				}
-				var must, notes, destroys []string
-				for _, line := range strings.Split(text, "\n") {
-					line = strings.TrimSpace(line)
-					switch {
-					case strings.HasPrefix(line, "MUST FIX: "):
-						must = append(must, strings.TrimPrefix(line, "MUST FIX: "))
-					case strings.HasPrefix(line, "note: destroy: "):
-						destroys = append(destroys, strings.TrimPrefix(line, "note: destroy: "))
-					case strings.HasPrefix(line, "note: "):
-						notes = append(notes, strings.TrimPrefix(line, "note: "))
-					}
 				}
 				b.WriteString(contract)
 				if len(destroys) > 0 {
@@ -183,10 +197,17 @@ func newReviewCmd() *cobra.Command {
 					fmt.Fprintf(&b, "<details><summary>Resource graph (%d objects)</summary>\n\n```mermaid\n%s```\n\n</details>\n\n", len(g.Nodes), graph.Mermaid(g))
 				}
 			}
-			roots, rootsBroken := rootSections(ctx, e, env, top, mergeBase, affectedRoots(e.Workspace(), dirs, deleted), virtualPlans, cmd.ErrOrStderr())
+			roots, rootsBroken, rootsDestroy := rootSections(ctx, e, env, top, mergeBase, affectedRoots(e.Workspace(), dirs, deleted), virtualPlans, cmd.ErrOrStderr())
 			b.WriteString(roots)
 			if rootsBroken {
 				blocking = true
+			}
+			if rootsDestroy {
+				destroying = true
+			}
+			if destroying && failOnDestroy {
+				blocking = true
+				b.WriteString("**❌ The branch would destroy or replace existing objects, and `--fail-on-destroy` blocks that.**\n\n")
 			}
 			if ai && len(dirs) > 0 {
 				summary, err := aiReview(ctx, base, model, b.String())
@@ -216,6 +237,7 @@ func newReviewCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&ai, "ai", false, "add reviewer notes written by the model (read-only; costs model tokens)")
 	cmd.Flags().StringVarP(&model, "model", "m", "", "model for --ai as provider/model")
 	cmd.Flags().IntVar(&virtualPlans, "virtual-plans", 3, "plan at most this many changed root modules virtually (0 turns virtual plans off)")
+	cmd.Flags().BoolVar(&failOnDestroy, "fail-on-destroy", false, "exit with code 2 when the branch would destroy or replace existing objects (by default a warning)")
 	return cmd
 }
 
@@ -277,8 +299,9 @@ func unknownBase(ctx context.Context, top, base string) error {
 
 // writeDeletedModule reports a module the branch deleted with all its
 // files: where it is deployed, Terraform would destroy every object it
-// managed. What it declared comes from the merge base.
-func writeDeletedModule(ctx context.Context, b *strings.Builder, rel, top, mergeBase string, files []string) {
+// managed. What it declared comes from the merge base. It reports whether
+// the module declared objects; block marks the module as blocking.
+func writeDeletedModule(ctx context.Context, b *strings.Builder, rel, top, mergeBase string, files []string, block bool) bool {
 	srcs := map[string][]byte{}
 	for _, f := range files {
 		name, err := filepath.Rel(top, f)
@@ -300,15 +323,20 @@ func writeDeletedModule(ctx context.Context, b *strings.Builder, rel, top, merge
 	}
 	if len(objects) == 0 {
 		fmt.Fprintf(b, "### ✅ `%s` (deleted)\n\nThis branch deletes the module. It declared no resources, so nothing is destroyed.\n\n", rel)
-		return
+		return false
 	}
-	fmt.Fprintf(b, "### ⚠️ `%s` (deleted)\n\n", rel)
+	mark := "⚠️"
+	if block {
+		mark = "❌"
+	}
+	fmt.Fprintf(b, "### %s `%s` (deleted)\n\n", mark, rel)
 	b.WriteString("**⚠️ Would destroy existing objects** (check that this is intended)\n\n")
 	b.WriteString("This branch deletes the module: if it is deployed, Terraform would destroy every object it managed.\n\n")
 	for _, o := range objects {
 		b.WriteString("- " + o + "\n")
 	}
 	b.WriteString("\n")
+	return true
 }
 
 // reviewMarker identifies Terrafy's review comment, so a new push updates

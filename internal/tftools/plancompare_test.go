@@ -31,7 +31,7 @@ const (
 
 func TestSincePrevious(t *testing.T) {
 	got := sincePrevious(planResult(t, replaceDB), planResult(t, updateDB))
-	if !strings.Contains(got, "Since the previous plan of this module:\n- aws_db_instance.main: replace in the previous plan, update in this one; replaced in the previous plan because of engine_version") {
+	if !strings.Contains(got, "Since the previous plan of this module:\n- aws_db_instance.main: replace (destroy before create) in the previous plan, update in this one; replaced in the previous plan because of engine_version") {
 		t.Errorf("%q", got)
 	}
 	if got := sincePrevious(planResult(t, updateDB), planResult(t, updateDB)); !strings.Contains(got, "the same changes") {
@@ -44,6 +44,14 @@ func TestSincePrevious(t *testing.T) {
 	}
 	if sincePrevious(nil, planResult(t, updateDB)) != "" {
 		t.Error("no previous plan")
+	}
+	// An edit at the end of a long policy is a change.
+	policy := func(action string) *terraform.PlanResult {
+		return planResult(t, `[{"address":"aws_iam_policy.app","type":"aws_iam_policy","change":{"actions":["update"],"before":{},"after":{"policy":`+
+			`"{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::example-artifacts/*\",\"Action\":\"s3:`+action+`\"}]}"}}}]`)
+	}
+	if got := sincePrevious(policy("GetObject"), policy("PutObject")); !strings.Contains(got, "aws_iam_policy.app: update in both; planned values differ: policy ") || !strings.Contains(got, "s3:PutObject") {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -69,13 +77,13 @@ func TestPlanCompareTool(t *testing.T) {
 	}
 	e.RememberPlan(stage, planResult(t, updateDB))
 	res := run(`{"dir":"envs/stage"}`)
-	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: replace in the previous plan, update in the latest") {
+	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: replace (destroy before create) in the previous plan, update in the latest") {
 		t.Fatalf("%+v", res)
 	}
 	// Two environments: the same change replaces the database in prod.
 	e.RememberPlan(prod, planResult(t, replaceDB))
 	res = run(`{"dir":"envs/stage","with":"envs/prod"}`)
-	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: update in envs/stage, replace in envs/prod; replaced in envs/prod because of engine_version") {
+	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: update in envs/stage, replace (destroy before create) in envs/prod; replaced in envs/prod because of engine_version") {
 		t.Fatalf("%+v", res)
 	}
 	// A plan file, as from CI.
@@ -108,7 +116,7 @@ func TestPlanCompareOfflinePlans(t *testing.T) {
 		t.Error("offline plans count as plans to apply")
 	}
 	res := PlanCompareTool{E: e}.Run(context.Background(), env, json.RawMessage(`{}`))
-	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: replace in the previous plan, update in the latest") {
+	if res.IsError || !strings.Contains(res.Content, "aws_db_instance.main: replace (destroy before create) in the previous plan, update in the latest") {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -153,7 +161,7 @@ func TestOfflinePlanSaysWhatChanged(t *testing.T) {
 	}
 	write(visibility)
 	res := (PlanTool{E: e}).Run(context.Background(), env, json.RawMessage(`{}`))
-	if res.IsError || !strings.Contains(res.Content, "Since the previous plan of this module:\n- aws_sqs_queue.worker[2]: replace in the previous plan, update in this one; replaced in the previous plan because of name") {
+	if res.IsError || !strings.Contains(res.Content, "Since the previous plan of this module:\n- aws_sqs_queue.worker[2]: replace (destroy before create) in the previous plan, update in this one; replaced in the previous plan because of name") {
 		t.Fatalf("second plan: %s", res.Content)
 	}
 }

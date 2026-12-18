@@ -13,8 +13,9 @@ import (
 	"github.com/SomnaiseResearch/terrafy/internal/tools"
 )
 
-// TestPinToolCheck reports a pinned commit as pinned and refuses a
-// directory outside the project, without network access.
+// TestPinToolCheck reports a pinned commit as pinned, refuses a
+// directory outside the project and names a damaged lock file, without
+// network access.
 func TestPinToolCheck(t *testing.T) {
 	root := t.TempDir()
 	src := "provider \"aws\" {\n  region = \"eu-central-1\"\n}\n\nmodule \"app\" {\n  source = \"git::https://example.com/mods.git?ref=0123456789abcdef0123456789abcdef01234567\"\n}\n"
@@ -30,6 +31,19 @@ func TestPinToolCheck(t *testing.T) {
 	res = PinTool{E: e}.Run(context.Background(), env, json.RawMessage(`{"dir":"/"}`))
 	if !res.IsError {
 		t.Fatalf("outside the project: %+v", res)
+	}
+	// A lock file with a number among its hashes is named, not fine.
+	lock := "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"6.0.0\"\n  hashes = [\n    \"h1:aaaa\",\n    42,\n  ]\n}\n"
+	if err := os.WriteFile(filepath.Join(root, ".terraform.lock.hcl"), []byte(lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e = NewEngine(root, t.TempDir(), config.Defaults(), nil)
+	for _, input := range []string{`{"check":true}`, `{}`} {
+		res = PinTool{E: e}.Run(context.Background(), env, json.RawMessage(input))
+		if res.IsError || strings.Contains(res.Content, "Everything is pinned") ||
+			!strings.Contains(res.Content, `.terraform.lock.hcl cannot be checked, and terraform init rejects it too: line 5: a hash is a number, not a string (provider "hashicorp/aws")`) {
+			t.Fatalf("%s: %+v", input, res)
+		}
 	}
 }
 

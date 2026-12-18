@@ -22,6 +22,9 @@ inputs:
   review:
     description: On pull requests, check the changed modules with the full quality gate and post a summary comment (needs pull-requests write permission)
     default: "false"
+  fail-on-destroy:
+    description: With review, fail when the pull request would destroy or replace existing objects (by default a warning in the comment)
+    default: "false"
 runs:
   using: composite
   steps:
@@ -58,6 +61,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         BASE_REF: ${{ github.base_ref }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        FAIL_ON_DESTROY: ${{ inputs.fail-on-destroy }}
       run: |
         set -uo pipefail
         # The default checkout is shallow; the review needs the merge base.
@@ -65,7 +69,9 @@ runs:
           git fetch --no-tags --unshallow origin
         fi
         git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
-        terrafy review --base "origin/$BASE_REF" --post --pr "$PR_NUMBER"
+        args=(--base "origin/$BASE_REF" --post --pr "$PR_NUMBER")
+        if [ "$FAIL_ON_DESTROY" = "true" ]; then args+=(--fail-on-destroy); fi
+        terrafy review "${args[@]}"
         echo "review_exit=$?" >> "$GITHUB_ENV"
     - name: Upload SARIF
       if: ${{ inputs.upload-sarif == 'true' && always() }}

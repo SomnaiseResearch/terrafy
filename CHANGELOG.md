@@ -26,6 +26,11 @@ All notable changes to this project are documented here. The format follows
   `metadata_startup_script` and Google Cloud startup scripts in `metadata`, and the source text of scripts that are
   not known statically, such as `base64encode(<<-EOT ...)`. Values the script reads at boot, placeholders and
   Terraform references do not count, and the finding names the variable, never the value.
+- `terrafy review --fail-on-destroy` exits with 2 when the branch would destroy or replace existing objects: objects
+  the gate sees removed, modules the branch deletes and replacements in the virtual plans. Without it such destroys stay
+  warnings in the summary, as before. The GitHub action passes it with `fail-on-destroy: true`.
+- `terrafy scan`, `check` and `review` say in `--help` what each exit code means, and docs/usage.md has one table of
+  them for CI: `scan` fails only with `--fail-on`, so pass it there.
 
 ### Fixed
 
@@ -40,10 +45,46 @@ All notable changes to this project are documented here. The format follows
   `aws_iam_policy_document`). AWS fills them in for each request, so a grant on `home/${aws:username}/*` used to read
   as denied for every object and a deny with a variable never applied; both now make the verdict unknown where the
   variable decides.
+- `terrafy plan` without cloud credentials and without a local state said nothing of its own: it printed Terraform's
+  credentials error twice, once as Terraform printed it and once as its own error. It now says once what is missing
+  (no usable credentials and no `terraform.tfstate` to plan offline against, or why the offline plan is not possible)
+  and names `terrafy diff` and `terrafy check`, which need no credentials. The real plan still runs first, so
+  credentials from an instance or workload role keep working. Any other failed plan names Terraform's output above
+  instead of repeating it, and `terrafy plan --help` states what the offline plan needs.
 - `terrafy eval` starts its runs in order. Every run used to wait for a slot in a goroutine of its own, and those
   start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
   states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for
   many minutes.
+- `terrafy pin` and `tf_pin` take the module version `terraform init` installed only while the module call still names
+  the same registry module and a constraint that version meets. A version installed before the constraint or the
+  source changed used to be written anyway, so `~> 6.0` could become `5.8.1`. Such a call now gets the newest matching
+  version from the registry, or stays unchanged with the reason when the registry cannot answer.
+- Pinning a git module source with `depth` to a commit removed nothing, and `terraform init` then failed: a shallow
+  clone takes a branch or tag name only. `terrafy pin` and `tf_pin` now remove a `depth` that asks for a shallow clone
+  when they write a commit, and say so; a source already on a commit with `depth` gets the same change. The
+  subdirectory and the other parameters stay.
+- Adding a `version` to a single-line module block (`module "vpc" { source = "..." }`) left an invalid file that
+  `terraform init` rejected ("Invalid single-argument block definition"), and a comment after `source` moved to the new
+  line. `terrafy pin` and `tf_pin` now write such a block on several lines, add the argument after the line of
+  `source`, lay out the changed block as `terraform fmt` does, and parse every changed file again before writing: when
+  a file would not parse or lacks a new value, no file is changed.
+- `terrafy pin --check` exited with 0 when a module call's git ref or registry range could not be resolved and nothing
+  else needed a change, so a CI job passed although the check did not cover that call. It now exits with 1 when the
+  check is incomplete, 2 when something needs a change (even if the check is incomplete too) and 0 only when
+  everything was checked and is pinned. The report ends with what was not checked, and `--json` adds `complete`.
+- `terrafy pin` and `tf_pin` stopped with a panic on a lock file with a number or a bool among a provider's `hashes`,
+  and passed a lock file that did not parse as fine. Nulls, a string instead of a list and hashes without a scheme
+  were reported as checksums for one platform. Such lock files are now named with the line of each problem (JSON
+  `lock_errors`), and `pin --check` exits with 1 for them unless something else needs a change.
+- Plan comparisons (`tf_plan_compare`, and what `tf_plan` says changed since the previous plan) compare planned values
+  in full. Values were cut to 60 characters before they were compared, so two policies that differ only after their
+  first 57 characters counted as the same and the change went unreported. Long values are still shortened for display;
+  when two of them start the same, both show the part where they differ. Text outside ASCII is no longer cut in the
+  middle of a character.
+- Plan comparisons tell the two orders of a replacement apart. An object that one plan destroys before it creates the
+  replacement and the other plan creates before it destroys the old one (`create_before_destroy`) counted as replaced
+  the same way in both and went unreported; the comparison now says `replace (destroy before create)` or
+  `replace (create before destroy)`.
 
 ## [0.5.0] - 2026-12-17
 
