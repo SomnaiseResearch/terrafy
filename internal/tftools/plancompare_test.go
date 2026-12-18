@@ -45,6 +45,14 @@ func TestSincePrevious(t *testing.T) {
 	if sincePrevious(nil, planResult(t, updateDB)) != "" {
 		t.Error("no previous plan")
 	}
+	// An edit at the end of a long policy is a change.
+	policy := func(action string) *terraform.PlanResult {
+		return planResult(t, `[{"address":"aws_iam_policy.app","type":"aws_iam_policy","change":{"actions":["update"],"before":{},"after":{"policy":`+
+			`"{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Resource\":\"arn:aws:s3:::example-artifacts/*\",\"Action\":\"s3:`+action+`\"}]}"}}}]`)
+	}
+	if got := sincePrevious(policy("GetObject"), policy("PutObject")); !strings.Contains(got, "aws_iam_policy.app: update in both; planned values differ: policy ") || !strings.Contains(got, "s3:PutObject") {
+		t.Errorf("%q", got)
+	}
 }
 
 func TestPlanCompareTool(t *testing.T) {

@@ -139,6 +139,17 @@ func attrDeltas(x, y *tfjson.ResourceChange) []AttrDelta {
 		if va == vb {
 			continue
 		}
+		// Values are compared in full; only what is shown is shortened.
+		plainA := oka && !strings.HasPrefix(va, sensitiveMark)
+		plainB := okb && !strings.HasPrefix(vb, sensitiveMark)
+		switch {
+		case plainA && plainB:
+			va, vb = previews(va, vb)
+		case plainA:
+			va = clip([]rune(va), 0)
+		case plainB:
+			vb = clip([]rune(vb), 0)
+		}
 		if !oka {
 			va = "(not set)"
 		}
@@ -163,9 +174,9 @@ func attrDeltas(x, y *tfjson.ResourceChange) []AttrDelta {
 	return out
 }
 
-// flattenPlanned renders planned values by path: secrets (marked
-// sensitive by the plan, or named like one) masked, unknown values as
-// known after apply.
+// flattenPlanned renders planned values by path, in full: secrets
+// (marked sensitive by the plan, or named like one) masked, unknown
+// values as known after apply.
 func flattenPlanned(path string, v, unknown, sensitive any, secret bool, out map[string]string) {
 	if sensitive == true || secret {
 		// A digest tells another secret value apart; it is never shown.
@@ -230,12 +241,46 @@ func flattenPlanned(path string, v, unknown, sensitive any, secret bool, out map
 			return
 		}
 		data, _ := json.Marshal(t)
-		s := string(data)
-		if len(s) > 60 {
-			s = s[:57] + "..."
-		}
-		out[path] = s
+		out[path] = string(data)
 	}
+}
+
+// previewLen is how many characters of a planned value are shown.
+const previewLen = 60
+
+// previewLead is how many equal characters a preview shows before the
+// first one that differs.
+const previewLead = 20
+
+// previews shortens two different planned values for display. When the
+// shortened values would look the same, both show the part where they
+// differ.
+func previews(a, b string) (string, string) {
+	ra, rb := []rune(a), []rune(b)
+	pa, pb := clip(ra, 0), clip(rb, 0)
+	if pa != pb {
+		return pa, pb
+	}
+	i := 0
+	for i < len(ra) && i < len(rb) && ra[i] == rb[i] {
+		i++
+	}
+	start := max(0, i-previewLead)
+	return clip(ra, start), clip(rb, start)
+}
+
+// clip shows a value from the character start on, at most previewLen
+// characters, with "..." where it leaves text out.
+func clip(r []rune, start int) string {
+	lead := ""
+	if start > 0 {
+		lead = "..."
+	}
+	rest := r[min(start, len(r)):]
+	if len(rest) <= previewLen {
+		return lead + string(rest)
+	}
+	return lead + string(rest[:previewLen-3]) + "..."
 }
 
 func unknownChildren(u any) bool {
