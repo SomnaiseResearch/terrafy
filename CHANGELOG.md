@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
 - The network stage also reports a Lambda function or ECS service whose security groups have no egress rule at all,
   inline or as separate rule resources: Terraform removes the allow-all egress rule AWS gives a new security group, so
   such a workload cannot send anything.
+- `terrafy review --fail-on-destroy` exits with 2 when the branch would destroy or replace existing objects: objects
+  the gate sees removed, modules the branch deletes and replacements in the virtual plans. Without it such destroys stay
+  warnings in the summary, as before. The GitHub action passes it with `fail-on-destroy: true`.
 
 ### Fixed
 
