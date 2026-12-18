@@ -30,22 +30,22 @@ func affectedRoots(ws *terraform.Workspace, dirs []string, deleted map[string][]
 // rootSections writes, for each root module the branch changes, what it
 // does to each object (a virtual plan, for at most max roots) and what
 // other root modules read from its state. broken is true when the branch
-// removes an output another root module reads.
-func rootSections(ctx context.Context, e *tftools.Engine, env *tools.Env, top, mergeBase string, roots []string, max int, progress io.Writer) (string, bool) {
+// removes an output another root module reads, destroys when a virtual
+// plan destroys or replaces an object that exists at the base.
+func rootSections(ctx context.Context, e *tftools.Engine, env *tools.Env, top, mergeBase string, roots []string, max int, progress io.Writer) (section string, broken, destroys bool) {
 	if len(roots) == 0 {
-		return "", false
+		return "", false, false
 	}
 	baseRoot, err := os.MkdirTemp("", "terrafy-base-")
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	defer os.RemoveAll(baseRoot)
 	if err := gitrev.Extract(ctx, top, mergeBase, baseRoot); err != nil {
-		return fmt.Sprintf("Virtual plans and state readers skipped: the base version could not be read (%v).\n\n", err), false
+		return fmt.Sprintf("Virtual plans and state readers skipped: the base version could not be read (%v).\n\n", err), false, false
 	}
 	ws := e.Workspace()
 	var b strings.Builder
-	broken := false
 	planned, skipped := 0, 0
 	for _, dir := range roots {
 		rel := env.Rel(dir)
@@ -65,6 +65,11 @@ func rootSections(ctx context.Context, e *tftools.Engine, env *tools.Env, top, m
 				plan = fmt.Sprintf("Virtual plan skipped: %s\n\n", err)
 			} else {
 				vp, plan = v, v.Markdown()
+				for _, o := range v.Objects {
+					if o.Action == "delete" || o.Action == "replace" {
+						destroys = true
+					}
+				}
 			}
 		}
 		readers, bad := readersSection(env, ws, dir, filepath.Join(baseRoot, mustRel(top, dir)), vp)
@@ -79,7 +84,7 @@ func rootSections(ctx context.Context, e *tftools.Engine, env *tools.Env, top, m
 	if skipped > 0 {
 		fmt.Fprintf(&b, "%d more root module(s) were not planned virtually (--virtual-plans %d).\n\n", skipped, max)
 	}
-	return b.String(), broken
+	return b.String(), broken, destroys
 }
 
 // readersSection lists the root modules that read this one's state and
