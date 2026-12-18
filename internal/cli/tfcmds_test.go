@@ -233,10 +233,24 @@ func TestPlanJSONKeysAreLowercase(t *testing.T) {
 	}
 }
 
-// TestCheckHelpNamesExitCodes: check --help says what its exit codes mean.
-func TestCheckHelpNamesExitCodes(t *testing.T) {
-	if out, _ := runCmd(t, newCheckCmd(), "--help"); !strings.Contains(out, "Exit code 0: the gate passed; 2: something must be fixed; 1: an error.") {
-		t.Errorf("check --help:\n%s", out)
+// TestHelpNamesExitCodes: the commands CI runs say in --help what their
+// exit codes mean.
+func TestHelpNamesExitCodes(t *testing.T) {
+	for _, c := range []struct {
+		cmd  func() *cobra.Command
+		want []string
+	}{
+		{newScanCmd, []string{"Exit code 0: the scan ran and no finding reached --fail-on. Without --fail-on, findings never fail the", "2: a finding has at least the --fail-on severity. 1: an error"}},
+		{newCheckCmd, []string{"Exit code 0: the gate passed; notes and suggestions do not fail it. 2: something must be fixed", "1: an error, such as a directory without Terraform files."}},
+		{newReviewCmd, []string{"Exit code 0: nothing blocks.", "--fail-on-destroy makes those destroys block too. 2: something blocks", "1: an error, such as an unknown --base"}},
+	} {
+		cmd := c.cmd()
+		out, _ := runCmd(t, cmd, "--help")
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s --help lacks %q:\n%s", cmd.Name(), w, out)
+			}
+		}
 	}
 }
 

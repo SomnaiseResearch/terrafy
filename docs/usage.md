@@ -351,4 +351,16 @@ In GitHub Actions, the bundled action runs the scan and uploads SARIF to code sc
 
 `terrafy review` does the same locally: it finds the modules a branch changed (their `.tf` files, variable files, lock file or tests), runs the full quality gate on them (schema, validate, an offline plan with mocked providers, structure, policies, scanners) and prints a Markdown summary; `--post` adds it to the pull request. For a module whose interface the branch changes, it compares the variables, outputs and `moved` blocks with the base and checks every module in the repository that calls it: a caller that sets a removed variable, misses a new required one or reads a removed output blocks the review, with its file and line.
 
+### Exit codes in CI
+
+`scan`, `check` and `review` exit with 0, 1 or 2, and a CI job fails on anything but 0:
+
+| Command | 0 | 2 | 1 |
+|---|---|---|---|
+| `terrafy scan` | The scan ran and no finding reached `--fail-on`. Without `--fail-on`, findings never fail the command; a scanner that fails while others run is a warning. | A finding has at least the `--fail-on` severity | An error: an invalid flag, a missing directory, no scanner that could run |
+| `terrafy check` | The quality gate passed; notes and suggestions do not fail it | Something must be fixed, including an existing object the change would destroy or replace (compared with a local `terraform.tfstate` or the last commit) | An error: a directory without Terraform files, for example |
+| `terrafy review` | Nothing blocks; suggestions and existing objects the branch would destroy or replace are warnings in the summary | A gate finding that must be fixed, a caller in the repository that would fail, a removed output another root module reads, or with `--fail-on-destroy` a destroy or replacement of an existing object | An error: not a git repository, an unknown `--base`, a failed `--post` |
+
+So pass `--fail-on` to `terrafy scan` in CI: without it, a scan with high findings still passes. The bundled action passes `--fail-on high` unless its `fail-on` input says otherwise, and with `review: true` it fails the job when the review blocks; its `fail-on-destroy: true` passes `--fail-on-destroy` to the review.
+
 With [pre-commit](https://pre-commit.com), add the `terrafy-check` or `terrafy-scan` hook from this repository. The Docker image bundles Terrafy with OpenTofu, TFLint and Trivy.
