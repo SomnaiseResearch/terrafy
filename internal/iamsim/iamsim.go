@@ -171,8 +171,9 @@ type Decision struct {
 	Action    string `json:"action"`
 	Resource  string `json:"resource"`
 	// Verdict is allowed, denied (nothing allows it), explicit-deny,
-	// conditional (allowed only if conditions hold) or unknown (a value
-	// only apply knows, or a policy not known offline, decides).
+	// conditional (allowed only if conditions hold, or only if the
+	// conditions of a deny do not; the notes name that deny) or unknown
+	// (a value only apply knows, or a policy not known offline, decides).
 	Verdict string `json:"verdict"`
 	// By name the statements that decide it.
 	By []string `json:"by,omitempty"`
@@ -267,8 +268,10 @@ func Evaluate(p *Principal, action string, t Target) Decision {
 		d.Resource = t.Address
 	}
 	named := func(s Statement, deny bool) outcome { return names(s, p, deny) }
-	// An explicit deny anywhere wins.
+	// An explicit deny anywhere wins. A deny with conditions applies only
+	// to some requests, which the simulation cannot tell offline.
 	var maybeDeny []string
+	condDeny := false
 	for _, group := range []struct {
 		list      []Statement
 		principal func(Statement, bool) outcome
@@ -286,6 +289,7 @@ func Evaluate(p *Principal, action string, t Target) Decision {
 				d.Verdict, d.By = "explicit-deny", []string{s.Source}
 				return d
 			case o == oYes:
+				condDeny = true
 				d.Notes = append(d.Notes, fmt.Sprintf("%s denies it when %s", s.Source, strings.Join(s.Conditions, ", ")))
 			case o == oMaybe:
 				maybeDeny = append(maybeDeny, s.Source)
@@ -341,9 +345,13 @@ func Evaluate(p *Principal, action string, t Target) Decision {
 		allow = minOutcome(allow, oMaybe)
 		d.Notes = append(d.Notes, "a resource policy grants it, but the permissions boundary does not; whether the boundary limits that grant depends on the principal the policy names")
 	}
+	granted := allow
 	if len(maybeDeny) > 0 && allow >= oCond {
 		allow = oMaybe
 		d.Notes = append(d.Notes, "a deny may apply: "+strings.Join(maybeDeny, "; "))
+	}
+	if condDeny && allow == oYes {
+		allow = oCond
 	}
 	if t.PolicyUnknown {
 		d.Notes = append(d.Notes, "a resource policy on "+d.Resource+" is not known statically; it is not checked")
@@ -358,17 +366,19 @@ func Evaluate(p *Principal, action string, t Target) Decision {
 		}
 		return by
 	}
+	// The statements that grant it, also when a deny that may apply
+	// lowered the verdict.
 	switch allow {
 	case oYes:
 		d.Verdict = "allowed"
-		d.By = collect(oYes)
+		d.By = collect(granted)
 	case oCond:
 		d.Verdict = "conditional"
-		d.By = collect(oCond)
+		d.By = collect(granted)
 		d.Conditions = dedupe(append(append([]string{}, id.conds...), res.conds...))
 	case oMaybe:
 		d.Verdict = "unknown"
-		d.By = collect(oMaybe)
+		d.By = collect(granted)
 	default:
 		d.Verdict = "denied"
 	}
@@ -433,11 +443,16 @@ func Trusts(p *Principal, service string) string {
 		return best
 	})
 	for _, s := range p.Trust {
-		if strings.EqualFold(s.Effect, "Deny") && actionMatches(s, "sts:AssumeRole") && len(s.Conditions) == 0 {
-			for _, pr := range s.Principals {
-				if pr == "*" || pr == "Service:"+service {
+		if !strings.EqualFold(s.Effect, "Deny") || !actionMatches(s, "sts:AssumeRole") {
+			continue
+		}
+		for _, pr := range s.Principals {
+			if pr == "*" || pr == "Service:"+service {
+				if len(s.Conditions) == 0 {
 					return "denied"
 				}
+				// A deny with conditions may apply to the service.
+				sc.o = minOutcome(sc.o, oCond)
 			}
 		}
 	}

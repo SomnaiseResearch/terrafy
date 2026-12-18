@@ -141,6 +141,12 @@ func TestEvaluateDecisions(t *testing.T) {
 		{name: "an allow without a condition next to one with a condition: allowed",
 			identity: `[{"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::data","Condition":{"StringLike":{"s3:prefix":"public/*"}}},{"Effect":"Allow","Action":"s3:ListBucket","Resource":"*"}]`,
 			action:   "s3:ListBucket", arn: testBucket, want: "allowed"},
+		{name: "a deny with a condition next to an allow: conditional, the deny applies when its condition holds",
+			identity: allowAll, resource: `[{"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":"arn:aws:s3:::data/*","Condition":{"StringNotEquals":{"aws:SourceVpce":"vpce-1a2b3c4d"}}}]`,
+			action: "s3:GetObject", arn: testBucket + "/a", want: "conditional", note: "denies it when StringNotEquals aws:SourceVpce"},
+		{name: "an identity deny with a condition: conditional",
+			identity: `[{"Effect":"Allow","Action":"ec2:*","Resource":"*"},{"Effect":"Deny","Action":"ec2:*","Resource":"*","Condition":{"StringNotEquals":{"aws:RequestedRegion":"eu-central-1"}}}]`,
+			action:   "ec2:RunInstances", arn: "*", want: "conditional", note: "denies it when StringNotEquals aws:RequestedRegion"},
 		{name: "a deny with a condition and no allow: denied",
 			resource: `[{"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"false"}}}]`,
 			action:   "s3:GetObject", arn: testBucket + "/a", want: "denied"},
@@ -199,7 +205,8 @@ func TestConditionsAreNamed(t *testing.T) {
 
 // TestTrustAndServiceDecisions: trust policies and resource policies for
 // AWS services follow the same rules: a deny without conditions wins, an
-// allow with conditions is conditional.
+// allow with conditions is conditional, and so is an allow next to a deny
+// with conditions.
 func TestTrustAndServiceDecisions(t *testing.T) {
 	trust := func(list string) *Principal {
 		return &Principal{Address: "aws_iam_role.app", ARN: testRole, Account: testAccount, Trust: statements(t, "trust", list)}
@@ -211,6 +218,7 @@ func TestTrustAndServiceDecisions(t *testing.T) {
 		{"the service is trusted: allowed", "[" + allowLambda + "]", "lambda.amazonaws.com", "allowed"},
 		{"another service is trusted: denied", "[" + allowLambda + "]", "ecs-tasks.amazonaws.com", "denied"},
 		{"a deny for the service wins: denied", "[" + allowLambda + `,{"Effect":"Deny","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]`, "lambda.amazonaws.com", "denied"},
+		{"a deny with a condition: conditional", "[" + allowLambda + `,{"Effect":"Deny","Principal":"*","Action":"sts:AssumeRole","Condition":{"StringNotEquals":{"aws:SourceAccount":"111122223333"}}}]`, "lambda.amazonaws.com", "conditional"},
 		{"an allow with a condition: conditional", `[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:SourceAccount":"111122223333"}}}]`, "lambda.amazonaws.com", "conditional"},
 	} {
 		if got := Trusts(trust(c.trust), c.service); got != c.want {
@@ -227,6 +235,7 @@ func TestTrustAndServiceDecisions(t *testing.T) {
 		{"no queue policy: denied", "", "denied", false},
 		{"a queue policy not known offline: unknown", "", "unknown", true},
 		{"a deny for everyone wins: explicit-deny", "[" + allowS3 + `,{"Effect":"Deny","Principal":"*","Action":"sqs:*","Resource":"*"}]`, "explicit-deny", false},
+		{"a deny with a condition: conditional", "[" + allowS3 + `,{"Effect":"Deny","Principal":"*","Action":"sqs:*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"false"}}}]`, "conditional", false},
 	} {
 		target := Target{ARN: queue, Policies: statements(t, "queue policy", c.policy), PolicyUnknown: c.unknown}
 		if got := ServiceMay("s3.amazonaws.com", "sqs:SendMessage", target); got != c.want {

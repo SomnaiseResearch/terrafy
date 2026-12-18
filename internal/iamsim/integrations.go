@@ -31,14 +31,23 @@ func serviceGrant(service, action string, t Target, source string) (string, []st
 		}
 		return best
 	}
+	condDeny := false
 	for _, s := range t.Policies {
-		if strings.EqualFold(s.Effect, "Deny") && actionMatches(s, action) && len(s.Conditions) == 0 &&
+		if strings.EqualFold(s.Effect, "Deny") && actionMatches(s, action) &&
 			resourceMatches(s, t.ARN) == oYes && named(s, true) == oYes {
+			if len(s.Conditions) > 0 {
+				// It applies to the requests that meet its conditions.
+				condDeny = true
+				continue
+			}
 			return "explicit-deny", []string{s.Source}
 		}
 	}
 	sc := allows(t.Policies, action, t.ARN, named)
 	o := sc.o
+	if condDeny && o == oYes {
+		o = oCond
+	}
 	if t.PolicyUnknown && o < oMaybe {
 		o = oMaybe
 	}

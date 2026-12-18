@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The IAM simulation no longer answers "allowed" when a deny with conditions covers the request, such as a bucket
+  policy that denies requests from outside a VPC endpoint: it cannot check request context offline, so the verdict is
+  conditional and names the deny. Trust policies and the resource policies that let AWS services deliver to a queue,
+  topic or function follow the same rule.
 - `terrafy eval` starts its runs in order. Every run used to wait for a slot in a goroutine of its own, and those
   start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
   states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for
