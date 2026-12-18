@@ -28,6 +28,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `terrafy plan` without cloud credentials and without a local state said nothing of its own: it printed Terraform's
+  credentials error twice, once as Terraform printed it and once as its own error. It now says once what is missing
+  (no usable credentials and no `terraform.tfstate` to plan offline against, or why the offline plan is not possible)
+  and names `terrafy diff` and `terrafy check`, which need no credentials. The real plan still runs first, so
+  credentials from an instance or workload role keep working. Any other failed plan names Terraform's output above
+  instead of repeating it, and `terrafy plan --help` states what the offline plan needs.
 - `terrafy eval` starts its runs in order. Every run used to wait for a slot in a goroutine of its own, and those
   start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
   states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for

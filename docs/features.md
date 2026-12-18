@@ -52,7 +52,7 @@ Terrafy is built around these findings. It is a complete coding agent with files
 
   `exclude` plans everything except some resources or modules (globs allowed), with `-target` flags from Terraform's dependency graph: what depends on an excluded resource is left out too and named. Targets take globs.
 
-  Without cloud credentials it plans offline against a local state file.
+  Without cloud credentials it plans offline against a local state file: a non-empty `terraform.tfstate` in the module with the local backend, AWS as the only cloud provider and no data source that calls the cloud's API. Without such a state, `terrafy plan` says so once and names `terrafy diff` and `terrafy check`, which need no credentials. The real plan still runs first, since credentials can come from an instance or workload role.
 - **Secrets the state holds.** The agent's `tf_state` (op=secrets) and `terrafy secrets` list the sensitive values a state holds in plain text (never the values) with the write-only argument or ephemeral resource that keeps each out: the rotation list after an incident.
 - **Deployment roles from a real apply.** `terrafy iam` and `sandbox_apply` with `iam: true` record the AWS provider's requests while the module is applied, planned again and destroyed in the sandbox, and write a read-only plan role, an apply role and a destroy role, with the actions the AWS service reference names for each operation.
 - **Real deployments without a real cloud.** `sandbox_apply` applies a copy of the module to a local AWS emulator in Docker and runs your verification commands against it. Supported emulators are Floci (the default), the official AWS Emulator, moto and LocalStack. Real credentials are removed from the environment.
