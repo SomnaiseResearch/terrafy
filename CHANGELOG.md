@@ -27,6 +27,15 @@ All notable changes to this project are documented here. The format follows
   start in no fixed order, so state tasks (queued last on purpose) could take the slots early and wait for their start
   states while runs that need none waited behind them. With several rounds sharing the emulator, a round stood still for
   many minutes.
+- Plan comparisons (`tf_plan_compare`, and what `tf_plan` says changed since the previous plan) compare planned values
+  in full. Values were cut to 60 characters before they were compared, so two policies that differ only after their
+  first 57 characters counted as the same and the change went unreported. Long values are still shortened for display;
+  when two of them start the same, both show the part where they differ. Text outside ASCII is no longer cut in the
+  middle of a character.
+- Plan comparisons tell the two orders of a replacement apart. An object that one plan destroys before it creates the
+  replacement and the other plan creates before it destroys the old one (`create_before_destroy`) counted as replaced
+  the same way in both and went unreported; the comparison now says `replace (destroy before create)` or
+  `replace (create before destroy)`.
 
 ## [0.5.0] - 2026-12-17
 
