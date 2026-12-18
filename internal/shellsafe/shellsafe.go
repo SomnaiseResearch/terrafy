@@ -122,10 +122,12 @@ func (a *Analysis) line(line string, opts Options, depth int) {
 		// bash runs the statements before a syntax error: judge those,
 		// and ask for the whole line.
 		file = &syntax.File{}
-		_ = syntax.NewParser().Stmts(strings.NewReader(line), func(s *syntax.Stmt) bool {
+		for s, err := range syntax.NewParser().StmtsSeq(strings.NewReader(line)) {
+			if err != nil {
+				break
+			}
 			file.Stmts = append(file.Stmts, s)
-			return true
-		})
+		}
 		a.Unparsed = true
 		a.raise(Dangerous, "the command could not be parsed, and bash runs the lines before the error")
 	}
