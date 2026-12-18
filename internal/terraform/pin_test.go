@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 )
 
 func TestGitSource(t *testing.T) {
@@ -293,6 +297,94 @@ func moduleVersionsRegistry(t *testing.T, versions map[string][]string) (*Regist
 	reg := NewRegistry(t.TempDir(), "test")
 	reg.BaseURL = srv.URL
 	return reg, asked
+}
+
+// TestApplyPinsKeepsBlocksValid adds and replaces arguments in single-
+// and multi-line module blocks, with comments around them: the result
+// parses, has the layout terraform fmt gives it, and a second run changes
+// nothing.
+func TestApplyPinsKeepsBlocksValid(t *testing.T) {
+	sha := strings.Repeat("f", 40)
+	manifest := `{"Modules":[{"Key":"vpc","Source":"registry.terraform.io/terraform-aws-modules/vpc/aws","Version":"5.8.1","Dir":".terraform/modules/vpc"}]}`
+	for _, c := range []struct{ name, in, want string }{
+		{"single-line block",
+			"module \"vpc\" { source = \"terraform-aws-modules/vpc/aws\" }\n",
+			"module \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"5.8.1\" # was any version\n}\n"},
+		{"single-line block with a comment after it",
+			"locals {\n  a = 1\n}\n\nmodule \"vpc\" {source=\"terraform-aws-modules/vpc/aws\"} # the network\n",
+			"locals {\n  a = 1\n}\n\nmodule \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"5.8.1\" # was any version\n} # the network\n"},
+		{"multi-line block with comments",
+			"module \"vpc\" {\n  # The shared network.\n  source = \"terraform-aws-modules/vpc/aws\" # public module\n\n  name = \"main\"\n}\n",
+			"module \"vpc\" {\n  # The shared network.\n  source  = \"terraform-aws-modules/vpc/aws\" # public module\n  version = \"5.8.1\"                         # was any version\n\n  name = \"main\"\n}\n"},
+		{"range with a comment of its own",
+			"module \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"~> 5.0\" # keep in step with prod\n}\n",
+			"module \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"5.8.1\" # keep in step with prod\n}\n"},
+		{"single-line git source",
+			"module \"app\" { source = \"git::https://example.com/app.git?ref=v1\" }\n",
+			"module \"app\" { source = \"git::https://example.com/app.git?ref=" + sha + "\" }\n"},
+		{"windows line ends",
+			"module \"vpc\" {\r\n  source = \"terraform-aws-modules/vpc/aws\"\r\n}\r\n",
+			"module \"vpc\" {\r\n  source  = \"terraform-aws-modules/vpc/aws\"\r\n  version = \"5.8.1\" # was any version\r\n}\r\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, ws := writeTree(t, map[string]string{"main.tf": c.in, ".terraform/modules/modules.json": manifest})
+			resolve := func(context.Context, string, string) (string, error) { return sha, nil }
+			plan := PlanPins(context.Background(), ws, nil, resolve)
+			if len(plan.Changes) != 1 {
+				t.Fatalf("plan %+v", plan)
+			}
+			if err := ApplyPins(root, plan.Changes); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(filepath.Join(root, "main.tf"))
+			if string(got) != c.want {
+				t.Errorf("got\n%s\nwant\n%s", got, c.want)
+			}
+			if _, diags := hclsyntax.ParseConfig(got, "main.tf", hcl.InitialPos); diags.HasErrors() {
+				t.Fatalf("does not parse: %s", diags.Error())
+			}
+			// terraform fmt would also align a comment after the block with
+			// the one inside: not part of the block.
+			if _, err := exec.LookPath("terraform"); err == nil && !strings.Contains(c.in, "\r") && !strings.Contains(c.name, "after it") {
+				fmtCmd := exec.Command("terraform", "fmt", "-")
+				fmtCmd.Stdin = bytes.NewReader(got)
+				if out, err := fmtCmd.Output(); err == nil && !bytes.Equal(out, got) {
+					t.Errorf("terraform fmt would change it to\n%s", out)
+				}
+			}
+			ws, err := Scan(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := PlanPins(context.Background(), ws, nil, resolve)
+			if len(again.Changes) != 0 || len(again.Skipped) != 0 || again.Pinned != 1 {
+				t.Fatalf("second run %+v", again)
+			}
+			if err := ApplyPins(root, again.Changes); err != nil {
+				t.Fatal(err)
+			}
+			if second, _ := os.ReadFile(filepath.Join(root, "main.tf")); !bytes.Equal(second, got) {
+				t.Errorf("second run changed the file:\n%s", second)
+			}
+		})
+	}
+}
+
+// TestApplyPinsWritesAllOrNothing: when one file cannot take its change,
+// no file is written.
+func TestApplyPinsWritesAllOrNothing(t *testing.T) {
+	a := "module \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"~> 5.0\"\n}\n"
+	root, _ := writeTree(t, map[string]string{"a/main.tf": a, "b/main.tf": "module \"other\" {\n  source = \"./x\"\n}\n"})
+	err := ApplyPins(root, []PinChange{
+		{File: "a/main.tf", Module: "vpc", Attr: "version", To: "5.8.1", Why: "versions ~> 5.0"},
+		{File: "b/main.tf", Module: "gone", Attr: "version", To: "1.0.0", Why: "any version"},
+	})
+	if err == nil || !strings.Contains(err.Error(), `module "gone" would not have version = "1.0.0"`) || !strings.Contains(err.Error(), "no file was changed") {
+		t.Fatalf("err %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "a/main.tf")); string(got) != a {
+		t.Errorf("a/main.tf changed:\n%s", got)
+	}
 }
 
 // TestPinInstalledVersionMustMatch: the version init installed is used

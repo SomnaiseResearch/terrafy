@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
   clone takes a branch or tag name only. `terrafy pin` and `tf_pin` now remove a `depth` that asks for a shallow clone
   when they write a commit, and say so; a source already on a commit with `depth` gets the same change. The
   subdirectory and the other parameters stay.
+- Adding a `version` to a single-line module block (`module "vpc" { source = "..." }`) left an invalid file that
+  `terraform init` rejected ("Invalid single-argument block definition"), and a comment after `source` moved to the new
+  line. `terrafy pin` and `tf_pin` now write such a block on several lines, add the argument after the line of
+  `source`, lay out the changed block as `terraform fmt` does, and parse every changed file again before writing: when
+  a file would not parse or lacks a new value, no file is changed.
 
 ## [0.5.0] - 2026-12-17
 

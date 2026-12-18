@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	goversion "github.com/hashicorp/go-version"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // PinChange is one module source that follows a moving reference: a git
@@ -354,71 +357,146 @@ func newestMatching(versions []string, constraint string) string {
 }
 
 // ApplyPins writes the changes into the files below root. Each changed
-// argument keeps a comment with what it followed before.
+// argument keeps a comment with what it followed before. A module block
+// that gets a new argument is laid out as terraform fmt does, and a
+// single-line block is written on several lines, since it may hold one
+// argument only. Every changed file is parsed again and its new values
+// checked before any file is written: on an error no file changes.
 func ApplyPins(root string, changes []PinChange) error {
 	byFile := map[string][]PinChange{}
+	var files []string
 	for _, c := range changes {
+		if _, ok := byFile[c.File]; !ok {
+			files = append(files, c.File)
+		}
 		byFile[c.File] = append(byFile[c.File], c)
 	}
-	for file, cs := range byFile {
-		path := filepath.Join(root, filepath.FromSlash(file))
-		src, err := os.ReadFile(path)
+	sort.Strings(files)
+	out := make([][]byte, len(files))
+	for i, file := range files {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 		if err != nil {
 			return err
 		}
-		f, diags := hclsyntax.ParseConfig(src, file, hcl.InitialPos)
-		if diags.HasErrors() {
-			return fmt.Errorf("%s: %s", file, diags.Error())
+		if out[i], err = pinFile(file, src, byFile[file]); err != nil {
+			return fmt.Errorf("%w; no file was changed", err)
 		}
-		type edit struct {
-			start, end int
-			text       string
-			comment    string
-		}
-		var edits []edit
-		for _, b := range f.Body.(*hclsyntax.Body).Blocks {
-			if b.Type != "module" || len(b.Labels) != 1 {
-				continue
-			}
-			for _, c := range cs {
-				if c.Module != b.Labels[0] {
-					continue
-				}
-				a := b.Body.Attributes[c.Attr]
-				comment := " # was " + c.Why
-				if a == nil {
-					// No version argument yet: add it after source.
-					s := b.Body.Attributes["source"]
-					if s == nil {
-						return fmt.Errorf("%s: module %q has no source", file, c.Module)
-					}
-					end := s.SrcRange.End.Byte
-					edits = append(edits, edit{end, end, "\n  " + c.Attr + " = " + hclString(c.To), comment})
-					continue
-				}
-				r := a.Expr.Range()
-				edits = append(edits, edit{r.Start.Byte, r.End.Byte, hclString(c.To), comment})
-			}
-		}
-		sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
-		out := string(src)
-		for _, e := range edits {
-			rest := out[e.end:]
-			lineEnd := strings.IndexByte(rest, '\n')
-			if lineEnd < 0 {
-				lineEnd = len(rest)
-			}
-			comment := ""
-			if strings.TrimSpace(rest[:lineEnd]) == "" {
-				comment = e.comment
-			}
-			out = out[:e.start] + e.text + comment + rest
-		}
-		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+	}
+	for i, file := range files {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(file)), out[i], 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// pinFile returns the source of a file with the changes to its module
+// calls, after checking that it parses and holds the new values.
+func pinFile(name string, src []byte, cs []PinChange) ([]byte, error) {
+	f, diags := hclsyntax.ParseConfig(src, name, hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, fmt.Errorf("%s: %s", name, diags.Error())
+	}
+	nl := "\n"
+	if bytes.Contains(src, []byte("\r\n")) {
+		nl = "\r\n"
+	}
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var blocks []edit // the new text of each changed module block
+	for _, b := range f.Body.(*hclsyntax.Body).Blocks {
+		if b.Type != "module" || len(b.Labels) != 1 {
+			continue
+		}
+		var edits []edit
+		added := false
+		for _, c := range cs {
+			if c.Module != b.Labels[0] {
+				continue
+			}
+			comment := " # was " + c.Why
+			if a := b.Body.Attributes[c.Attr]; a != nil {
+				r := a.Expr.Range()
+				text := hclString(c.To)
+				// A comment already on the line stays the only one.
+				rest, _, _ := bytes.Cut(src[r.End.Byte:], []byte("\n"))
+				if len(bytes.TrimSpace(rest)) == 0 {
+					text += comment
+				}
+				edits = append(edits, edit{r.Start.Byte, r.End.Byte, text})
+				continue
+			}
+			s := b.Body.Attributes["source"]
+			if s == nil {
+				return nil, fmt.Errorf("%s: module %q has no source", name, c.Module)
+			}
+			line := c.Attr + " = " + hclString(c.To) + comment + nl
+			added = true
+			if b.OpenBraceRange.Start.Line == b.CloseBraceRange.Start.Line {
+				// A single-line block: its argument and the new one get
+				// lines of their own.
+				inner := strings.TrimSpace(string(src[b.OpenBraceRange.End.Byte:b.CloseBraceRange.Start.Byte]))
+				edits = append(edits, edit{b.OpenBraceRange.End.Byte, b.CloseBraceRange.Start.Byte, nl + inner + nl + line})
+				continue
+			}
+			// The line after source, past a comment that ends its line.
+			at := s.SrcRange.End.Byte
+			if i := bytes.IndexByte(src[at:], '\n'); i >= 0 {
+				at += i + 1
+			} else {
+				at = len(src)
+			}
+			edits = append(edits, edit{at, at, line})
+		}
+		if len(edits) == 0 {
+			continue
+		}
+		sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+		start, end := b.Range().Start.Byte, b.Range().End.Byte
+		text := string(src[start:end])
+		for _, e := range edits {
+			text = text[:e.start-start] + e.text + text[e.end-start:]
+		}
+		if added {
+			text = string(hclwrite.Format([]byte(text)))
+		}
+		blocks = append(blocks, edit{start, end, text})
+	}
+	out := string(src)
+	for i := len(blocks) - 1; i >= 0; i-- {
+		out = out[:blocks[i].start] + blocks[i].text + out[blocks[i].end:]
+	}
+	g, diags := hclsyntax.ParseConfig([]byte(out), name, hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, fmt.Errorf("%s would not parse after pinning: %s", name, diags.Error())
+	}
+	for _, c := range cs {
+		if got, ok := moduleArg(g, c.Module, c.Attr); !ok || got != c.To {
+			return nil, fmt.Errorf("%s: module %q would not have %s = %q after pinning", name, c.Module, c.Attr, c.To)
+		}
+	}
+	return []byte(out), nil
+}
+
+// moduleArg returns the string value of a module call's argument.
+func moduleArg(f *hcl.File, module, attr string) (string, bool) {
+	for _, b := range f.Body.(*hclsyntax.Body).Blocks {
+		if b.Type != "module" || len(b.Labels) != 1 || b.Labels[0] != module {
+			continue
+		}
+		a := b.Body.Attributes[attr]
+		if a == nil {
+			return "", false
+		}
+		v, diags := a.Expr.Value(nil)
+		if diags.HasErrors() || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+			return "", false
+		}
+		return v.AsString(), true
+	}
+	return "", false
 }
 
 // LockGaps finds lock files of root modules with providers whose
