@@ -35,7 +35,7 @@ jobs:
       # fake credential in a rule test does not fail the history scan; the Trivy secret scan below still covers
       # them in the current tree.
       - name: Scan every reachable commit without credential verification
-        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
           path: ./
           base: ""
